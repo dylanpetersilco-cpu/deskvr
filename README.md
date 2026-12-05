@@ -118,9 +118,11 @@ adb logcat | findstr DeskVR
 | Pinch and drag on page content | Scroll |
 | "Web" pose: thumb, index and pinky out, middle and ring curled, palm facing you, held ¼ second | Opens the quick menu (Browser, Claude, YouTube, PC Screen) beside that hand. Point and pinch with your **other** hand to pick. |
 | Volume down | Recenter |
-| Bluetooth keyboard | Types into the focused screen (the one with the blue border) |
+| Bluetooth keyboard | Types into the focused screen (the brighter one; other screens are slightly dimmed) |
 
-The toolbar below your view has **Recenter, Passthrough, Add Screen, Layouts, Keyboard, Dictation, Settings, Exit**.
+The **dock** floats below your screens: Home (gather screens), Browser, Claude, YouTube, PC (a dot means it's open), then Layouts, Keyboard, Passthrough, Recenter, and a pill with the clock and battery. Pinch that pill for **quick settings** (volume, passthrough, eye distance, lens sliders, low power, 60/120 Hz, Settings, Exit VR). Dictation is the mic key on the in-VR keyboard.
+
+To preview the whole interface without a headset, tap **UI gallery** at the bottom of the settings screen. Drag to look around; tap to cycle normal, high contrast, reduce motion and no blur. The look is described in `DESIGN_SYSTEM.md`.
 
 ## 5. PC companion (mirror your Windows monitors)
 
@@ -138,14 +140,14 @@ Your Wi-Fi network in Windows should be set to *Private*: **Settings > Network &
 
 ## 6. Calibration guide (the lenses in your case are unknown, so tune these)
 
-Do these in order, inside the headset, using **Settings** in the VR toolbar (live sliders) or the full settings screen.
+Do these in order, inside the headset, using **quick settings** (the clock and battery pill on the dock, live sliders) or the full settings screen.
 
-1. **IPD (lens spacing, default 63 mm).** Open **Layouts > Test pattern** in the VR toolbar. Close one eye, then the other. If the image jumps sideways a lot or you see double, adjust IPD until both eyes fuse into one comfortable image.
+1. **IPD (lens spacing, default 63 mm).** Open **Layouts > Test pattern** on the dock. Close one eye, then the other. If the image jumps sideways a lot or you see double, adjust IPD until both eyes fuse into one comfortable image.
 2. **Distortion k1 / k2.** Look at the test pattern's grid. If straight lines near the edges bow **outward** (barrel), lower k1. If they bow **inward** (pincushion), raise k1. Use k2 only for the outer edges. Lines should look straight.
 3. **FOV (default 90°).** If objects seem to "swim" or move against your head turns, adjust FOV until the world stays still as you look around.
 4. **Render scale.** 0.8 is a good start. Raise it for sharper text, lower it if the phone gets hot or the frame rate drops.
 5. **Refresh rate.** 120 Hz is smoothest; 60 Hz saves battery and heat.
-6. **Passthrough.** Toggle it from the toolbar; set opacity and brightness in Settings.
+6. **Passthrough.** Toggle it from the dock; set opacity and brightness in Settings.
 7. **Hands.** If pinches fire by accident, lower *Pinch close below* (default 0.25). If pinches are hard to trigger, raise it. *Pinch open above* (0.40) must stay above it. If the pointer ray is offset, adjust *Pointer shoulder offset* and *Camera position offset*. Set *Your palm width* to your real palm width for better distance estimates.
 8. **Text sharpness.** Under *Screens*, *When resizing* = **Reflow** gives a bigger screen more pixels (more content, sharp text); **Zoom** keeps the pixels and makes everything bigger. Low-power mode lowers screen resolution.
 

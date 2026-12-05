@@ -1,6 +1,6 @@
 # DeskVR – build report
 
-**Bottom line:** the Android app compiles to an APK, and every unit test passes (64 core-logic tests, the app's unit tests, and 8 PC-companion tests). All of this ran on GitHub Actions (`.github/workflows/build.yml`, first fully green run: 47467321986). The debug APK is about 120 MB, mostly GeckoView's browser engine. **None of it has run on a real Galaxy phone, a VR case or a Windows PC.** Everything that touches the camera, sensors, GPU, display, network or Windows needs checking on hardware.
+**Bottom line:** the Android app, including the DeskVR Glass restyle (see `UI_REPORT.md`), compiles to an APK, and every unit test passes (83 core-logic tests including 19 for the glass UI, the app's unit tests, and 8 PC-companion tests). All of this ran on GitHub Actions (`.github/workflows/build.yml`, first fully green run: 47467321986; latest green run with the restyle: 47489508013). The debug APK is about 120 MB, mostly GeckoView's browser engine. **None of it has run on a real Galaxy phone, a VR case or a Windows PC.** Everything that touches the camera, sensors, GPU, display, network or Windows needs checking on hardware.
 
 Status key:
 - **Compiles**: the code builds; no test covers it.
@@ -28,7 +28,7 @@ Status key:
 | Hands | 3D position from palm width + camera intrinsics | Unit-tested |
 | Hands | Ray from estimated shoulder, ray freeze during pinch | Unit-tested (projection); feel needs hardware |
 | Hands | Pinch 0.25/0.40 hysteresis + debounce | Unit-tested |
-| Hands | Hand skeleton drawing, cursor, rays | Compiles; needs hardware |
+| Hands | Hand drawing (off / fingertips / skeleton), ring cursor, fading rays | Compiles; needs hardware |
 | Hands | Recenter by open palm 1.5 s (progress ring) or volume-down | Hold timer unit-tested; needs hardware |
 | Hands | Async tracking with interpolation to display rate | Compiles; needs hardware |
 | Web menu | Web-pose classifier, 250/150/400 ms arm/drop/re-arm | Unit-tested |
@@ -42,7 +42,7 @@ Status key:
 | Screens | Cap of 4 web screens (6 PC) with message | Unit-tested |
 | Screens | Off-view screens update at 10 fps | Throttle unit-tested; needs hardware |
 | Screens | Move handle (incl. depth), corner resize, two-hand scale | Unit-tested (manipulator math) |
-| Screens | Top buttons (back, reload, address, rotate, size, curve, close), curved option | Compiles; needs hardware |
+| Screens | Glass window chrome: grab bar + close below, hover corner handles and top pill (back, reload, address, rotate, size, curve), rounded corners, focus dim, spawn animation | Chrome layout unit-tested; needs hardware |
 | Screens | Snap layouts (row of 3, 2×2, centre + sides), gather | Unit-tested |
 | Screens | Layout autosave/restore | Codec unit-tested; DataStore needs hardware |
 | Content | Browser / Claude / YouTube in GeckoView, rendered to a texture | Compiles; needs hardware |
@@ -53,8 +53,14 @@ Status key:
 | Typing | Bluetooth keyboard → focused screen | Compiles; needs hardware |
 | Typing | In-VR keyboard | Layout/hit-test unit-tested; needs hardware |
 | Typing | Voice dictation (SpeechRecognizer) | Compiles; needs hardware |
-| Toolbar | Recenter, Passthrough, Add Screen, Layouts, Keyboard, Dictation, Settings sliders, Exit | Compiles; needs hardware |
-| Debug | Debug activity: camera preview, landmarks, handedness, pinch value, stats | Compiles; needs hardware |
+| Glass UI | Token pipeline (JSON → Kotlin, CSS, sounds, icons) | Unit-tested (generated values match JSON) |
+| Glass UI | Batched SDF renderer, Inter + Lucide atlas, passthrough blur, void background | Compiles; needs hardware |
+| Glass UI | Dock (apps, tools, running dots, status pill, tooltips) | Layout unit-tested; needs hardware |
+| Glass UI | Quick settings (tiles, sliders, thermal, 60/120 Hz, Settings, Exit with confirm) | Compiles; needs hardware |
+| Glass UI | Keyboard with suggestions and mic key, toasts, dialog, glass HUD, glass web-pose menu | Suggestions and lazy follow unit-tested; needs hardware |
+| Glass UI | UI size, reduce motion, high contrast, blur, UI sound volume, vibration, hand style settings | Clamping unit-tested; needs hardware |
+| Glass UI | UI Gallery (flat preview of every component and state) | Compiles; needs hardware |
+| Debug | Debug activity: camera preview, landmarks, handedness, pinch value, stats (glass card style) | Compiles; needs hardware |
 | Debug | Performance HUD (fps, hand fps, thermal) | Compiles; needs hardware |
 | Thermal | Thermal status listener, low-power offer, auto-throttle | Policy unit-tested; needs hardware |
 | Network | Cleartext only to configured PC on a private LAN | Unit-tested (`isPrivateLan`) |
