@@ -1,0 +1,5 @@
+# DeskVR PC companion (Python 3.11+ on Windows 10/11)
+mss>=9,<11
+Pillow>=10,<14
+websockets>=13,<18
+pynput>=1.7,<2
