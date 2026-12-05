@@ -48,7 +48,7 @@ From inside the `deskvr` folder:
 3. If Android Studio was just installed, open it once from the Start menu and click **Next** through its setup wizard. That downloads the Android SDK.
 4. Close PowerShell, open a new one, `cd` back into `deskvr`, and run the check again without `-Install`. Repeat until everything says `[OK]`.
 
-If the script won't run, do the same by hand: install **Android Studio** (https://developer.android.com/studio), open it, finish the wizard, then in **Settings > Languages & Frameworks > Android SDK** tick **Android 17 (API 37)** under *SDK Platforms*, and tick **Android SDK Command-line Tools** under *SDK Tools*.
+If the script won't run, do the same by hand: install **Android Studio** (https://developer.android.com/studio), open it, finish the wizard, then in **Settings > Languages & Frameworks > Android SDK** tick **Android API 37** (including its 37.2 update; tick *Show Package Details* to see it) under *SDK Platforms*, and tick **Android SDK Command-line Tools** under *SDK Tools*.
 
 ### Build the APK yourself
 
@@ -97,7 +97,7 @@ adb install -r app\build\outputs\apk\debug\app-debug.apk
 ### Watch the logs (useful when reporting a bug)
 
 ```
-adb logcat -s DeskVR
+adb logcat | findstr DeskVR
 ```
 
 ## 4. First run on the phone
@@ -155,7 +155,7 @@ Do these in order, inside the headset, using **Settings** in the VR toolbar (liv
 |---|---|
 | Phone gets hot or says it's throttling | Turn on **Low-power mode** (60 Hz, lower resolution, hand tracking at 15 fps). Close web screens you aren't using (max 4). Remove the phone case if possible. DeskVR also offers low power itself when the phone reports heat. |
 | Hands not detected | Use more light; MediaPipe struggles in dim rooms. Keep your hands 30–60 cm from the camera and inside its view. Try the ultrawide camera setting if your model has one. |
-| Hand is detected as the wrong hand / ray on the wrong side | Report it with `adb logcat -s DeskVR`. Handedness is flipped in code because the rear camera isn't mirrored, and this is unverified on hardware. |
+| Hand is detected as the wrong hand / ray on the wrong side | Report it with the log output (section 3, "Watch the logs"). Handedness is flipped in code because the rear camera isn't mirrored, and this is unverified on hardware. |
 | Screens drift sideways over time | Press volume down to recenter. Some drift is normal with rotation-only sensors. |
 | The world swims when I turn my head | Adjust FOV and IPD (calibration steps 1 and 3). |
 | Bluetooth headphones: video sound is late | Bluetooth adds about 150–250 ms of delay. Use low-latency earbuds (Galaxy Buds with Samsung's codec), or the phone speaker. |
@@ -163,7 +163,7 @@ Do these in order, inside the headset, using **Settings** in the VR toolbar (liv
 | PC Screen says "cannot reach PC" | Is the server window open? Are the phone and PC on the same Wi-Fi? Is the Wi-Fi set to *Private* on Windows? Did you allow the firewall prompt? Check the address matches the server window. |
 | PC Screen says "wrong token" | Copy the token from the server window again. It's stored in `pc-server\config.json`. |
 | Google sign-in refuses (Claude, YouTube) | The built-in browser is Firefox's engine (GeckoView), so sign-in usually works. If Google still blocks it, sign in with email and password instead of "Continue with Google". |
-| Black screen in VR | Exit and start again. If it repeats, send the `adb logcat -s DeskVR` output. |
+| Black screen in VR | Exit and start again. If it repeats, send the log output (section 3, "Watch the logs"). |
 
 ## 8. Privacy
 

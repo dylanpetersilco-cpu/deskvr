@@ -92,9 +92,9 @@ if ($sdkOk) {
 }
 Say ([bool]$sdkmanager) "sdkmanager" ($(if ($sdkmanager) { $sdkmanager } else { "not found. In Android Studio: Settings > Languages & Frameworks > Android SDK > SDK Tools > tick 'Android SDK Command-line Tools (latest)' > Apply" }))
 if ($sdkmanager -and $Install) {
-    Write-Host "    Accepting SDK licenses and installing platform 37, build-tools 36.0.0, platform-tools..." -ForegroundColor Cyan
+    Write-Host "    Accepting SDK licenses and installing platform 37.2, build-tools 36.0.0, platform-tools..." -ForegroundColor Cyan
     "y`ny`ny`ny`ny`ny`ny`ny`n" | & $sdkmanager --licenses | Out-Null
-    & $sdkmanager "platforms;android-37" "build-tools;36.0.0" "platform-tools"
+    & $sdkmanager "platforms;android-37.2" "build-tools;36.0.0" "platform-tools"
 }
 
 # --- adb ------------------------------------------------------------------------------------

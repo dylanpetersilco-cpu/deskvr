@@ -7,7 +7,10 @@ plugins {
 
 android {
     namespace = "com.deskvr"
-    compileSdk = 37
+    // GeckoView 161 and Compose 1.13 need Android API 37.2 (a minor SDK release) to compile against.
+    compileSdk {
+        version = release(37) { minorApiLevel = 2 }
+    }
 
     defaultConfig {
         applicationId = "com.deskvr"
