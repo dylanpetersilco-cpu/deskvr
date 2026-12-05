@@ -9,10 +9,9 @@ import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
 import androidx.core.content.ContextCompat
 import com.deskvr.debug.DebugActivity
+import com.deskvr.settings.GlassTheme
 import com.deskvr.settings.SettingsRepository
 import com.deskvr.settings.SettingsScreen
 import com.deskvr.vr.VrActivity
@@ -35,12 +34,13 @@ class MainActivity : ComponentActivity() {
         Log.i(TAG, "Device model: ${Build.MANUFACTURER} ${Build.MODEL} (${Build.DEVICE}), Android ${Build.VERSION.RELEASE}")
         repo = SettingsRepository(applicationContext)
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme()) {
+            GlassTheme {
                 SettingsScreen(
                     repo = repo,
                     deviceModel = "${Build.MANUFACTURER} ${Build.MODEL}",
                     onStartVr = { launchWithPermissions(VrActivity::class.java) },
                     onOpenDebug = { launchWithPermissions(DebugActivity::class.java) },
+                    onOpenGallery = { startActivity(Intent(this, com.deskvr.gallery.GalleryActivity::class.java)) },
                 )
             }
         }

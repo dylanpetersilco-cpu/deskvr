@@ -49,5 +49,11 @@
             android:exported="false"
             android:screenOrientation="landscape"
             android:theme="@style/Theme.DeskVR.Fullscreen" />
+
+        <activity
+            android:name=".gallery.GalleryActivity"
+            android:exported="false"
+            android:screenOrientation="landscape"
+            android:theme="@style/Theme.DeskVR.Fullscreen" />
     </application>
 </manifest>

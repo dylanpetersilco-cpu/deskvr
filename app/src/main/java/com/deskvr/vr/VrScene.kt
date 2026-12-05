@@ -57,14 +57,24 @@ import com.deskvr.net.PcApi
 import com.deskvr.net.PcInfo
 import com.deskvr.screens.ChromeHit
 import com.deskvr.screens.ScreenEntity
-import com.deskvr.ui.HudPanel
-import com.deskvr.ui.KeyboardPanel
-import com.deskvr.ui.LayoutsPanel
-import com.deskvr.ui.MenuRenderer
-import com.deskvr.ui.MessagePanel
-import com.deskvr.ui.Panel
-import com.deskvr.ui.SlidersPanel
-import com.deskvr.ui.Toolbar
+import com.deskvr.core.config.HandStyle
+import com.deskvr.core.ui.CubicBezier
+import com.deskvr.core.ui.GlassTokens
+import com.deskvr.core.ui.WordSuggestions
+import com.deskvr.ui.glass.DialogPanel
+import com.deskvr.ui.glass.Dock
+import com.deskvr.ui.glass.GlassPanel as Panel
+import com.deskvr.ui.glass.GlassRenderer
+import com.deskvr.ui.glass.HudCard
+import com.deskvr.ui.glass.KeyboardPanel
+import com.deskvr.ui.glass.LayoutsPanel
+import com.deskvr.ui.glass.MenuGlass
+import com.deskvr.ui.glass.PointerGlass
+import com.deskvr.ui.glass.QuickSettingsPanel
+import com.deskvr.ui.glass.SystemStatus
+import com.deskvr.ui.glass.ToastStack
+import com.deskvr.ui.glass.UiCtx
+import com.deskvr.ui.glass.WindowChrome
 import java.util.Locale
 import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.math.abs
@@ -83,6 +93,15 @@ interface SceneHost {
     fun thermalStatus(): Int
     fun thermalHeadroom(): Float
     val displayWidthMeters: Float
+    /** Battery percent (or -1) and whether it is charging. */
+    fun battery(): Pair<Int, Boolean>
+    /** Media volume 0..1. */
+    fun mediaVolume(): Float
+    fun setMediaVolume(v: Float)
+    /** True when a Bluetooth keyboard is connected. */
+    fun keyboardConnected(): Boolean
+    /** Leaves VR and opens the phone settings screen. */
+    fun openSettings()
 }
 
 /**
@@ -118,14 +137,24 @@ class VrScene(
     private var restored = false
 
     private val menu = WebMenuController(MenuConfig.DEFAULT_ITEMS, initialSettings.gestures.menuIdleTimeoutMs, initialSettings.gestures.menuMidlineOffsetMeters)
-    private var menuRenderer: MenuRenderer? = null
-    private val toolbar = Toolbar()
+    private val sysStatus = SystemStatus()
+    private val dock = Dock(sysStatus)
+    private val quick = QuickSettingsPanel(sysStatus)
     private val layoutsPanel = LayoutsPanel()
-    private val slidersPanel = SlidersPanel()
     private val keyboardPanel = KeyboardPanel()
-    private val messagePanel = MessagePanel()
-    private val hud = HudPanel()
-    private val panels: List<Panel> get() = listOf(messagePanel, keyboardPanel, slidersPanel, layoutsPanel, toolbar)
+    private val dialog = DialogPanel()
+    private val toasts = ToastStack()
+    private val hud = HudCard()
+    /** Front-most first (hit-testing order). */
+    private val panels: List<Panel> get() = listOf(dialog, keyboardPanel, quick, layoutsPanel, dock)
+    private var glass: GlassRenderer? = null
+    private var ui: UiCtx? = null
+    private var worldEnd = 0
+    private var lastStatusMs = 0L
+    private var typedWord = ""
+    private val hoverIds = HashMap<Hand, String?>()
+    private val invVP = FloatArray(16)
+    private var slowFrames = 0
 
     private val hands = mapOf(Hand.LEFT to HandRuntime(Hand.LEFT, initialSettings.gestures), Hand.RIGHT to HandRuntime(Hand.RIGHT, initialSettings.gestures))
     private var lastHandFrame: HandFrame? = null
@@ -156,9 +185,10 @@ class VrScene(
         shaders = Shaders()
         draw = Draw(shaders)
         passthrough.initGl()
-        menuRenderer = MenuRenderer(menu)
-        toolbar.placeAt(0f, -0.52f, 0.8f)
-        toolbar.passthroughOn = settings.passthroughEnabled
+        glass?.release()
+        glass = GlassRenderer(context).also { ui = UiCtx(it.batch) }
+        placeDock(0f)
+        dock.visible = true
         syncSliders()
         // (Re)create screen contents for the new GL context.
         if (!restored) {
@@ -211,8 +241,7 @@ class VrScene(
     fun release() {
         screens.forEach { it.content.releaseGl(); it.releaseChrome() }
         screens.clear()
-        menuRenderer?.release()
-        panels.forEach { it.release() }; hud.release()
+        glass?.release(); glass = null
         leftEye?.release(); rightEye?.release()
         passthrough.release()
     }
@@ -247,7 +276,6 @@ class VrScene(
             if (hands.values.none { (it.hit?.target as? Target.ScreenPart)?.entity === s }) s.hoveredButton = null
         }
         menu.tick(nowMs, dt)
-        messagePanel.tick(nowMs)
 
         val fovHalf = Math.toRadians(settings.fovDeg / 2.0).toFloat()
         val fwd = headQ.forward()
@@ -259,6 +287,7 @@ class VrScene(
             s.refreshChrome()
         }
 
+        composeUi(nowMs, dt)
         render(nowMs)
 
         fps.frame(nowMs)
@@ -344,7 +373,8 @@ class VrScene(
         for (p in panels) {
             val r = p.hit(ray) ?: continue
             val target: Target = when (p) {
-                keyboardPanel -> KeyboardLayout.hitTest(r.u, r.v)?.let { Target.KeyT(it) } ?: Target.PanelBackground(p)
+                keyboardPanel -> p.buttonAt(r.u, r.v)?.let { Target.PanelButtonT(p, it.id) }
+                    ?: keyboardPanel.keyAt(r.u, r.v)?.let { Target.KeyT(it) } ?: Target.PanelBackground(p)
                 else -> p.sliderAt(r.u, r.v)?.let { Target.PanelSliderT(p, it) }
                     ?: p.buttonAt(r.u, r.v)?.let { Target.PanelButtonT(p, it.id) }
                     ?: Target.PanelBackground(p)
@@ -377,8 +407,21 @@ class VrScene(
         }
         if (tgt is Target.ScreenPart) {
             tgt.entity.lastHoverMs = nowMs
-            tgt.entity.hoveredButton = (tgt.part as? ChromeHit.TopButton)?.id
+            tgt.entity.hoveredButton = when (val part = tgt.part) {
+                is ChromeHit.TopButton -> part.id
+                is ChromeHit.Handle -> "#grab"
+                is ChromeHit.Corner -> "#corner${part.index}"
+                is ChromeHit.Content -> null
+            }
         }
+        // A soft tick when the hand moves onto a new control.
+        val hoverId = when (tgt) {
+            is Target.PanelButtonT -> tgt.id; is Target.PanelSliderT -> tgt.slider.id
+            is Target.KeyT -> KeyboardPanel.keyId(tgt.key.row, tgt.key.x); is Target.MenuButton -> "menu${tgt.index}"
+            is Target.ScreenPart -> (tgt.part as? ChromeHit.TopButton)?.id?.let { "scr${tgt.entity.id}.$it" }
+            else -> null
+        }
+        if (hoverId != hoverIds[h.hand]) { hoverIds[h.hand] = hoverId; if (hoverId != null && h.grab == null) feedback.hover() }
         // Active grabs
         when (val g = h.grab) {
             is Grab.Content -> {
@@ -447,9 +490,9 @@ class VrScene(
         }
         when (val t = hit?.target) {
             is Target.MenuButton -> { selectMenuItem(t.index, nowMs); h.grab = Grab.Press }
-            is Target.PanelButtonT -> { feedback.click(); onPanelButton(t.panel, t.id, nowMs); h.grab = Grab.Press }
-            is Target.PanelSliderT -> h.grab = Grab.Slider(t.panel, t.slider)
-            is Target.KeyT -> { feedback.click(); onKeyboardKey(t.key, nowMs); h.grab = Grab.Press }
+            is Target.PanelButtonT -> { feedback.click(); t.panel.pressed = t.id; onPanelButton(t.panel, t.id, nowMs); h.grab = Grab.Press }
+            is Target.PanelSliderT -> { t.panel.pressed = t.slider.id; h.grab = Grab.Slider(t.panel, t.slider) }
+            is Target.KeyT -> { feedback.click(); keyboardPanel.pressed = KeyboardPanel.keyId(t.key.row, t.key.x); onKeyboardKey(t.key, nowMs); h.grab = Grab.Press }
             is Target.PanelBackground -> h.grab = Grab.Press
             is Target.ScreenPart -> onScreenPinch(h, t.entity, t.part, nowMs)
             null -> h.grab = Grab.Press
@@ -493,11 +536,12 @@ class VrScene(
                 val other = hands.getValue(h.hand.other())
                 if (other.grab is Grab.Scale) other.grab = Grab.Press
             }
-            is Grab.Slider -> setSlider(g.slider.id, slidersPanel.values[g.slider.id] ?: 0f, persist = true)
+            is Grab.Slider -> setSlider(g.slider.id, quick.values[g.slider.id] ?: 0f, persist = true)
             is Grab.Move -> layoutDirty = true
             Grab.Press, null -> Unit
         }
         h.grab = null
+        if (hands.values.none { it.grab != null }) panels.forEach { it.pressed = null }
     }
 
     private fun cancelGrab(h: HandRuntime) {
@@ -517,7 +561,7 @@ class VrScene(
 
     private fun focus(e: ScreenEntity) {
         if (focusedId != e.id) {
-            screens.firstOrNull { it.id == focusedId }?.let { if (it.addressEditing) { it.addressEditing = false; it.topBar.invalidate() } }
+            screens.firstOrNull { it.id == focusedId }?.let { if (it.addressEditing) { it.addressEditing = false } }
             focusedId = e.id
         }
     }
@@ -578,7 +622,6 @@ class VrScene(
             if (m == null) { showMessage("All ${info.monitors.size} PC monitors are already open.", now); return@refreshPcInfo }
             val size = ScreenSize.fromDiagonal(settings.defaultDiagonalIn, m.width.toFloat() / m.height)
             spawnScreen(ScreenKind.PC_MONITOR, "", size, m.index.toString())
-            messagePanel.visible = false
         }
     }
 
@@ -617,83 +660,132 @@ class VrScene(
             "address" -> {
                 e.addressEditing = true
                 e.addressBuffer = ""
-                e.topBar.invalidate()
                 showKeyboard(true)
             }
             "rotate" -> { e.state = e.state.copy(size = ScreenSize.clamp(e.state.size.rotated(), lockAspect = true)); applyResolutionAfterResize(e) }
             "size" -> { e.state = e.state.copy(size = SizePresets.next(e.state.size)); applyResolutionAfterResize(e) }
-            "curve" -> { e.state = e.state.copy(curved = !e.state.curved); e.topBar.invalidate(); layoutDirty = true }
+            "curve" -> { e.state = e.state.copy(curved = !e.state.curved); layoutDirty = true }
             "close" -> closeScreen(e)
         }
     }
 
     private fun onPanelButton(p: Panel, id: String, nowMs: Long) {
         when (p) {
-            toolbar -> when (id) {
-                "recenter" -> recenter(nowMs)
-                "passthrough" -> {
-                    updateSettings(settings.copy(passthroughEnabled = !settings.passthroughEnabled), persist = true)
-                    toolbar.passthroughOn = settings.passthroughEnabled
+            dock -> when {
+                id == "home" -> applyLayout("gather")
+                id.startsWith("app.") -> {
+                    val kind = ScreenKind.entries.firstOrNull { it.name == id.removePrefix("app.") } ?: return
+                    if (kind == ScreenKind.PC_MONITOR) spawnPcScreen(nowMs)
+                    else MenuConfig.DEFAULT_ITEMS.firstOrNull { it.kind == kind }?.let { spawnScreen(kind, it.url) }
                 }
-                "add" -> {
-                    val c = toolbar.pose.center + Vec3.UP * 0.2f
-                    menu.open(Hand.RIGHT, c, headYaw, nowMs)
-                    menu.lock(nowMs)
-                }
-                "layouts" -> toggle(layoutsPanel, -0.18f, 0.7f)
-                "keyboard" -> showKeyboard(!keyboardPanel.visible)
-                "dictation" -> host.toggleDictation()
-                "sliders" -> { syncSliders(); toggle(slidersPanel, -0.15f, 0.7f) }
-                "exit" -> { saveLayoutNow(); host.exit() }
+                id == "layouts" -> togglePopover(layoutsPanel)
+                id == "keyboard" -> showKeyboard(!keyboardPanel.visible)
+                id == "passthrough" -> setPassthrough(!settings.passthroughEnabled, nowMs)
+                id == "recenter" -> recenter(nowMs)
+                id == "status" -> { syncSliders(); togglePopover(quick) }
             }
-            layoutsPanel -> {
-                val states = screens.map { it.state }
-                val laid: List<ScreenState>? = when (id) {
-                    "gather" -> LayoutEngine.gather(states, headYaw, settings.defaultDistanceM)
-                    "test" -> { spawnScreen(ScreenKind.TEST_PATTERN, ""); null }
-                    "close" -> { layoutsPanel.visible = false; null }
-                    else -> SnapLayout.entries.firstOrNull { it.name == id }?.let { LayoutEngine.snap(states, it, headYaw, settings.defaultDistanceM) }
-                }
-                if (laid != null) {
-                    for (s in laid) screens.firstOrNull { it.id == s.id }?.let { e ->
-                        val sizeChanged = e.state.size != s.size
-                        e.state = s.copy(resolution = e.state.resolution)
-                        if (sizeChanged) applyResolutionAfterResize(e)
-                    }
-                    layoutDirty = true
+            layoutsPanel -> { applyLayout(id); layoutsPanel.visible = false }
+            quick -> when (id) {
+                "tile.passthrough" -> setPassthrough(!settings.passthroughEnabled, nowMs)
+                "tile.lowpower" -> setLowPower(!settings.lowPowerMode, nowMs)
+                "tile.keyboard" -> showMessage(if (sysStatus.keyboardConnected) "Bluetooth keyboard connected" else "Pair a Bluetooth keyboard in the phone's Bluetooth settings", nowMs, icon = "bluetooth")
+                "tile.pc" -> if (pcApi.configured) { showMessage("Checking the PC…", nowMs, icon = "pcLink"); refreshPcInfo { info, err ->
+                    showMessage(if (info != null) "PC connected: ${info.monitors.size} monitor(s)" else (err ?: "Couldn't reach the PC"), SystemClock.uptimeMillis(), icon = if (info != null) "check" else "alert") }
+                } else showMessage("Set your PC's address in Settings first", nowMs, icon = "pc")
+                "hz60" -> updateSettings(settings.copy(refreshHz = 60), persist = true).also { applyEffectiveSettings() }
+                "hz120" -> updateSettings(settings.copy(refreshHz = 120), persist = true).also { applyEffectiveSettings() }
+                "settings" -> { saveLayoutNow(); host.openSettings() }
+                "exit" -> confirmExit()
+            }
+            keyboardPanel -> when {
+                id == "kbclose" -> showKeyboard(false)
+                id.startsWith("sugg") -> {
+                    val word = keyboardPanel.suggestions.getOrNull(id.removePrefix("sugg").toIntOrNull() ?: -1) ?: return
+                    val rest = word.removePrefix(typedWord.lowercase())
+                    if (rest.isNotEmpty() && word.startsWith(typedWord.lowercase())) typeText(rest, nowMs)
+                    typeText(" ", nowMs)
+                    typedWord = ""; keyboardPanel.suggestions = emptyList()
                 }
             }
-            slidersPanel -> if (id == "close") slidersPanel.visible = false
-            messagePanel -> {
-                if (id == "action") messagePanel.action?.invoke()
-                messagePanel.visible = false
+            dialog -> {
+                dialog.visible = false
+                if (id == "dlg.ok") dialog.onOk?.invoke()
+                feedback.panelClosed()
             }
         }
     }
 
-    private fun toggle(p: Panel, pitch: Float, dist: Float) {
-        if (p.visible) { p.visible = false; return }
-        p.placeAt(headYaw, pitch, dist)
+    private fun confirmExit() {
+        quick.visible = false
+        dialog.placeAt(headYaw, -0.05f, GlassTokens.Layout.dialogDistanceM)
+        dialog.show("Exit VR?", "Your screens and layout are saved. You can come back to them next time.", "Exit VR", danger = true) {
+            saveLayoutNow(); host.exit()
+        }
+        feedback.panelOpened()
+    }
+
+    private fun setPassthrough(on: Boolean, nowMs: Long) {
+        updateSettings(settings.copy(passthroughEnabled = on), persist = true)
+        showMessage(if (on) "Passthrough on" else "Passthrough off", nowMs, icon = if (on) "passthrough" else "passthroughOff")
+    }
+
+    private fun applyLayout(id: String) {
+        val states = screens.map { it.state }
+        val laid: List<ScreenState>? = when (id) {
+            "gather" -> LayoutEngine.gather(states, headYaw, settings.defaultDistanceM)
+            "test" -> { spawnScreen(ScreenKind.TEST_PATTERN, ""); null }
+            else -> SnapLayout.entries.firstOrNull { it.name == id }?.let { LayoutEngine.snap(states, it, headYaw, settings.defaultDistanceM) }
+        }
+        if (laid != null) {
+            for (s in laid) screens.firstOrNull { it.id == s.id }?.let { e ->
+                val sizeChanged = e.state.size != s.size
+                e.state = s.copy(resolution = e.state.resolution)
+                if (sizeChanged) applyResolutionAfterResize(e)
+            }
+            layoutDirty = true
+        }
+    }
+
+    /** Dock: world-locked below the screens, tilted toward the user. */
+    private fun placeDock(yaw: Float) {
+        dock.placeAt(yaw, Math.toRadians(GlassTokens.Layout.dockPitchDeg.toDouble()).toFloat(), GlassTokens.Layout.dockDistanceM,
+            Math.toRadians(GlassTokens.Layout.dockTiltDeg.toDouble()).toFloat())
+    }
+
+    /** Popovers open just above the dock, facing the user. */
+    private fun togglePopover(p: Panel) {
+        if (p.visible) { p.visible = false; feedback.panelClosed(); return }
+        for (o in listOf(quick, layoutsPanel)) if (o !== p) o.visible = false
+        val pitch = dock.placement.pitch + Math.toRadians(14.0).toFloat()
+        p.placeAt(dock.placement.yaw, pitch, GlassTokens.Layout.panelDistanceM)
         p.visible = true
-        p.invalidate()
+        feedback.panelOpened()
     }
 
     private fun showKeyboard(show: Boolean) {
+        if (keyboardPanel.visible == show) return
         keyboardPanel.visible = show
-        toolbar.keyboardOn = show
-        if (show) { keyboardPanel.placeAt(headYaw, -0.42f, 0.55f); keyboardPanel.invalidate() }
+        if (show) {
+            keyboardPanel.placeAt(headYaw, Math.toRadians(GlassTokens.Layout.keyboardPitchDeg.toDouble()).toFloat(), GlassTokens.Layout.keyboardDistanceM,
+                Math.toRadians(25.0).toFloat())
+            feedback.panelOpened()
+        } else feedback.panelClosed()
     }
 
     private fun onKeyboardKey(key: com.deskvr.core.input.Key, nowMs: Long) {
-        if (key.type == KeyType.CLOSE) { showKeyboard(false); return }
+        when (key.type) {
+            KeyType.CLOSE -> { showKeyboard(false); return }
+            KeyType.MIC -> { host.toggleDictation(); return }
+            else -> Unit
+        }
         val out = keyboardPanel.state.press(key)
-        keyboardPanel.invalidate()
         when (out) {
-            is KeyOutput.Text -> typeText(out.text, nowMs)
-            KeyOutput.Backspace -> typeKey(KeyEvent.KEYCODE_DEL, nowMs)
-            KeyOutput.Enter -> typeKey(KeyEvent.KEYCODE_ENTER, nowMs)
+            is KeyOutput.Text -> { typeText(out.text, nowMs); typedWord = WordSuggestions.currentWord(typedWord + out.text) }
+            KeyOutput.Backspace -> { typeKey(KeyEvent.KEYCODE_DEL, nowMs); typedWord = typedWord.dropLast(1) }
+            KeyOutput.Enter -> { typeKey(KeyEvent.KEYCODE_ENTER, nowMs); typedWord = "" }
             KeyOutput.None -> Unit
         }
+        keyboardPanel.suggestions = if (typedWord.length >= 2) WordSuggestions.suggest(typedWord.lowercase()) else emptyList()
     }
 
     private fun focused(): ScreenEntity? = screens.firstOrNull { it.id == focusedId }
@@ -701,7 +793,7 @@ class VrScene(
     /** Text from the virtual keyboard or dictation into the focused field. */
     fun typeText(text: String, nowMs: Long = SystemClock.uptimeMillis()) {
         val e = focused() ?: run { showMessage("Pinch a screen first to type into it", nowMs); return }
-        if (e.addressEditing) { e.addressBuffer += text; e.topBar.invalidate(); return }
+        if (e.addressEditing) { e.addressBuffer += text; return }
         e.content.text(text)
     }
 
@@ -728,33 +820,39 @@ class VrScene(
                     if (c != 0) e.addressBuffer += String(Character.toChars(c))
                 }
             }
-            e.topBar.invalidate()
             return
         }
         e.content.key(event)
     }
 
+    @Volatile private var listening = false
+
     fun setListening(listening: Boolean, message: String?) {
-        toolbar.listening = listening
-        if (message != null) showMessage(message, SystemClock.uptimeMillis())
+        this.listening = listening
+        if (message != null) showMessage(message, SystemClock.uptimeMillis(), icon = if (listening) "mic" else null)
     }
 
     // ------------------------------------------------------------------ settings
 
     private fun syncSliders() {
-        slidersPanel.set("ipd", settings.ipdMm)
-        slidersPanel.set("k1", settings.k1)
-        slidersPanel.set("k2", settings.k2)
-        slidersPanel.set("opacity", settings.passthroughOpacity)
+        quick.set("volume", host.mediaVolume())
+        quick.set("ipd", settings.ipdMm)
+        quick.set("k1", settings.k1)
+        quick.set("k2", settings.k2)
+        quick.set("opacity", settings.passthroughOpacity)
+        quick.set("renderScale", settings.renderScale)
     }
 
     private fun setSlider(id: String, value: Float, persist: Boolean) {
-        slidersPanel.set(id, value)
+        quick.set(id, value)
         val s = when (id) {
+            "volume" -> { host.setMediaVolume(value); settings }
             "ipd" -> settings.copy(ipdMm = value)
             "k1" -> settings.copy(k1 = value)
             "k2" -> settings.copy(k2 = value)
             "opacity" -> settings.copy(passthroughOpacity = value)
+            // Render scale re-creates the eye buffers, so it is only applied on release.
+            "renderScale" -> if (persist) settings.copy(renderScale = value) else settings
             else -> settings
         }
         updateSettings(s, persist)
@@ -789,9 +887,19 @@ class VrScene(
 
     // ------------------------------------------------------------------ housekeeping
 
-    private fun showMessage(text: String, nowMs: Long, actionLabel: String? = null, action: (() -> Unit)? = null) {
-        messagePanel.placeAt(headYaw, -0.08f, 0.95f)
-        messagePanel.show(text, nowMs, actionLabel, action)
+    /**
+     * Short notices become glass toasts low in view. A notice with an action becomes a dialog
+     * (two pill buttons) so the action is a big, deliberate target.
+     */
+    private fun showMessage(text: String, nowMs: Long, actionLabel: String? = null, icon: String? = null, action: (() -> Unit)? = null) {
+        if (actionLabel != null && action != null) {
+            dialog.placeAt(headYaw, -0.05f, GlassTokens.Layout.dialogDistanceM)
+            dialog.show(actionLabel, text, actionLabel, danger = false, cancelLabel = "Not now", onOk = action)
+            feedback.panelOpened()
+            return
+        }
+        toasts.show(text, nowMs, icon)
+        feedback.toast()
     }
 
     private fun sourceFor(e: ScreenEntity): String = when {
@@ -815,7 +923,7 @@ class VrScene(
             when (ThermalPolicy.actionFor(status, settings.lowPowerMode)) {
                 ThermalAction.OFFER_LOW_POWER -> if (lastThermalOffer < status) {
                     lastThermalOffer = status
-                    showMessage("Phone is getting hot (${ThermalStatus.name(status)}). Switch to low-power mode?", nowMs, "Low power") { setLowPower(true, SystemClock.uptimeMillis()) }
+                    showMessage("Phone is getting hot (${ThermalStatus.name(status)}). Low-power mode lowers the frame rate and turns off glass blur.", nowMs, "Switch to low power") { setLowPower(true, SystemClock.uptimeMillis()) }
                 }
                 ThermalAction.FORCE_LOW_POWER -> { setLowPower(true, nowMs); showMessage("Phone is very hot. Low-power mode turned on. Consider a break.", nowMs) }
                 else -> Unit
@@ -838,6 +946,72 @@ class VrScene(
             hud.lines = listOf("Phone hot: ${ThermalStatus.name(lastThermal)}")
             hud.visible = true
         }
+    }
+
+    // ------------------------------------------------------------------ UI composition (once per frame)
+
+    private fun composeUi(nowMs: Long, dt: Float) {
+        val ctx = ui ?: return
+        val g = glass ?: return
+        val eff = settings.effective()
+        ctx.nowMs = nowMs; ctx.dtMs = dt * 1000f
+        ctx.uiScale = settings.uiScale; ctx.reduceMotion = settings.reduceMotion; ctx.highContrast = settings.highContrast
+        // Blur: off in low power, by setting, or while frames are slow (it comes back after a calm second).
+        slowFrames = if (frameMsAvg > 1000f / eff.refreshHz * 1.15f) (slowFrames + 1).coerceAtMost(240) else (slowFrames - 1).coerceAtLeast(0)
+        ctx.blur = eff.glassBlur && slowFrames < 60
+        g.blurEnabled = ctx.blur; g.highContrast = settings.highContrast
+        feedback.volume = settings.uiSoundVolume; feedback.haptics = settings.haptics
+        ctx.anim.step(ctx.dtMs, ctx.reduceMotion, nowMs)
+
+        if (nowMs - lastStatusMs > 1000) {
+            lastStatusMs = nowMs
+            val (pct, charging) = host.battery()
+            sysStatus.batteryPct = pct; sysStatus.charging = charging
+            sysStatus.clock = android.text.format.DateFormat.format("HH:mm", System.currentTimeMillis()).toString()
+            sysStatus.pcConfigured = pcApi.configured
+            sysStatus.pcConnected = pcInfo != null && screens.any { it.state.kind == ScreenKind.PC_MONITOR }
+            sysStatus.keyboardConnected = host.keyboardConnected()
+            sysStatus.thermalWarn = lastThermal >= ThermalStatus.MODERATE
+            sysStatus.thermalText = "Phone temperature: ${ThermalStatus.name(lastThermal).lowercase()}"
+        }
+        dock.running = screens.map { it.state.kind.name }.toSet()
+        dock.passthroughOn = settings.passthroughEnabled
+        dock.keyboardOpen = keyboardPanel.visible; dock.layoutsOpen = layoutsPanel.visible; dock.quickSettingsOpen = quick.visible
+        quick.passthroughOn = settings.passthroughEnabled; quick.lowPower = settings.lowPowerMode; quick.refreshHz = eff.refreshHz
+        keyboardPanel.listening = listening
+
+        val b = ctx.batch
+        b.clear()
+        // World layer: far to near so translucent layers blend in order.
+        for (e in screens) {
+            val moving = hands.values.any { (it.grab as? Grab.Move)?.entity === e }
+            val resizing = hands.values.any { val gr = it.grab; (gr is Grab.Resize && gr.entity === e) || (gr is Grab.Scale && gr.entity === e) }
+            WindowChrome.compose(ctx, e, nowMs, e.id == focusedId, moving, resizing)
+        }
+        for (p in panels.asReversed()) p.compose(ctx)
+        MenuGlass.compose(ctx, menu)
+        val views = hands.values.map { h ->
+            val ray = h.ray
+            val end = if (ray != null) (h.hit?.point ?: ray.at(1.2f)) else null
+            PointerGlass.HandView(h.world, ray?.origin, end, h.hit != null, h.pinch.isPinched, h.pinchRatio,
+                ray != null && h.present && !(h.web.isActive && menu.ownerHand == h.hand))
+        }
+        PointerGlass.composeHands(ctx, views, settings.handStyle)
+        worldEnd = b.vertexCount
+        // Overlay layer (no depth test): toasts, HUD, pointers.
+        toasts.compose(ctx, headYaw, headPitch, dt)
+        hud.compose(ctx, headYaw, headPitch, dt)
+        PointerGlass.composePointers(ctx, views)
+        b.upload()
+
+        // Passthrough blur for the glass backdrop (one small offscreen pass per new camera frame).
+        g.passOpacity = settings.passthroughOpacity
+        computePassRect(g.passRect)
+        g.updateBlur(passthrough.oesTexture, passthrough.texMatrix, passthrough.frameSerial, passthrough.uprightAspect,
+            settings.passthroughEnabled && passthrough.hasFrame)
+        // Floor shadows under screens and the dock in the void.
+        g.setFloorShadows(screens.take(7).map { floatArrayOf(it.state.pose.center.x, it.state.pose.center.z, it.state.size.widthM * 0.6f, 0.35f) } +
+            listOf(floatArrayOf(dock.placement.center.x, dock.placement.center.z, dock.widthM * 0.6f, 0.2f)))
     }
 
     // ------------------------------------------------------------------ rendering
@@ -875,104 +1049,79 @@ class VrScene(
     }
 
     private fun renderEye(nowMs: Long) {
+        val g = glass
         GLES30.glClearColor(0.02f, 0.025f, 0.035f, 1f)
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
         GLES30.glEnable(GLES30.GL_BLEND)
         GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
         GLES30.glDisable(GLES30.GL_DEPTH_TEST)
+        val showPass = settings.passthroughEnabled && passthrough.hasFrame
+        // The void shows when passthrough is off, and behind a partly transparent passthrough.
+        if (g != null && (!showPass || settings.passthroughOpacity < 0.99f)) {
+            Matrix.invertM(invVP, 0, draw.viewProj, 0)
+            g.drawBackground(invVP)
+        }
         drawPassthrough()
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
         GLES30.glDepthFunc(GLES30.GL_LEQUAL)
 
-        // Screens
+        // Screens: rounded corners, unfocused ones dimmed, new ones scale up from 0.92 and fade in.
+        val dimK = GlassTokens.Motion.focusDim
         for (e in screens) {
-            val p = e.spawnProgress(nowMs)
+            val p = CubicBezier.STANDARD.ease(e.spawnProgress(nowMs))
+            e.focusAnim.set(if (e.id == focusedId || screens.size == 1) 1f else 0f)
+            e.focusAnim.step(16f, settings.reduceMotion)
             val r = e.rect
-            val scale = 0.7f + 0.3f * p
+            val scale = if (settings.reduceMotion) 1f else GlassTokens.Motion.panelOpenFromScale + (1f - GlassTokens.Motion.panelOpenFromScale) * p
             val rect = r.copy(halfWidth = r.halfWidth * scale, halfHeight = r.halfHeight * scale)
-            if (e.id == focusedId) {
-                val border = rect.copy(center = rect.center - rect.normal * 0.002f, halfWidth = rect.halfWidth + 0.008f, halfHeight = rect.halfHeight + 0.008f)
-                draw.solidRect(border, FOCUS_COLOR)
-            }
+            val m = com.deskvr.core.ui.UiMetrics.metersPerDp(e.state.pose.distance, settings.uiScale)
+            val corner = (GlassTokens.Radius.panel * 0.6f * m / (rect.halfHeight * 2f)).coerceIn(0f, 0.2f)
+            val k = dimK + (1f - dimK) * e.focusAnim.value
+            tint[0] = k; tint[1] = k; tint[2] = k; tint[3] = 1f
             val tex = e.content.texture
-            if (tex != 0) draw.texturedRect(rect, tex, alpha = p, vFlip = e.content.topRowFirst)
+            if (tex != 0) draw.texturedRect(rect, tex, alpha = p, vFlip = e.content.topRowFirst, cornerRadius = corner, tint = tint)
             else draw.solidRect(rect, LOADING_COLOR)
-            if (e.status != null) {
-                val sr = WorldRect(rect.pointAt(0f, 0f) + rect.normal * 0.004f, rect.right, rect.up, minOf(0.25f, rect.halfWidth * 0.9f), 0.024f)
-                draw.texturedRect(sr, e.statusTex.update())
-            }
-            if (e.chromeVisible(nowMs, e.id == focusedId) && p >= 1f) {
-                draw.texturedRect(e.topBarRect(), e.topBar.update(), cornerRadius = 0.25f)
-                draw.solidRect(e.handleRect(), if (hands.values.any { (it.grab as? Grab.Move)?.entity === e }) FOCUS_COLOR else HANDLE_COLOR)
-                for (i in 0 until 4) {
-                    val c = e.cornerRect(i)
-                    val active = hands.values.any { (it.grab as? Grab.Resize)?.entity === e }
-                    draw.ring(c.center + c.normal * 0.001f, c.right, c.up, 0.012f, 0.006f, 1f, if (active) FOCUS_COLOR else HANDLE_COLOR)
-                }
-            }
         }
-        // Panels and menu
-        GLES30.glDepthMask(false)
-        for (p in panels.asReversed()) p.draw(draw)
-        menuRenderer?.draw(draw)
-        drawHands(nowMs)
-        GLES30.glDepthMask(true)
-        if (hud.visible) {
+        // Glass UI: world layer depth-tested without depth writes, overlay always on top.
+        if (g != null) {
+            GLES30.glDepthMask(false)
+            g.drawBatch(draw.viewProj, rot, 0, worldEnd)
             GLES30.glDisable(GLES30.GL_DEPTH_TEST)
-            val r = WorldRect(Vec3(0f, -0.17f, -0.6f), Vec3.RIGHT, Vec3.UP, hud.widthM / 2f, hud.heightM / 2f)
-            val savedVp = draw.viewProj.copyOf()
-            System.arraycopy(headLockedVP, 0, draw.viewProj, 0, 16)
-            draw.texturedRect(r, hud.textureId())
-            System.arraycopy(savedVp, 0, draw.viewProj, 0, 16)
+            g.drawBatch(draw.viewProj, rot, worldEnd, g.batch.vertexCount)
+            GLES30.glDepthMask(true)
+        }
+        // Recenter progress ring around an open palm.
+        for (h in hands.values) {
+            if (h.palmProgress <= 0.02f) continue
+            val pc = h.palmCenter() ?: continue
+            val toHead = (-pc).normalized()
+            val right = Vec3.UP.cross(toHead).normalized()
+            val up = toHead.cross(right)
+            draw.ring(pc + toHead * 0.02f, right, up, 0.06f, 0.008f, h.palmProgress, FOCUS_COLOR)
         }
     }
 
-    private fun drawPassthrough() {
+    /** Where the passthrough quad sits in head space (used by glass to sample the blurred camera). */
+    private fun computePassRect(out: FloatArray) {
         val s = settings
-        if (!s.passthroughEnabled || !passthrough.hasFrame) return
         val d = cameraDescription
         val hfov = d?.rawIntrinsics?.rotated(passthrough.rotationDegrees)?.horizontalFovDeg ?: 70f
         val dist = 20f
         val w = 2f * dist * tan(Math.toRadians(hfov / 2.0)).toFloat() * s.passthroughZoom
         val h = w / passthrough.uprightAspect
-        val c = Vec3(s.passthroughOffsetX * w, s.passthroughOffsetY * h, -dist)
-        val rect = WorldRect(c, Vec3.RIGHT, Vec3.UP, w / 2f, h / 2f)
+        out[0] = s.passthroughOffsetX * w; out[1] = s.passthroughOffsetY * h; out[2] = w; out[3] = h
+    }
+
+    private fun drawPassthrough() {
+        val s = settings
+        if (!s.passthroughEnabled || !passthrough.hasFrame) return
+        val pr = FloatArray(4).also { computePassRect(it) }
+        val rect = WorldRect(Vec3(pr[0], pr[1], -20f), Vec3.RIGHT, Vec3.UP, pr[2] / 2f, pr[3] / 2f)
         draw.texturedRect(rect, passthrough.oesTexture, oes = true, alpha = s.passthroughOpacity,
             texMatrix = passthrough.texMatrix, vFlip = false, mvp = headLockedVP)
     }
 
-    private fun drawHands(nowMs: Long) {
-        for (h in hands.values) {
-            val w = h.world ?: continue
-            val color = if (h.hand == Hand.LEFT) LEFT_COLOR else RIGHT_COLOR
-            val bones = ArrayList<Vec3>(LM.BONES.size)
-            for (i in LM.BONES.indices) bones += w[LM.BONES[i]]
-            draw.lines(bones, color.copyOf().also { it[3] = 0.6f }, 3f)
-            val tips = listOf(LM.THUMB_TIP, LM.INDEX_TIP, LM.MIDDLE_TIP, LM.RING_TIP, LM.PINKY_TIP).map { w[it] }
-            draw.points(tips, if (h.pinch.isPinched) PINCH_COLOR else color, 14f)
-            // Ray + cursor
-            val ray = h.ray
-            if (ray != null && !(h.web.isActive && menu.ownerHand == h.hand)) {
-                val hit = h.hit
-                val end = hit?.point ?: ray.at(1.5f)
-                draw.lines(listOf(ray.origin, end), if (hit != null) RAY_HIT_COLOR else RAY_COLOR, 2f)
-                if (hit != null) {
-                    val toHead = (-end).normalized()
-                    val right = Vec3.UP.cross(toHead).normalized()
-                    val up = toHead.cross(right)
-                    draw.disc(end + toHead * 0.003f, right, up, 0.006f * end.length(), if (h.pinch.isPinched) PINCH_COLOR else CURSOR_COLOR)
-                }
-            }
-            // Recenter progress ring around the palm
-            if (h.palmProgress > 0.02f) {
-                val pc = h.palmCenter() ?: continue
-                val toHead = (-pc).normalized()
-                val right = Vec3.UP.cross(toHead).normalized()
-                val up = toHead.cross(right)
-                draw.ring(pc + toHead * 0.02f, right, up, 0.06f, 0.008f, h.palmProgress, FOCUS_COLOR)
-            }
-        }
-    }
+    private val tint = FloatArray(4)
 
     companion object {
         private const val TAG = "DeskVR-Scene"

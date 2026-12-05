@@ -2,68 +2,64 @@ package com.deskvr.feedback
 
 import android.content.Context
 import android.media.AudioAttributes
-import android.media.AudioFormat
-import android.media.AudioTrack
+import android.media.SoundPool
+import android.os.Build
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
-import android.os.Build
-import kotlin.math.PI
-import kotlin.math.exp
-import kotlin.math.sin
+import com.deskvr.R
+import com.deskvr.core.ui.GlassTokens
 
 /**
- * Haptic + soft audio cue. The sound is a short generated two-tone chime played through normal
- * Android audio routing (Bluetooth, USB-C or speaker, whatever is active). Nothing is hard-coded.
+ * DeskVR Glass sounds and haptics. Sounds are synthesised by tools/gen_ui_sounds.py (no third-party
+ * audio) and play through normal Android routing. [volume] 0..1 and [haptics] come from settings.
  */
 class Feedback(context: Context) {
+    @Volatile var volume = GlassTokens.Sound.defaultVolume
+    @Volatile var haptics = true
+
     private val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= 31) {
         (context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
     } else {
         @Suppress("DEPRECATION") context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
     }
-    private val sampleRate = 44100
-    private val chime: ShortArray = synth(floatArrayOf(660f, 990f), 0.16f, 0.25f)
-    private val tick: ShortArray = synth(floatArrayOf(1200f), 0.04f, 0.12f)
+    private val pool = SoundPool.Builder().setMaxStreams(4).setAudioAttributes(
+        AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build(),
+    ).build()
+    private val hover = pool.load(context, R.raw.ui_hover, 1)
+    private val clickId = pool.load(context, R.raw.ui_click, 1)
+    private val open = pool.load(context, R.raw.ui_open, 1)
+    private val close = pool.load(context, R.raw.ui_close, 1)
+    private val recenter = pool.load(context, R.raw.ui_recenter, 1)
+    private val toastId = pool.load(context, R.raw.ui_toast, 1)
+    private var lastHoverMs = 0L
 
-    fun menuOpened() { vibrate(30); play(chime) }
-    fun click() { vibrate(12); play(tick) }
-    fun recentered() { vibrate(50); play(chime) }
+    /** Hover tick, rate-limited so sweeping across the dock isn't noisy. */
+    fun hover() {
+        val now = SystemClock.uptimeMillis()
+        if (now - lastHoverMs < 70) return
+        lastHoverMs = now
+        play(hover, 0.6f)
+    }
+    fun click() { vibrate(GlassTokens.Sound.hapticMs.toLong()); play(clickId) }
+    fun panelOpened() = play(open)
+    fun panelClosed() = play(close)
+    fun menuOpened() { vibrate(25); play(open) }
+    fun recentered() { vibrate(40); play(recenter) }
+    fun toast() = play(toastId, 0.7f)
+
+    private fun play(id: Int, gain: Float = 1f) {
+        val v = (volume * gain).coerceIn(0f, 1f)
+        if (v <= 0f || id == 0) return
+        try { pool.play(id, v, v, 1, 0, 1f) } catch (_: Exception) {}
+    }
 
     private fun vibrate(ms: Long) {
+        if (!haptics) return
         try { vibrator?.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE)) } catch (_: Exception) {}
     }
 
-    private fun play(pcm: ShortArray) {
-        Thread {
-            try {
-                val track = AudioTrack.Builder()
-                    .setAudioAttributes(AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
-                    .setAudioFormat(AudioFormat.Builder().setSampleRate(sampleRate)
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
-                    .setTransferMode(AudioTrack.MODE_STATIC)
-                    .setBufferSizeInBytes(pcm.size * 2)
-                    .build()
-                track.write(pcm, 0, pcm.size)
-                track.play()
-                Thread.sleep(pcm.size * 1000L / sampleRate + 50)
-                track.release()
-            } catch (_: Exception) {}
-        }.start()
-    }
-
-    private fun synth(freqs: FloatArray, seconds: Float, volume: Float): ShortArray {
-        val n = (sampleRate * seconds * freqs.size).toInt()
-        val out = ShortArray(n)
-        val per = n / freqs.size
-        for (i in 0 until n) {
-            val f = freqs[(i / per).coerceAtMost(freqs.size - 1)]
-            val local = (i % per).toFloat() / sampleRate
-            val env = exp(-local * 18f) * minOf(1f, local * 400f)
-            out[i] = (sin(2 * PI * f * i / sampleRate) * env * volume * Short.MAX_VALUE).toInt().toShort()
-        }
-        return out
-    }
+    fun release() = pool.release()
 }

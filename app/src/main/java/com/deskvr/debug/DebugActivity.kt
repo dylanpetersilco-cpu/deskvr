@@ -72,7 +72,14 @@ class DebugActivity : ComponentActivity() {
         var error: String? = null
         private val dot = Paint(Paint.ANTI_ALIAS_FLAG)
         private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 4f; color = Color.argb(200, 255, 255, 255) }
-        private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 34f; setShadowLayer(4f, 0f, 0f, Color.BLACK) }
+        // DeskVR Glass look: Inter text on a rounded dark-glass card (tokens from design/tokens.json).
+        private val inter = androidx.core.content.res.ResourcesCompat.getFont(ctx, com.deskvr.R.font.inter_regular)
+        private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 32f; typeface = inter }
+        private val card = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = com.deskvr.core.ui.GlassTokens.Color.glassTint.toInt() }
+        private val cardStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = com.deskvr.core.ui.GlassTokens.Color.glassStroke.toInt(); style = Paint.Style.STROKE; strokeWidth = 2f
+        }
+        private val chip = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = com.deskvr.core.ui.GlassTokens.Color.toastBackdrop.toInt() }
         private val fps = FpsCounter()
         private var lastFrame: HandFrame? = null
         private val handFps = FpsCounter()
@@ -121,10 +128,17 @@ class DebugActivity : ComponentActivity() {
                         if (HandGeometry.isFist(f)) append(" [fist]")
                         append(" T${f.thumb.b()} I${f.index.b()} M${f.middle.b()} R${f.ring.b()} P${f.pinky.b()}")
                     }
-                    c.drawText(state, x(LM.WRIST) - 120f, y(LM.WRIST) + 50f, text)
+                    val tw = text.measureText(state)
+                    val r = android.graphics.RectF(x(LM.WRIST) - 140f, y(LM.WRIST) + 18f, x(LM.WRIST) - 100f + tw, y(LM.WRIST) + 66f)
+                    c.drawRoundRect(r, 24f, 24f, chip)
+                    c.drawText(state, x(LM.WRIST) - 120f, y(LM.WRIST) + 52f, text)
                 }
             }
-            lines.forEachIndexed { i, s -> c.drawText(s, 24f, 50f + i * 42f, text) }
+            val cw = (lines.maxOfOrNull { text.measureText(it) } ?: 0f) + 56f
+            val cr = android.graphics.RectF(16f, 16f, 16f + cw, 16f + lines.size * 42f + 34f)
+            c.drawRoundRect(cr, 28f, 28f, card)
+            c.drawRoundRect(cr, 28f, 28f, cardStroke)
+            lines.forEachIndexed { i, s -> c.drawText(s, 44f, 62f + i * 42f, text) }
             postInvalidateOnAnimation()
         }
 

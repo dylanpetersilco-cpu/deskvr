@@ -8,12 +8,12 @@ sealed class KeyOutput {
     object None : KeyOutput()
 }
 
-enum class KeyType { CHAR, SHIFT, CAPS, BACKSPACE, ENTER, SPACE, CLOSE }
+enum class KeyType { CHAR, SHIFT, CAPS, BACKSPACE, ENTER, SPACE, CLOSE, MIC }
 
 /** A key in keyboard-local units (1 unit = one standard key width), row 0 at the top. */
 data class Key(val label: String, val type: KeyType, val row: Int, val x: Float, val width: Float, val char: Char = ' ')
 
-/** Large-key QWERTY layout with shift/caps, backspace, enter, space and a ". / : -" row. */
+/** Large-key QWERTY layout with shift/caps, backspace, enter, space, a mic key and a ". / : -" row. Close lives on the suggestion bar. */
 object KeyboardLayout {
     const val COLUMNS = 11f
     const val ROWS = 5
@@ -28,13 +28,13 @@ object KeyboardLayout {
         add(Key("⏎", KeyType.ENTER, 1, 10f, 1f))
         add(Key("Caps", KeyType.CAPS, 2, 0f, 1f))
         row(2, "asdfghjkl", 1f)
-        add(Key("⇧", KeyType.SHIFT, 3, 0f, 1.5f))
-        row(3, "zxcvbnm", 1.5f)
-        row(3, ",?", 8.5f)
-        add(Key("✕", KeyType.CLOSE, 3, 10.5f, 0.5f))
-        row(4, "./:-", 0f)
-        add(Key("@", KeyType.CHAR, 4, 4f, 1f, '@'))
-        add(Key("space", KeyType.SPACE, 4, 5f, 6f))
+        add(Key("⇧", KeyType.SHIFT, 3, 0f, 2f))
+        row(3, "zxcvbnm", 2f)
+        row(3, ",?", 9f)
+        add(Key("Mic", KeyType.MIC, 4, 0f, 1f))
+        row(4, "./:-", 1f)
+        add(Key("@", KeyType.CHAR, 4, 5f, 1f, '@'))
+        add(Key("space", KeyType.SPACE, 4, 6f, 5f))
     }
 
     /** Hit test in normalised panel coordinates (u right 0..1, v down 0..1). */
@@ -59,7 +59,7 @@ class KeyboardState {
         KeyType.BACKSPACE -> KeyOutput.Backspace
         KeyType.ENTER -> KeyOutput.Enter
         KeyType.SPACE -> KeyOutput.Text(" ")
-        KeyType.CLOSE -> KeyOutput.None
+        KeyType.CLOSE, KeyType.MIC -> KeyOutput.None
         KeyType.CHAR -> {
             val upper = shift xor caps
             val c = if (upper) shifted(key.char) else key.char

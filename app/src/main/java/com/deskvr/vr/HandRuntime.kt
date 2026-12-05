@@ -13,8 +13,8 @@ import com.deskvr.core.math.Vec3
 import com.deskvr.core.screens.ScreenPose
 import com.deskvr.core.screens.ScreenSize
 import com.deskvr.screens.ScreenEntity
-import com.deskvr.ui.Panel
-import com.deskvr.ui.PanelSlider
+import com.deskvr.ui.glass.GlassPanel as Panel
+import com.deskvr.ui.glass.PanelSlider
 
 /** Something a hand ray can point at. */
 sealed class Target {

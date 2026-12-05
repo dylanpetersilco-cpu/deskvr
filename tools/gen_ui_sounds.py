@@ -1,0 +1,42 @@
+#!/usr/bin/env python3
+"""
+Synthesises DeskVR Glass UI sounds (no recorded or third-party audio) into app/src/main/res/raw/.
+Soft sine tones with fast attack and exponential decay, 44.1 kHz mono 16-bit WAV.
+Frequencies come from design/tokens.json ("sound"). Re-run after changing tokens:
+    python3 tools/gen_ui_sounds.py
+"""
+import json, math, os, struct, wave
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+S = json.load(open(os.path.join(ROOT, "design", "tokens.json")))["sound"]
+OUT = os.path.join(ROOT, "app", "src", "main", "res", "raw")
+RATE = 44100
+
+def tone(parts, gain):
+    """parts: list of (freq_start, freq_end, seconds, decay_per_s)."""
+    out = []
+    for f0, f1, dur, decay in parts:
+        n = int(RATE * dur); phase = 0.0
+        for i in range(n):
+            t = i / RATE
+            f = f0 + (f1 - f0) * (i / max(1, n - 1))
+            phase += 2 * math.pi * f / RATE
+            env = min(1.0, t * 600) * math.exp(-t * decay)
+            # a touch of the octave for a rounder, glassy timbre
+            out.append(gain * env * (0.82 * math.sin(phase) + 0.18 * math.sin(2 * phase)))
+    tail = int(RATE * 0.01)
+    out += [0.0] * tail
+    return out
+
+def write(name, samples):
+    os.makedirs(OUT, exist_ok=True)
+    with wave.open(os.path.join(OUT, name + ".wav"), "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(RATE)
+        w.writeframes(b"".join(struct.pack("<h", int(max(-1, min(1, s)) * 32767)) for s in samples))
+
+write("ui_hover", tone([(S["hoverHz"], S["hoverHz"], 0.025, 160)], 0.10))
+write("ui_click", tone([(S["clickHz"], S["clickHz"] * 0.9, 0.05, 70)], 0.30))
+write("ui_open", tone([(S["openHz"], S["openHz"], 0.09, 30), (S["openHz"] * 1.5, S["openHz"] * 1.5, 0.14, 22)], 0.22))
+write("ui_close", tone([(S["closeHz"] * 1.5, S["closeHz"] * 1.5, 0.08, 34), (S["closeHz"], S["closeHz"], 0.13, 26)], 0.20))
+write("ui_recenter", tone([(S["openHz"], S["openHz"], 0.08, 28), (S["openHz"] * 1.25, S["openHz"] * 1.25, 0.08, 28), (S["openHz"] * 1.5, S["openHz"] * 1.5, 0.18, 18)], 0.22))
+write("ui_toast", tone([(S["clickHz"] * 0.75, S["clickHz"] * 0.75, 0.12, 30)], 0.14))
+print("wrote UI sounds to", OUT)

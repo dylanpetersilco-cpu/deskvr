@@ -207,4 +207,39 @@ class VrActivity : ComponentActivity(), SceneHost {
     override val displayWidthMeters: Float get() = widthMeters
 
     companion object { private const val TAG = "DeskVR" }
+
+    // Battery and volume come from sticky system state; safe to read from the GL thread.
+    override fun battery(): Pair<Int, Boolean> {
+        val i = registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED)) ?: return -1 to false
+        val level = i.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1)
+        val scale = i.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100)
+        val st = i.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1)
+        val pct = if (level >= 0 && scale > 0) level * 100 / scale else -1
+        return pct to (st == android.os.BatteryManager.BATTERY_STATUS_CHARGING || st == android.os.BatteryManager.BATTERY_STATUS_FULL)
+    }
+
+    private val audio by lazy { getSystemService(android.media.AudioManager::class.java) }
+
+    override fun mediaVolume(): Float {
+        val max = audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        return audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC).toFloat() / max
+    }
+
+    override fun setMediaVolume(v: Float) {
+        val max = audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
+        val idx = (v.coerceIn(0f, 1f) * max).toInt()
+        if (idx != audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)) audio.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, idx, 0)
+    }
+
+    /** A physical alphabetic keyboard is attached (Bluetooth keyboards report this; no extra permission needed). */
+    override fun keyboardConnected(): Boolean {
+        val c = resources.configuration
+        return c.keyboard == android.content.res.Configuration.KEYBOARD_QWERTY &&
+            c.hardKeyboardHidden == android.content.res.Configuration.HARDKEYBOARDHIDDEN_NO
+    }
+
+    override fun openSettings() = runOnUiThread {
+        startActivity(android.content.Intent(this, com.deskvr.MainActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP))
+        finish()
+    }
 }

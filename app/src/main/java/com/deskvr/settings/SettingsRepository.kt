@@ -61,6 +61,13 @@ class SettingsRepository(private val context: Context) {
         val euroBeta = floatPreferencesKey("g_euro_beta")
         val palmWidth = floatPreferencesKey("g_palm_width")
         val layout = stringPreferencesKey("saved_layout")
+        val uiScale = floatPreferencesKey("ui_scale")
+        val reduceMotion = booleanPreferencesKey("ui_reduce_motion")
+        val highContrast = booleanPreferencesKey("ui_high_contrast")
+        val uiVolume = floatPreferencesKey("ui_sound_volume")
+        val haptics = booleanPreferencesKey("ui_haptics")
+        val blur = booleanPreferencesKey("ui_glass_blur")
+        val handStyle = stringPreferencesKey("ui_hand_style")
     }
 
     val settings: Flow<DeskVrSettings> = context.dataStore.data.map { it.toSettings() }
@@ -83,6 +90,8 @@ class SettingsRepository(private val context: Context) {
             p[K.shoulderX] = c.shoulderOffsetX; p[K.shoulderY] = c.shoulderOffsetY
             p[K.camX] = c.cameraOffsetX; p[K.camY] = c.cameraOffsetY
             p[K.hud] = c.perfHud; p[K.lowPower] = c.lowPowerMode
+            p[K.uiScale] = c.uiScale; p[K.reduceMotion] = c.reduceMotion; p[K.highContrast] = c.highContrast
+            p[K.uiVolume] = c.uiSoundVolume; p[K.haptics] = c.haptics; p[K.blur] = c.glassBlur; p[K.handStyle] = c.handStyle.name
             val g = c.gestures
             p[K.pinchClose] = g.pinchCloseRatio; p[K.pinchOpen] = g.pinchOpenRatio
             p[K.extendRatio] = g.fingerExtendRatio; p[K.thumbRatio] = g.thumbExtendPalmRatio
@@ -138,6 +147,13 @@ class SettingsRepository(private val context: Context) {
             ),
             perfHud = this[K.hud] ?: d.perfHud,
             lowPowerMode = this[K.lowPower] ?: d.lowPowerMode,
+            uiScale = this[K.uiScale] ?: d.uiScale,
+            reduceMotion = this[K.reduceMotion] ?: d.reduceMotion,
+            highContrast = this[K.highContrast] ?: d.highContrast,
+            uiSoundVolume = this[K.uiVolume] ?: d.uiSoundVolume,
+            haptics = this[K.haptics] ?: d.haptics,
+            glassBlur = this[K.blur] ?: d.glassBlur,
+            handStyle = enumOr(this[K.handStyle], d.handStyle),
         ).clamped()
     }
 

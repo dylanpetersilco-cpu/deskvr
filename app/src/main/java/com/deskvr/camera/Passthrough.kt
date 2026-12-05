@@ -28,6 +28,9 @@ class Passthrough {
     val texMatrix = FloatArray(16).also { Matrix.setIdentityM(it, 0) }
     var hasFrame = false
         private set
+    /** Increments on every new camera frame (GL thread); lets the glass blur skip unchanged frames. */
+    var frameSerial = 0L
+        private set
 
     /** GL thread. */
     fun initGl() {
@@ -63,6 +66,7 @@ class Passthrough {
             st.getTransformMatrix(stMatrix)
             Matrix.multiplyMM(texMatrix, 0, stMatrix, 0, rotationUv(rotationDegrees), 0)
             hasFrame = true
+            frameSerial++
         } catch (_: Exception) {}
     }
 

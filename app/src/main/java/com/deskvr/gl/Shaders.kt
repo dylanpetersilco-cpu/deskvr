@@ -52,7 +52,8 @@ void main() {
     vRaw = aUv;
 }"""
 
-        // uCorner > 0 rounds the corners of the quad (UI panels); uTint multiplies the colour.
+        // uCorner > 0 rounds the corners of the quad with an anti-aliased signed distance
+        // (uCorner = radius as a fraction of width/height). uTint multiplies the colour.
         const val TEX_FS = """#version 300 es
 precision mediump float;
 in vec2 vUv;
@@ -64,8 +65,13 @@ out vec4 outColor;
 void main() {
     vec4 c = texture(uTex, vUv) * uTint;
     if (uCorner.x > 0.0) {
-        vec2 d = min(vRaw, 1.0 - vRaw) / uCorner;
-        if (d.x < 1.0 && d.y < 1.0 && length(vec2(1.0) - d) > 1.0) discard;
+        // Work in units of the corner radius so the curve is circular on non-square quads.
+        vec2 p = (min(vRaw, 1.0 - vRaw)) / uCorner;
+        vec2 q = vec2(1.0) - p;
+        float d = (q.x > 0.0 && q.y > 0.0) ? length(q) - 1.0 : -1.0;
+        float aa = max(fwidth(d), 1e-4);
+        c.a *= 1.0 - smoothstep(-aa, aa, d);
+        if (c.a <= 0.0) discard;
     }
     outColor = c;
 }"""
