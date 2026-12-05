@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>DeskVR Glass – mockups</title>
+<link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="glass.css">
+<style>.col { display: flex; flex-direction: column; gap: 24px; align-items: center; } .row { display:flex; gap: 24px; align-items: center; }</style>
+</head><body>
+<!--ICONS--><svg xmlns="http://www.w3.org/2000/svg" style="display:none">
+<symbol id="i-alert" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+<symbol id="i-assistant" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z"/><path d="M20 2v4"/><path d="M22 4h-4"/><path d="M2 20a2 2 0 1 0 4 0a2 2 0 1 0 -4 0Z"/></symbol>
+<symbol id="i-back" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></symbol>
+<symbol id="i-backspace" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 5a2 2 0 0 0-1.344.519l-6.328 5.74a1 1 0 0 0 0 1.481l6.328 5.741A2 2 0 0 0 10 19h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z"/><path d="m12 9 6 6"/><path d="m18 9-6 6"/></symbol>
+<symbol id="i-batteryCharging" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m11 7-3 5h4l-3 5"/><path d="M14.856 6H16a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.935"/><path d="M22 14v-4"/><path d="M5.14 18H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h2.936"/></symbol>
+<symbol id="i-batteryFull" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 10v4"/><path d="M14 10v4"/><path d="M22 14v-4"/><path d="M6 10v4"/><path d="M4 6h12a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2v-8a2 2 0 0 1 2 -2Z"/></symbol>
+<symbol id="i-batteryLow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 14v-4"/><path d="M6 14v-4"/><path d="M4 6h12a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2v-8a2 2 0 0 1 2 -2Z"/></symbol>
+<symbol id="i-batteryMedium" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 14v-4"/><path d="M22 14v-4"/><path d="M6 14v-4"/><path d="M4 6h12a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2v-8a2 2 0 0 1 2 -2Z"/></symbol>
+<symbol id="i-bluetooth" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 7 10 10-5 5V2l5 5L7 17"/></symbol>
+<symbol id="i-blur" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 16.3c2.2 0 4-1.83 4-4.05 0-1.16-.57-2.26-1.71-3.19S7.29 6.75 7 5.3c-.29 1.45-1.14 2.84-2.29 3.76S3 11.1 3 12.25c0 2.22 1.8 4.05 4 4.05"/><path d="M12.56 6.6A11 11 0 0 0 14 3.02c.5 2.5 2 4.9 4 6.5s3 3.5 3 5.5a6.98 6.98 0 0 1-11.91 4.97"/></symbol>
+<symbol id="i-brightness" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 12a4 4 0 1 0 8 0a4 4 0 1 0 -8 0Z"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></symbol>
+<symbol id="i-browser" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0Z"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></symbol>
+<symbol id="i-caps" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 16a1 1 0 0 0 1-1v-2a1 1 0 0 1 1-1h3.293a.707.707 0 0 0 .5-1.207l-6.939-6.939a1.207 1.207 0 0 0-1.708 0l-6.94 6.94a.707.707 0 0 0 .5 1.206H8a1 1 0 0 1 1 1v2a1 1 0 0 0 1 1z"/><path d="M9 20h6"/></symbol>
+<symbol id="i-centerSides" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 3h5a1 1 0 0 1 1 1v7a1 1 0 0 1 -1 1h-5a1 1 0 0 1 -1 -1v-7a1 1 0 0 1 1 -1Z"/><path d="M15 3h5a1 1 0 0 1 1 1v3a1 1 0 0 1 -1 1h-5a1 1 0 0 1 -1 -1v-3a1 1 0 0 1 1 -1Z"/><path d="M15 12h5a1 1 0 0 1 1 1v7a1 1 0 0 1 -1 1h-5a1 1 0 0 1 -1 -1v-7a1 1 0 0 1 1 -1Z"/><path d="M4 16h5a1 1 0 0 1 1 1v3a1 1 0 0 1 -1 1h-5a1 1 0 0 1 -1 -1v-3a1 1 0 0 1 1 -1Z"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></symbol>
+<symbol id="i-chevronRight" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></symbol>
+<symbol id="i-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+<symbol id="i-contrast" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0Z"/><path d="M12 18a6 6 0 0 0 0-12z"/></symbol>
+<symbol id="i-curve" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 5a2 2 0 1 0 4 0a2 2 0 1 0 -4 0Z"/><path d="M3 19a2 2 0 1 0 4 0a2 2 0 1 0 -4 0Z"/><path d="M5 17A12 12 0 0 1 17 5"/></symbol>
+<symbol id="i-enter" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 4v7a4 4 0 0 1-4 4H4"/><path d="m9 10-5 5 5 5"/></symbol>
+<symbol id="i-exit" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/></symbol>
+<symbol id="i-gather" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 15 6 6m-6-6v4.8m0-4.8h4.8"/><path d="M9 19.8V15m0 0H4.2M9 15l-6 6"/><path d="M15 4.2V9m0 0h4.8M15 9l6-6"/><path d="M9 4.2V9m0 0H4.2M9 9 3 3"/></symbol>
+<symbol id="i-grid2x2" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18"/><path d="M3 12h18"/><path d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2Z"/></symbol>
+<symbol id="i-hand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 11V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2"/><path d="M14 10V4a2 2 0 0 0-2-2 2 2 0 0 0-2 2v2"/><path d="M10 10.5V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></symbol>
+<symbol id="i-haptics" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m2 8 2 2-2 2 2 2-2 2"/><path d="m22 8-2 2 2 2-2 2 2 2"/><path d="M10 5h4a2 2 0 0 1 2 2v10a2 2 0 0 1 -2 2h-4a2 2 0 0 1 -2 -2v-10a2 2 0 0 1 2 -2Z"/></symbol>
+<symbol id="i-home" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+<symbol id="i-ipd" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 15a4 4 0 1 0 8 0a4 4 0 1 0 -8 0Z"/><path d="M14 15a4 4 0 1 0 8 0a4 4 0 1 0 -8 0Z"/><path d="M14 15a2 2 0 0 0-2-2 2 2 0 0 0-2 2"/><path d="M2.5 13 5 7c.7-1.3 1.4-2 3-2"/><path d="M21.5 13 19 7c-.7-1.3-1.5-2-3-2"/></symbol>
+<symbol id="i-keyboard" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 8h.01"/><path d="M12 12h.01"/><path d="M14 8h.01"/><path d="M16 12h.01"/><path d="M18 8h.01"/><path d="M6 8h.01"/><path d="M7 16h10"/><path d="M8 12h.01"/><path d="M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-16a2 2 0 0 1 -2 -2v-12a2 2 0 0 1 2 -2Z"/></symbol>
+<symbol id="i-layouts" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 3h5a1 1 0 0 1 1 1v5a1 1 0 0 1 -1 1h-5a1 1 0 0 1 -1 -1v-5a1 1 0 0 1 1 -1Z"/><path d="M15 3h5a1 1 0 0 1 1 1v5a1 1 0 0 1 -1 1h-5a1 1 0 0 1 -1 -1v-5a1 1 0 0 1 1 -1Z"/><path d="M15 14h5a1 1 0 0 1 1 1v5a1 1 0 0 1 -1 1h-5a1 1 0 0 1 -1 -1v-5a1 1 0 0 1 1 -1Z"/><path d="M4 14h5a1 1 0 0 1 1 1v5a1 1 0 0 1 -1 1h-5a1 1 0 0 1 -1 -1v-5a1 1 0 0 1 1 -1Z"/></symbol>
+<symbol id="i-lens" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0Z"/><path d="m14.31 8 5.74 9.94"/><path d="M9.69 8h11.48"/><path d="m7.38 12 5.74-9.94"/><path d="M9.69 16 3.95 6.06"/><path d="M14.31 16H2.83"/><path d="m16.62 12-5.74 9.94"/></symbol>
+<symbol id="i-link" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 17H7A5 5 0 0 1 7 7h2"/><path d="M15 7h2a5 5 0 1 1 0 10h-2"/><path d="M8 12L16 12"/></symbol>
+<symbol id="i-lowPower" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 20a10 10 0 0 0 10-10 25.9 25.9 0 0 0-1.04-7.281 1 1 0 0 0-1.755-.325C15.833 5.5 13 5.5 9.8 6.1A7 7 0 0 0 11 20"/><path d="M2 21a5 5 0 0 1 2.911-4.544C7.613 15.212 8.351 15.24 11 13"/></symbol>
+<symbol id="i-mic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19v3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 2h0a3 3 0 0 1 3 3v7a3 3 0 0 1 -3 3h0a3 3 0 0 1 -3 -3v-7a3 3 0 0 1 3 -3Z"/></symbol>
+<symbol id="i-minus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/></symbol>
+<symbol id="i-more" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0Z"/><path d="M18 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0Z"/><path d="M4 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0Z"/></symbol>
+<symbol id="i-motion" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.8 19.6A2 2 0 1 0 14 16H2"/><path d="M17.5 8a2.5 2.5 0 1 1 2 4H2"/><path d="M9.8 4.4A2 2 0 1 1 11 8H2"/></symbol>
+<symbol id="i-passthrough" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><path d="M9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0Z"/></symbol>
+<symbol id="i-passthroughOff" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.8 10.8 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/></symbol>
+<symbol id="i-pc" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 3h16a2 2 0 0 1 2 2v10a2 2 0 0 1 -2 2h-16a2 2 0 0 1 -2 -2v-10a2 2 0 0 1 2 -2Z"/><path d="M8 21L16 21"/><path d="M12 17L12 21"/></symbol>
+<symbol id="i-pcLink" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 8V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6"/><path d="M2 12a9 9 0 0 1 8 8"/><path d="M2 16a5 5 0 0 1 4 4"/><path d="M2 20L2.01 20"/></symbol>
+<symbol id="i-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
+<symbol id="i-recenter" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12L5 12"/><path d="M19 12L22 12"/><path d="M12 2L12 5"/><path d="M12 19L12 22"/><path d="M5 12a7 7 0 1 0 14 0a7 7 0 1 0 -14 0Z"/><path d="M9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0Z"/></symbol>
+<symbol id="i-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></symbol>
+<symbol id="i-reload" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></symbol>
+<symbol id="i-renderScale" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></symbol>
+<symbol id="i-rotate" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 9V7a2 2 0 0 0-2-2h-6"/><path d="m15 2-3 3 3 3"/><path d="M20 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2"/></symbol>
+<symbol id="i-rowOf3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2Z"/><path d="M9 3v18"/><path d="M15 3v18"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21 21-4.34-4.34"/><path d="M3 11a8 8 0 1 0 16 0a8 8 0 1 0 -16 0Z"/></symbol>
+<symbol id="i-settings" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><path d="M9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0Z"/></symbol>
+<symbol id="i-shift" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 19a1 1 0 0 0 1 1h4a1 1 0 0 0 1-1v-6a1 1 0 0 1 1-1h3.293a.707.707 0 0 0 .5-1.207l-7.086-7.086a1 1 0 0 0-1.414 0l-7.086 7.086a.707.707 0 0 0 .5 1.207H8a1 1 0 0 1 1 1z"/></symbol>
+<symbol id="i-size" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/><path d="M9 21H3v-6"/></symbol>
+<symbol id="i-space" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 17v1c0 .5-.5 1-1 1H3c-.5 0-1-.5-1-1v-1"/></symbol>
+<symbol id="i-testPattern" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2Z"/><path d="M3 9h18"/><path d="M3 15h18"/><path d="M9 3v18"/><path d="M15 3v18"/></symbol>
+<symbol id="i-textSize" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 16 2.536-7.328a1.02 1.02 1 0 1 1.928 0L22 16"/><path d="M15.697 14h5.606"/><path d="m2 16 4.039-9.69a.5.5 0 0 1 .923 0L11 16"/><path d="M3.304 13h6.392"/></symbol>
+<symbol id="i-thermometer" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0"/></symbol>
+<symbol id="i-unplug" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m19 5 3-3"/><path d="m2 22 3-3"/><path d="M6.3 20.3a2.4 2.4 0 0 0 3.4 0L12 18l-6-6-2.3 2.3a2.4 2.4 0 0 0 0 3.4Z"/><path d="M7.5 13.5 10 11"/><path d="M10.5 16.5 13 14"/><path d="m12 6 6 6 2.3-2.3a2.4 2.4 0 0 0 0-3.4l-2.6-2.6a2.4 2.4 0 0 0-3.4 0Z"/></symbol>
+<symbol id="i-video" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9.003a1 1 0 0 1 1.517-.859l4.997 2.997a1 1 0 0 1 0 1.718l-4.997 2.997A1 1 0 0 1 9 14.996z"/><path d="M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0Z"/></symbol>
+<symbol id="i-volume" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/></symbol>
+<symbol id="i-webPose" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 12.5V10a2 2 0 0 0-2-2 2 2 0 0 0-2 2v1.4"/><path d="M14 11V9a2 2 0 1 0-4 0v2"/><path d="M10 10.5V5a2 2 0 1 0-4 0v9"/><path d="m7 15-1.76-1.76a2 2 0 0 0-2.83 2.82l3.6 3.6C7.5 21.14 9.2 22 12 22h2a8 8 0 0 0 8-8V7a2 2 0 1 0-4 0v5"/></symbol>
+<symbol id="i-wifi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h.01"/><path d="M2 8.82a15 15 0 0 1 20 0"/><path d="M5 12.859a10 10 0 0 1 14 0"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/></symbol>
+<symbol id="i-wifiOff" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h.01"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/><path d="M5 12.859a10 10 0 0 1 5.17-2.69"/><path d="M19 12.859a10 10 0 0 0-2.007-1.523"/><path d="M2 8.82a15 15 0 0 1 4.177-2.643"/><path d="M22 8.82a15 15 0 0 0-11.288-3.764"/><path d="m2 2 20 20"/></symbol>
+<symbol id="i-window" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-16a2 2 0 0 1 -2 -2v-12a2 2 0 0 1 2 -2Z"/><path d="M14 4v4"/><path d="M18 4v4"/><path d="M2 8h20"/></symbol>
+</svg><!--/ICONS-->
+<div class="sheet">
+<h1>DeskVR Glass mockups</h1>
+
+<section><h2>1 · Dock with quick settings open, over passthrough</h2>
+<div class="scene passthrough" style="justify-content:center;padding-top:40px;padding-bottom:90px">
+ <div class="col">
+  <div class="glass" style="width:560px;padding:24px;display:grid;gap:16px;align-self:flex-end;margin-right:-24px">
+    <div class="row" style="justify-content:space-between"><span style="font:var(--t-title)">Quick settings</span><span class="secondary" style="font:var(--t-label)">14:32 · 84%</span></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+      <div class="tile on"><svg class="i"><use href="#i-passthrough"/></svg><div>Passthrough<div class="sub">On</div></div></div>
+      <div class="tile"><svg class="i"><use href="#i-lowPower"/></svg><div>Low-power mode<div class="sub">Off</div></div></div>
+      <div class="tile"><svg class="i"><use href="#i-keyboard"/></svg><div>Keyboard<div class="sub">Not connected</div></div></div>
+      <div class="tile"><svg class="i"><use href="#i-pcLink"/></svg><div>PC<div class="sub" style="color:var(--c-success)">Connected</div></div></div>
+    </div>
+    <div class="slider"><svg class="i"><use href="#i-volume"/></svg><div class="track"><div class="fill" style="width:60%"></div><div class="knob" style="left:60%"></div></div><span class="value">60%</span></div>
+    <div class="slider"><svg class="i"><use href="#i-brightness"/></svg><div class="track"><div class="fill" style="width:85%"></div><div class="knob" style="left:85%"></div></div><span class="value">85%</span></div>
+    <div class="slider"><svg class="i"><use href="#i-ipd"/></svg><div class="track"><div class="fill" style="width:40%"></div><div class="knob" style="left:40%"></div></div><span class="value">63 mm</span></div>
+    <div class="slider"><svg class="i"><use href="#i-lens"/></svg><div class="track"><div class="fill" style="width:30%"></div><div class="knob" style="left:30%"></div></div><span class="value">k1 0.22</span></div>
+    <div class="row" style="justify-content:space-between">
+      <div class="row" style="gap:10px"><svg class="i"><use href="#i-thermometer"/></svg><span>Phone temperature normal</span></div>
+      <div class="seg"><span>60 Hz</span><span class="sel">120 Hz</span></div>
+    </div>
+    <div class="row"><span class="btn" style="flex:1"><svg class="i"><use href="#i-settings"/></svg>Settings</span><span class="btn danger" style="flex:1"><svg class="i"><use href="#i-exit"/></svg>Exit VR</span></div>
+  </div>
+  <div class="dock glass" style="border-radius:999px">
+   <div class="slot"><span class="btn round"><svg class="i lg"><use href="#i-home"/></svg></span></div>
+   <div class="slot"><span class="btn round hover"><svg class="i lg"><use href="#i-browser"/></svg></span><span class="dot"></span><span class="tooltip">Browser</span></div>
+   <div class="slot"><span class="btn round"><svg class="i lg"><use href="#i-assistant"/></svg></span><span class="dot"></span></div>
+   <div class="slot"><span class="btn round"><svg class="i lg"><use href="#i-video"/></svg></span></div>
+   <div class="slot"><span class="btn round"><svg class="i lg"><use href="#i-pc"/></svg></span><span class="dot"></span></div>
+   <span class="divider"></span>
+   <div class="slot"><span class="btn round"><svg class="i lg"><use href="#i-layouts"/></svg></span></div>
+   <div class="slot"><span class="btn round"><svg class="i lg"><use href="#i-keyboard"/></svg></span></div>
+   <div class="slot"><span class="btn round selected"><svg class="i lg"><use href="#i-passthrough"/></svg></span></div>
+   <div class="slot"><span class="btn round"><svg class="i lg"><use href="#i-recenter"/></svg></span></div>
+   <span class="divider"></span>
+   <span class="status selected" style="background:var(--c-selected-fill);color:var(--c-on-selected)">14:32<svg class="i sm"><use href="#i-wifi"/></svg><svg class="i sm"><use href="#i-batteryMedium"/></svg>84%</span>
+  </div>
+ </div>
+</div>
+<p class="note">Dock: world-locked 0.9 m away, 30° below eye level, tilted 20° up toward you. Running apps show a dot. Tooltips appear under the hovered icon after 450 ms. The status pill opens quick settings above the dock and stays white while it's open.</p>
+</section>
+
+<section><h2>2 · Window chrome (focused, hovered) next to a dimmed window, in the void</h2>
+<div class="scene void" style="height:620px;justify-content:center;padding-top:120px;gap:60px">
+ <div class="floor-shadow" style="left:14%;top:540px;width:520px;height:60px"></div>
+ <div class="floor-shadow" style="left:62%;top:540px;width:300px;height:50px"></div>
+ <div class="window" style="width:560px;height:330px">
+   <div class="toppill glass"><span class="btn icon"><svg class="i"><use href="#i-back"/></svg></span><span class="btn icon"><svg class="i"><use href="#i-reload"/></svg></span>
+     <span class="addr"><svg class="i sm"><use href="#i-search"/></svg>duckduckgo.com</span>
+     <span class="btn icon"><svg class="i"><use href="#i-rotate"/></svg></span><span class="btn icon hover"><svg class="i"><use href="#i-size"/></svg></span><span class="btn icon"><svg class="i"><use href="#i-curve"/></svg></span></div>
+   <div class="content" style="background:linear-gradient(#fff,#eef0f4);padding:40px"><div style="font:600 28px Inter">Search the web</div><div style="margin-top:20px;height:44px;border-radius:22px;box-shadow:inset 0 0 0 2px #d0d4dc"></div></div>
+   <span class="corner" style="right:-16px;bottom:-16px"></span>
+   <span class="corner" style="left:-16px;bottom:-16px;transform:scaleX(-1)"></span>
+   <div class="grab"><span class="bar hover"></span><span class="close glass"><svg class="i sm"><use href="#i-close"/></svg></span></div>
+ </div>
+ <div class="window dim" style="width:300px;height:420px;margin-top:-40px"><div class="content" style="background:#202530;color:#fff;padding:24px">PC Screen 2</div>
+   <div class="grab"><span class="bar"></span></div></div>
+</div>
+<p class="note">Focused window at full brightness, others dim to 82%. The grab bar and the round close button sit under the window centre. Corner arcs and the top control pill only appear while you point at the window. Soft floor shadows ground the windows in the void.</p>
+</section>
+
+<section><h2>3 · Keyboard with suggestions, shift on, a key hovered</h2>
+<div class="scene passthrough" style="justify-content:center">
+ <div class="glass kbd" style="width:780px">
+   <div class="sugg"><span class="chip first">hello</span><span class="chip">help</span><span class="chip">helmet</span><span style="flex:1"></span><span class="btn icon"><svg class="i"><use href="#i-close"/></svg></span></div>
+   <div class="row" style="gap:8px;margin-top:8px"><span class="key">1</span><span class="key">2</span><span class="key">3</span><span class="key">4</span><span class="key">5</span><span class="key">6</span><span class="key">7</span><span class="key">8</span><span class="key">9</span><span class="key">0</span><span class="key mod"><svg class="i"><use href="#i-backspace"/></svg></span></div>
+   <div class="row" style="gap:8px"><span class="key">Q</span><span class="key">W</span><span class="key">E</span><span class="key hover">R</span><span class="key">T</span><span class="key">Y</span><span class="key">U</span><span class="key">I</span><span class="key">O</span><span class="key">P</span><span class="key mod">@</span></div>
+   <div class="row" style="gap:8px"><span class="key mod"><svg class="i"><use href="#i-caps"/></svg></span><span class="key">A</span><span class="key">S</span><span class="key">D</span><span class="key">F</span><span class="key pressed">G</span><span class="key">H</span><span class="key">J</span><span class="key">K</span><span class="key">L</span><span class="key mod"><svg class="i"><use href="#i-enter"/></svg></span></div>
+   <div class="row" style="gap:8px"><span class="key on"><svg class="i"><use href="#i-shift"/></svg></span><span class="key">Z</span><span class="key">X</span><span class="key">C</span><span class="key">V</span><span class="key">B</span><span class="key">N</span><span class="key">M</span><span class="key">,</span><span class="key">.</span><span class="key">?</span></div>
+   <div class="row" style="gap:8px"><span class="key mod"><svg class="i"><use href="#i-mic"/></svg></span><span class="key mod">.com</span><span class="key" style="flex:5"></span><span class="key mod">/</span><span class="key mod">:</span><span class="key mod">-</span></div>
+ </div>
+</div></section>
+
+<section><h2>4 · Web-pose menu beside the left hand, pointer from the right hand</h2>
+<div class="scene passthrough" style="justify-content:center;height:360px">
+ <div class="wmenu" style="margin-top:20px">
+   <div class="wbtn" style="left:10px;top:40px"><span class="disc glass"><svg class="i lg"><use href="#i-browser"/></svg></span><span class="lbl">Browser</span></div>
+   <div class="wbtn hover" style="left:115px;top:12px"><span class="disc glass"><svg class="i lg"><use href="#i-assistant"/></svg></span><span class="lbl">Claude</span></div>
+   <div class="wbtn" style="left:220px;top:12px"><span class="disc glass"><svg class="i lg"><use href="#i-video"/></svg></span><span class="lbl">YouTube</span></div>
+   <div class="wbtn" style="left:325px;top:40px"><span class="disc glass"><svg class="i lg"><use href="#i-pc"/></svg></span><span class="lbl">PC Screen</span></div>
+   <span class="cursor" style="left:150px;top:50px"></span>
+   <span class="ray" style="left:156px;top:58px;width:330px;transform:rotate(28deg)"></span>
+ </div>
+</div>
+<p class="note">Original glyphs with text labels, no product logos. Buttons pop in on a spring and grow 15% under the pointer. The ray fades toward the hand so it never hides content; the cursor ring shrinks into a solid dot while you pinch.</p>
+</section>
+
+<section><h2>5 · Toasts, dialog, pointer states, hands</h2>
+<div class="scene passthrough" style="align-items:center">
+  <div class="col">
+   <span class="toast"><svg class="i" style="color:var(--c-success)"><use href="#i-check"/></svg>Recentered</span>
+   <span class="toast"><svg class="i"><use href="#i-keyboard"/></svg>Keyboard connected</span>
+   <span class="toast"><svg class="i" style="color:var(--c-warning)"><use href="#i-thermometer"/></svg>Phone is hot. Low-power mode suggested</span>
+  </div>
+  <div class="glass dialog"><h3>Exit VR?</h3><p>Your screens and layout are saved. You can pick up where you left off.</p>
+    <div class="actions"><span class="btn">Stay</span><span class="btn danger">Exit VR</span></div></div>
+  <div class="row" style="gap:40px;position:relative;height:80px;width:260px">
+    <span class="cursor" style="left:10px;top:30px"></span><span class="cursor" style="left:80px;top:30px;box-shadow:0 0 0 10px var(--c-hover-glow)"></span><span class="cursor pinch" style="left:150px;top:34px"></span>
+  </div>
+  <svg width="220" height="220" viewBox="0 0 220 220">
+    <g stroke="rgba(255,255,255,.35)" stroke-width="4" stroke-linecap="round">
+      <path d="M110 200 L80 150 L60 110 L50 80 M110 200 L105 130 L104 80 L104 45 M110 200 L125 132 L130 85 L133 55 M110 200 L140 140 L152 100 L158 75 M110 200 L150 160 L172 140 L185 128"/></g>
+    <g fill="rgba(255,255,255,.75)"><circle cx="50" cy="80" r="7"/><circle cx="104" cy="45" r="7"/><circle cx="133" cy="55" r="7"/><circle cx="158" cy="75" r="7"/><circle cx="185" cy="128" r="7"/></g>
+  </svg>
+</div>
+<p class="note">Toasts float low in your view and catch up lazily when you turn your head. They fade after 2.5 s. Dialogs are glass cards with two large pill buttons; the risky action is red and on the right. The hand skeleton is soft and translucent with brighter fingertips. A fingertips-only style and an off setting exist.</p>
+</section>
+</div>
+</body></html>
