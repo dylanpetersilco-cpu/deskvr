@@ -143,7 +143,7 @@ class GalleryActivity : ComponentActivity() {
             quick.set("volume", 0.6f); quick.set("opacity", 0.85f); quick.set("ipd", 63f); quick.set("k1", 0.34f); quick.set("k2", 0.55f); quick.set("renderScale", 1f)
             layouts.placeAt(deg(-40.0), deg(18.0), 1.0f); layouts.visible = true
             keyboard.placeAt(deg(-42.0), deg(-14.0), 1.0f); keyboard.visible = true
-            keyboard.suggestions = listOf("hello", "help", "helmet"); keyboard.state.shift = true
+            keyboard.suggestions = listOf("hello", "help", "helmet"); keyboard.state.press(com.deskvr.core.input.KeyboardLayout.keys.first { it.type == com.deskvr.core.input.KeyType.SHIFT })
             dialog.placeAt(deg(80.0), deg(-5.0), 1.0f)
             dialog.show("Exit VR?", "Your screens and layout are saved. You can come back to them next time.", "Exit VR", danger = true) {}
             sheet.placeAt(deg(-85.0), deg(-2.0), 1.1f); sheet.visible = true

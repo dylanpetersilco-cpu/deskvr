@@ -50,16 +50,15 @@ object GlassCompose {
     )
 
     private fun style(t: Float, lh: Float, w: FontWeight) = TextStyle(fontFamily = inter, fontSize = t.sp, lineHeight = lh.sp, fontWeight = w)
-    private val T = GlassTokens.Type
 
     val typography = Typography(
-        headlineMedium = style(T.Display.size, T.Display.lineHeight, FontWeight.SemiBold),
-        titleLarge = style(T.Title.size, T.Title.lineHeight, FontWeight.SemiBold),
-        titleMedium = style(T.Headline.size, T.Headline.lineHeight, FontWeight.SemiBold),
-        labelLarge = style(T.Label.size - 2f, T.Label.lineHeight - 2f, FontWeight.SemiBold),
-        bodyLarge = style(T.Body.size - 1f, T.Body.lineHeight, FontWeight.Normal),
-        bodyMedium = style(T.Caption.size, T.Caption.lineHeight, FontWeight.Normal),
-        bodySmall = style(T.Micro.size, T.Micro.lineHeight + 2f, FontWeight.Normal),
+        headlineMedium = style(GlassTokens.Type.Display.size, GlassTokens.Type.Display.line, FontWeight.SemiBold),
+        titleLarge = style(GlassTokens.Type.Title.size, GlassTokens.Type.Title.line, FontWeight.SemiBold),
+        titleMedium = style(GlassTokens.Type.Headline.size, GlassTokens.Type.Headline.line, FontWeight.SemiBold),
+        labelLarge = style(GlassTokens.Type.Label.size - 2f, GlassTokens.Type.Label.line - 2f, FontWeight.SemiBold),
+        bodyLarge = style(GlassTokens.Type.Body.size - 1f, GlassTokens.Type.Body.line, FontWeight.Normal),
+        bodyMedium = style(GlassTokens.Type.Caption.size, GlassTokens.Type.Caption.line, FontWeight.Normal),
+        bodySmall = style(GlassTokens.Type.Micro.size, GlassTokens.Type.Micro.line + 2f, FontWeight.Normal),
     )
 
     val colors = darkColorScheme(
