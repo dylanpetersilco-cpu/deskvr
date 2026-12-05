@@ -76,10 +76,10 @@ dependencies {
 
 // ---------------------------------------------------------------------------------------------
 // Downloads the MediaPipe hand landmark model into assets/ (once). URLs from the official
-// MediaPipe Hand Landmarker Android guide; the second is the long-standing Google storage URL.
+// MediaPipe Hand Landmarker guide (Google storage); the second is a Hugging Face mirror of the same model.
 // ---------------------------------------------------------------------------------------------
 val handModelFile = layout.projectDirectory.file("src/main/assets/hand_landmarker.task").asFile
-val downloadHandModel by tasks.registering {
+val downloadHandModel = tasks.register("downloadHandModel") {
     description = "Downloads hand_landmarker.task for MediaPipe."
     val target = handModelFile
     outputs.file(target)

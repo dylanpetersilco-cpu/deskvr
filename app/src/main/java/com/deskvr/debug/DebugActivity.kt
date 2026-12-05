@@ -56,7 +56,7 @@ class DebugActivity : ComponentActivity() {
         overlay = Overlay(this)
         setContentView(FrameLayout(this).apply {
             addView(preview, FrameLayout.LayoutParams(-1, -1))
-            addView(overlay, FrameLayout.LayoutParams(-1, -1))
+            addView(this@DebugActivity.overlay, FrameLayout.LayoutParams(-1, -1))
         })
         camera = CameraController(this, this, settings.cameraLens, rotation).also {
             it.start(preview.surfaceProvider, hands, onReady = { d -> overlay.desc = d }, onError = { m -> overlay.error = m })
