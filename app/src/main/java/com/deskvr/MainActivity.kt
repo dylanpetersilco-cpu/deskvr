@@ -1,0 +1,62 @@
+package com.deskvr
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import android.util.Log
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
+import androidx.core.content.ContextCompat
+import com.deskvr.debug.DebugActivity
+import com.deskvr.settings.SettingsRepository
+import com.deskvr.settings.SettingsScreen
+import com.deskvr.vr.VrActivity
+
+/** Pre-VR settings screen (Jetpack Compose). */
+class MainActivity : ComponentActivity() {
+
+    private lateinit var repo: SettingsRepository
+    private var pendingLaunch: Class<*>? = null
+
+    private val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        val cameraOk = result[Manifest.permission.CAMERA] == true || hasPermission(Manifest.permission.CAMERA)
+        val target = pendingLaunch
+        pendingLaunch = null
+        if (cameraOk && target != null) startActivity(Intent(this, target))
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        Log.i(TAG, "Device model: ${Build.MANUFACTURER} ${Build.MODEL} (${Build.DEVICE}), Android ${Build.VERSION.RELEASE}")
+        repo = SettingsRepository(applicationContext)
+        setContent {
+            MaterialTheme(colorScheme = darkColorScheme()) {
+                SettingsScreen(
+                    repo = repo,
+                    deviceModel = "${Build.MANUFACTURER} ${Build.MODEL}",
+                    onStartVr = { launchWithPermissions(VrActivity::class.java) },
+                    onOpenDebug = { launchWithPermissions(DebugActivity::class.java) },
+                )
+            }
+        }
+    }
+
+    private fun hasPermission(p: String) = ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
+
+    private fun launchWithPermissions(target: Class<*>) {
+        val needed = listOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO).filterNot { hasPermission(it) }
+        if (needed.isEmpty()) {
+            startActivity(Intent(this, target))
+        } else {
+            pendingLaunch = target
+            permissionLauncher.launch(needed.toTypedArray())
+        }
+    }
+
+    companion object { const val TAG = "DeskVR" }
+}

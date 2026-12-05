@@ -1,0 +1,210 @@
+package com.deskvr.vr
+
+import android.opengl.GLSurfaceView
+import android.os.Build
+import android.os.Bundle
+import android.util.Log
+import android.view.KeyEvent
+import android.view.Surface
+import android.view.SurfaceHolder
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.lifecycleScope
+import com.deskvr.camera.CameraController
+import com.deskvr.camera.Passthrough
+import com.deskvr.core.config.DeskVrSettings
+import com.deskvr.feedback.Feedback
+import com.deskvr.hand.HandTracker
+import com.deskvr.head.HeadTracker
+import com.deskvr.input.DictationController
+import com.deskvr.net.PcApi
+import com.deskvr.perf.ThermalMonitor
+import com.deskvr.settings.SettingsRepository
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import javax.microedition.khronos.egl.EGLConfig
+import javax.microedition.khronos.opengles.GL10
+
+/**
+ * The VR session: landscape, immersive, screen kept on, 120 Hz requested, sustained performance.
+ * Owns the sensors, camera and hand tracker; the GL thread owns [VrScene].
+ */
+class VrActivity : ComponentActivity(), SceneHost {
+    private lateinit var repo: SettingsRepository
+    private lateinit var glView: GLSurfaceView
+    private lateinit var scene: VrScene
+    private lateinit var head: HeadTracker
+    private lateinit var hands: HandTracker
+    private lateinit var thermal: ThermalMonitor
+    private lateinit var dictation: DictationController
+    private val passthrough = Passthrough()
+    private var camera: CameraController? = null
+    @Volatile private var settings = DeskVrSettings()
+    @Volatile private var displayRotation = Surface.ROTATION_90
+    @Volatile private var widthMeters = 0.15f
+    @Volatile private var headroom = Float.NaN
+    private var lastHeadroomMs = 0L
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        Log.i(TAG, "Starting VR on ${Build.MANUFACTURER} ${Build.MODEL}")
+        repo = SettingsRepository(applicationContext)
+        settings = repo.loadBlocking()
+
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            hide(WindowInsetsCompat.Type.systemBars())
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+        thermal = ThermalMonitor(this)
+        if (thermal.sustainedSupported) window.setSustainedPerformanceMode(true)
+
+        @Suppress("DEPRECATION")
+        displayRotation = windowManager.defaultDisplay.rotation
+        val dm = resources.displayMetrics
+        val dpi = (dm.xdpi + dm.ydpi) / 2f
+        widthMeters = maxOf(dm.widthPixels, dm.heightPixels) / dpi * 0.0254f
+
+        head = HeadTracker(this) { displayRotation }
+        hands = HandTracker(applicationContext)
+        val pcApi = PcApi({ settings.pcHost }, { settings.pcPort }, { settings.pcToken })
+        val feedback = Feedback(this)
+        scene = VrScene(this, settings, head, hands, passthrough, feedback, pcApi, this)
+        dictation = DictationController(this,
+            onText = { text -> glView.queueEvent { scene.typeText(text) } },
+            onState = { listening, msg -> glView.queueEvent { scene.setListening(listening, msg) } },
+        )
+
+        glView = GLSurfaceView(this).apply {
+            setEGLContextClientVersion(3)
+            setEGLConfigChooser(8, 8, 8, 8, 16, 0)
+            preserveEGLContextOnPause = true
+            setRenderer(object : GLSurfaceView.Renderer {
+                override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+                    scene.onSurfaceCreated()
+                    runOnUiThread { startCamera() }
+                }
+                override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) = scene.onSurfaceChanged(width, height)
+                override fun onDrawFrame(gl: GL10?) = scene.onDrawFrame()
+            })
+            renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
+            keepScreenOn = true
+        }
+        glView.holder.addCallback(object : SurfaceHolder.Callback {
+            override fun surfaceCreated(holder: SurfaceHolder) = applyFrameRate(settings.effective().refreshHz)
+            override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
+            override fun surfaceDestroyed(holder: SurfaceHolder) = Unit
+        })
+        setContentView(glView)
+        setRefreshRate(settings.effective().refreshHz)
+        hands.start()
+        hands.lastError?.let { Log.e(TAG, it) }
+    }
+
+    private fun startCamera() {
+        if (camera != null) return
+        val c = CameraController(this, this, settings.cameraLens, displayRotation)
+        camera = c
+        c.start(
+            passthrough.surfaceProvider(this), hands,
+            onReady = { desc -> scene.onCameraReady(desc) },
+            onError = { msg -> Log.e(TAG, msg) },
+        )
+    }
+
+    override fun onResume() {
+        super.onResume()
+        head.start()
+        thermal.start()
+        glView.onResume()
+    }
+
+    override fun onPause() {
+        glView.onPause()
+        head.stop()
+        thermal.stop()
+        dictation.stop()
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        camera?.stop()
+        hands.close()
+        dictation.release()
+        glView.queueEvent { scene.release() }
+        super.onDestroy()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) WindowInsetsControllerCompat(window, window.decorView).hide(WindowInsetsCompat.Type.systemBars())
+    }
+
+    /** Volume-down recenters; other keys (Bluetooth keyboard) go to the focused screen. */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        when (event.keyCode) {
+            KeyEvent.KEYCODE_VOLUME_DOWN -> {
+                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) head.requestRecenter()
+                return true
+            }
+            KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_MUTE, KeyEvent.KEYCODE_POWER -> return super.dispatchKeyEvent(event)
+            KeyEvent.KEYCODE_BACK -> if (event.device?.isVirtual != false) return super.dispatchKeyEvent(event)
+        }
+        val copy = KeyEvent(event)
+        glView.queueEvent { scene.onKeyEvent(copy) }
+        return true
+    }
+
+    // ---------------------------------------------------------------- SceneHost (called on GL thread)
+
+    override fun saveSettings(s: DeskVrSettings) {
+        settings = s
+        lifecycleScope.launch(Dispatchers.IO) { repo.save(s) }
+    }
+
+    override fun saveLayout(text: String) {
+        lifecycleScope.launch(Dispatchers.IO) { repo.saveLayout(text) }
+    }
+
+    override fun loadLayout(): String = repo.loadLayoutBlocking()
+
+    override fun exit() = runOnUiThread { finish() }
+
+    override fun toggleDictation() = runOnUiThread { dictation.toggle() }
+
+    override fun setRefreshRate(hz: Int) = runOnUiThread {
+        @Suppress("DEPRECATION")
+        val display = windowManager.defaultDisplay
+        val current = display.mode
+        val best = display.supportedModes
+            .filter { it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight }
+            .minByOrNull { kotlin.math.abs(it.refreshRate - hz) }
+        if (best != null) {
+            window.attributes = window.attributes.also { it.preferredDisplayModeId = best.modeId }
+            Log.i(TAG, "Requested display mode ${best.modeId}: ${best.refreshRate} Hz")
+        }
+        applyFrameRate(hz)
+    }
+
+    private fun applyFrameRate(hz: Int) {
+        if (Build.VERSION.SDK_INT >= 30 && ::glView.isInitialized) {
+            try { glView.holder.surface.setFrameRate(hz.toFloat(), Surface.FRAME_RATE_COMPATIBILITY_DEFAULT) } catch (_: Exception) {}
+        }
+    }
+
+    override fun thermalStatus(): Int = thermal.status
+
+    override fun thermalHeadroom(): Float {
+        val now = System.currentTimeMillis()
+        if (now - lastHeadroomMs > 2000) { lastHeadroomMs = now; headroom = thermal.headroom() }
+        return headroom
+    }
+
+    override val displayWidthMeters: Float get() = widthMeters
+
+    companion object { private const val TAG = "DeskVR" }
+}

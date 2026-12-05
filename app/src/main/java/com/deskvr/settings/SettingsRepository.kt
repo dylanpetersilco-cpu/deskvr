@@ -1,0 +1,146 @@
+package com.deskvr.settings
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.deskvr.core.config.DeskVrSettings
+import com.deskvr.core.config.GestureConfig
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.runBlocking
+
+private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "deskvr_settings")
+
+/** Stores [DeskVrSettings] in Jetpack DataStore (Preferences). */
+class SettingsRepository(private val context: Context) {
+
+    private object K {
+        val ipd = floatPreferencesKey("ipd_mm")
+        val fov = floatPreferencesKey("fov_deg")
+        val k1 = floatPreferencesKey("k1")
+        val k2 = floatPreferencesKey("k2")
+        val renderScale = floatPreferencesKey("render_scale")
+        val refresh = intPreferencesKey("refresh_hz")
+        val passOn = booleanPreferencesKey("pass_on")
+        val passZoom = floatPreferencesKey("pass_zoom")
+        val passX = floatPreferencesKey("pass_x")
+        val passY = floatPreferencesKey("pass_y")
+        val passOpacity = floatPreferencesKey("pass_opacity")
+        val lens = stringPreferencesKey("camera_lens")
+        val diag = floatPreferencesKey("default_diag")
+        val aspect = stringPreferencesKey("default_aspect")
+        val dist = floatPreferencesKey("default_dist")
+        val resize = stringPreferencesKey("resize_mode")
+        val pcHost = stringPreferencesKey("pc_host")
+        val pcPort = intPreferencesKey("pc_port")
+        val pcToken = stringPreferencesKey("pc_token")
+        val handFps = intPreferencesKey("hand_fps")
+        val shoulderX = floatPreferencesKey("shoulder_x")
+        val shoulderY = floatPreferencesKey("shoulder_y")
+        val camX = floatPreferencesKey("cam_x")
+        val camY = floatPreferencesKey("cam_y")
+        val hud = booleanPreferencesKey("perf_hud")
+        val lowPower = booleanPreferencesKey("low_power")
+        // gestures
+        val pinchClose = floatPreferencesKey("g_pinch_close")
+        val pinchOpen = floatPreferencesKey("g_pinch_open")
+        val extendRatio = floatPreferencesKey("g_extend_ratio")
+        val thumbRatio = floatPreferencesKey("g_thumb_ratio")
+        val webHold = longPreferencesKey("g_web_hold")
+        val webDrop = longPreferencesKey("g_web_drop")
+        val webRearm = longPreferencesKey("g_web_rearm")
+        val euroMin = floatPreferencesKey("g_euro_min")
+        val euroBeta = floatPreferencesKey("g_euro_beta")
+        val palmWidth = floatPreferencesKey("g_palm_width")
+        val layout = stringPreferencesKey("saved_layout")
+    }
+
+    val settings: Flow<DeskVrSettings> = context.dataStore.data.map { it.toSettings() }
+
+    /** Blocking read, used once when the VR activity starts. */
+    fun loadBlocking(): DeskVrSettings = runBlocking { settings.first() }
+
+    suspend fun save(s: DeskVrSettings) {
+        val c = s.clamped()
+        context.dataStore.edit { p ->
+            p[K.ipd] = c.ipdMm; p[K.fov] = c.fovDeg; p[K.k1] = c.k1; p[K.k2] = c.k2
+            p[K.renderScale] = c.renderScale; p[K.refresh] = c.refreshHz
+            p[K.passOn] = c.passthroughEnabled; p[K.passZoom] = c.passthroughZoom
+            p[K.passX] = c.passthroughOffsetX; p[K.passY] = c.passthroughOffsetY
+            p[K.passOpacity] = c.passthroughOpacity; p[K.lens] = c.cameraLens.name
+            p[K.diag] = c.defaultDiagonalIn; p[K.aspect] = c.defaultAspect.name; p[K.dist] = c.defaultDistanceM
+            p[K.resize] = c.resizeMode.name
+            p[K.pcHost] = c.pcHost.trim(); p[K.pcPort] = c.pcPort; p[K.pcToken] = c.pcToken.trim()
+            p[K.handFps] = c.handTrackingFps
+            p[K.shoulderX] = c.shoulderOffsetX; p[K.shoulderY] = c.shoulderOffsetY
+            p[K.camX] = c.cameraOffsetX; p[K.camY] = c.cameraOffsetY
+            p[K.hud] = c.perfHud; p[K.lowPower] = c.lowPowerMode
+            val g = c.gestures
+            p[K.pinchClose] = g.pinchCloseRatio; p[K.pinchOpen] = g.pinchOpenRatio
+            p[K.extendRatio] = g.fingerExtendRatio; p[K.thumbRatio] = g.thumbExtendPalmRatio
+            p[K.webHold] = g.webPoseHoldMs; p[K.webDrop] = g.webPoseDropMs; p[K.webRearm] = g.webPoseRearmMs
+            p[K.euroMin] = g.oneEuroMinCutoff; p[K.euroBeta] = g.oneEuroBeta; p[K.palmWidth] = g.palmWidthMeters
+        }
+    }
+
+    fun saveBlocking(s: DeskVrSettings) = runBlocking { save(s) }
+
+    suspend fun saveLayout(text: String) { context.dataStore.edit { it[K.layout] = text } }
+    fun loadLayoutBlocking(): String = runBlocking { context.dataStore.data.first()[K.layout] ?: "" }
+
+    private fun Preferences.toSettings(): DeskVrSettings {
+        val d = DeskVrSettings()
+        val g = GestureConfig()
+        return DeskVrSettings(
+            ipdMm = this[K.ipd] ?: d.ipdMm,
+            fovDeg = this[K.fov] ?: d.fovDeg,
+            k1 = this[K.k1] ?: d.k1,
+            k2 = this[K.k2] ?: d.k2,
+            renderScale = this[K.renderScale] ?: d.renderScale,
+            refreshHz = this[K.refresh] ?: d.refreshHz,
+            passthroughEnabled = this[K.passOn] ?: d.passthroughEnabled,
+            passthroughZoom = this[K.passZoom] ?: d.passthroughZoom,
+            passthroughOffsetX = this[K.passX] ?: d.passthroughOffsetX,
+            passthroughOffsetY = this[K.passY] ?: d.passthroughOffsetY,
+            passthroughOpacity = this[K.passOpacity] ?: d.passthroughOpacity,
+            cameraLens = enumOr(this[K.lens], d.cameraLens),
+            defaultDiagonalIn = this[K.diag] ?: d.defaultDiagonalIn,
+            defaultAspect = enumOr(this[K.aspect], d.defaultAspect),
+            defaultDistanceM = this[K.dist] ?: d.defaultDistanceM,
+            resizeMode = enumOr(this[K.resize], d.resizeMode),
+            pcHost = this[K.pcHost] ?: d.pcHost,
+            pcPort = this[K.pcPort] ?: d.pcPort,
+            pcToken = this[K.pcToken] ?: d.pcToken,
+            handTrackingFps = this[K.handFps] ?: d.handTrackingFps,
+            shoulderOffsetX = this[K.shoulderX] ?: d.shoulderOffsetX,
+            shoulderOffsetY = this[K.shoulderY] ?: d.shoulderOffsetY,
+            cameraOffsetX = this[K.camX] ?: d.cameraOffsetX,
+            cameraOffsetY = this[K.camY] ?: d.cameraOffsetY,
+            gestures = g.copy(
+                pinchCloseRatio = this[K.pinchClose] ?: g.pinchCloseRatio,
+                pinchOpenRatio = this[K.pinchOpen] ?: g.pinchOpenRatio,
+                fingerExtendRatio = this[K.extendRatio] ?: g.fingerExtendRatio,
+                thumbExtendPalmRatio = this[K.thumbRatio] ?: g.thumbExtendPalmRatio,
+                webPoseHoldMs = this[K.webHold] ?: g.webPoseHoldMs,
+                webPoseDropMs = this[K.webDrop] ?: g.webPoseDropMs,
+                webPoseRearmMs = this[K.webRearm] ?: g.webPoseRearmMs,
+                oneEuroMinCutoff = this[K.euroMin] ?: g.oneEuroMinCutoff,
+                oneEuroBeta = this[K.euroBeta] ?: g.oneEuroBeta,
+                palmWidthMeters = this[K.palmWidth] ?: g.palmWidthMeters,
+            ),
+            perfHud = this[K.hud] ?: d.perfHud,
+            lowPowerMode = this[K.lowPower] ?: d.lowPowerMode,
+        ).clamped()
+    }
+
+    private inline fun <reified E : Enum<E>> enumOr(name: String?, default: E): E =
+        name?.let { n -> enumValues<E>().firstOrNull { it.name == n } } ?: default
+}

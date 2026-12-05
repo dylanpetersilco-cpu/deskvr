@@ -1,0 +1,7 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Original glyph: a pair of goggles over three small screens. -->
+    <path android:fillColor="#FF7FD1FF" android:pathData="M30,40h48a8,8 0 0 1 8,8v10a8,8 0 0 1 -8,8h-14l-6,-6h-8l-6,6h-14a8,8 0 0 1 -8,-8v-10a8,8 0 0 1 8,-8z"/>
+    <path android:fillColor="#FFFFFFFF" android:pathData="M34,72h10v8h-10z M49,72h10v8h-10z M64,72h10v8h-10z"/>
+</vector>
