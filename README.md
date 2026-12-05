@@ -1,0 +1,173 @@
+# DeskVR
+
+DeskVR turns a Samsung Galaxy S21, S22 or S23 in a plastic phone-VR case into a seated virtual desk. You get several floating screens: web pages (Browser, Claude, YouTube), live mirrors of your Windows PC monitors, and a test pattern. You control them with your hands, which the phone's rear camera tracks, and you type with a Bluetooth keyboard, an in-VR keyboard or voice dictation.
+
+> **Honesty note.** The app was written and compiled in the cloud. Its logic has unit tests, but **nothing has run on a real phone, headset or Windows PC yet.** Expect to tune settings, and expect some bugs on the first run. [BUILD_REPORT.md](BUILD_REPORT.md) lists the most likely problem spots. `tools/check_windows_env.ps1` was also **not run on a real Windows machine**.
+
+What's in this repo:
+
+| Folder | What it is |
+|---|---|
+| `app/` | The Android app (Kotlin, OpenGL ES 3, CameraX, MediaPipe, GeckoView) |
+| `core/` | Pure logic (math, gestures, screen layout) with unit tests |
+| `pc-server/` | The Windows PC companion that streams your monitors to the phone (Python) |
+| `tools/check_windows_env.ps1` | Checks your PC for the tools needed to build, and can install them |
+| `DECISIONS.md` | Every design choice and the reason for it |
+| `BUILD_REPORT.md` | Status of every feature, known risks and shortcuts |
+
+---
+
+## 1. Quickest route: download the ready-made APK (no build tools needed)
+
+GitHub builds the app automatically every time code is pushed.
+
+1. Open https://github.com/dylanpetersilco-cpu/deskvr/actions and sign in.
+2. Click the newest run with a green tick.
+3. Scroll to **Artifacts** and click **deskvr-debug-apk**. A zip file downloads.
+4. Unzip it. Inside is `app-debug.apk`.
+5. Install it on your phone with adb (section 3) or by copying it over (section 3, option B).
+
+## 2. Get the code onto your Windows PC
+
+1. Install Git if you don't have it: open **PowerShell** and run `winget install --id Git.Git -e`. Close PowerShell and open it again afterwards.
+2. Choose a folder, for example your Documents: `cd $HOME\Documents`
+3. Clone the repo (it's private, so a GitHub sign-in window will pop up the first time):
+   `git clone https://github.com/dylanpetersilco-cpu/deskvr.git`
+4. Go into the folder: `cd deskvr`
+5. Get updates later with: `git pull`
+
+### Check your PC and install the build tools
+
+From inside the `deskvr` folder:
+
+1. Check what you have:
+   `powershell -ExecutionPolicy Bypass -File tools\check_windows_env.ps1`
+2. If anything shows `[MISSING]`, run it again with `-Install`:
+   `powershell -ExecutionPolicy Bypass -File tools\check_windows_env.ps1 -Install`
+   This uses winget to install Java 21, Android Studio, Android platform-tools (adb), Python 3.12 and Git. Windows may ask for admin approval for each one.
+3. If Android Studio was just installed, open it once from the Start menu and click **Next** through its setup wizard. That downloads the Android SDK.
+4. Close PowerShell, open a new one, `cd` back into `deskvr`, and run the check again without `-Install`. Repeat until everything says `[OK]`.
+
+If the script won't run, do the same by hand: install **Android Studio** (https://developer.android.com/studio), open it, finish the wizard, then in **Settings > Languages & Frameworks > Android SDK** tick **Android 17 (API 37)** under *SDK Platforms*, and tick **Android SDK Command-line Tools** under *SDK Tools*.
+
+### Build the APK yourself
+
+```
+.\gradlew.bat assembleDebug
+.\gradlew.bat test
+```
+
+The first build downloads Gradle, the libraries and the hand-tracking model (about 7.5 MB), so it takes several minutes. The APK ends up at:
+`app\build\outputs\apk\debug\app-debug.apk`
+
+You can also open the `deskvr` folder in Android Studio and press the green ▶ Run button.
+
+## 3. Prepare your phone (one-time)
+
+### Turn on Developer options and USB debugging
+
+1. On the phone, open **Settings > About phone > Software information**.
+2. Tap **Build number** 7 times. Enter your PIN if asked. You'll see "Developer mode has been turned on".
+3. Go back to **Settings**. Scroll to the bottom and open **Developer options**.
+4. Turn on **USB debugging**.
+5. Connect the phone to the PC with a USB cable that carries data (some cables only charge).
+6. A box on the phone asks **"Allow USB debugging?"** Tick **Always allow from this computer** and tap **Allow**.
+7. On the PC, run `adb devices`. You should see one line ending in `device`. If it says `unauthorized`, look at the phone for the prompt. If nothing shows up, install the Samsung USB driver (https://developer.samsung.com/android-usb-driver) and reconnect.
+
+### Option A: install with adb (recommended)
+
+```
+adb install -r app\build\outputs\apk\debug\app-debug.apk
+```
+(Or use the path where you unzipped the downloaded APK.) `-r` lets you reinstall over an older version without losing settings.
+
+### Option B: install without a cable
+
+1. Copy `app-debug.apk` to the phone (Google Drive, email to yourself, or USB file transfer).
+2. Open it in the **My Files** app.
+3. Allow "Install unknown apps" for My Files when asked, then tap **Install**.
+
+### Optional: wireless debugging (no cable)
+
+1. Phone and PC on the same Wi-Fi.
+2. **Developer options > Wireless debugging** > turn on > **Pair device with pairing code**.
+3. On the PC: `adb pair <IP>:<pairing port>` (the numbers on the phone screen), then type the 6-digit code.
+4. Then `adb connect <IP>:<port>` using the IP and port shown on the main Wireless debugging screen (this port is different from the pairing port).
+
+### Watch the logs (useful when reporting a bug)
+
+```
+adb logcat -s DeskVR
+```
+
+## 4. First run on the phone
+
+1. Open **DeskVR**. The settings screen appears. It logs your phone model so you can see which S21–S23 variant was detected.
+2. Tap **Debug view** first, outside the headset. Allow the camera (and microphone, used only for dictation). Hold your hand in front of the rear camera. You should see dots and lines on your fingers, a label saying which hand it is, and a pinch value. If this doesn't work, VR mode won't either.
+3. Back in settings, tap **Start VR**, put the phone in the case (screen facing the lenses, rear camera uncovered), and put the headset on.
+4. Look straight ahead and press **volume down** to recenter. Holding an open palm toward the camera for 1.5 s also recenters.
+
+### Basic controls
+
+| Do this | Result |
+|---|---|
+| Point, then pinch thumb and index finger | Click wherever the ray points |
+| Pinch and hold the bar under a screen, then move | Move the screen (move your hand toward or away from you to change its distance) |
+| Pinch a screen corner and drag | Resize |
+| Pinch with both hands on one screen and spread them | Scale the screen |
+| Pinch and drag on page content | Scroll |
+| "Web" pose: thumb, index and pinky out, middle and ring curled, palm facing you, held ¼ second | Opens the quick menu (Browser, Claude, YouTube, PC Screen) beside that hand. Point and pinch with your **other** hand to pick. |
+| Volume down | Recenter |
+| Bluetooth keyboard | Types into the focused screen (the one with the blue border) |
+
+The toolbar below your view has **Recenter, Passthrough, Add Screen, Layouts, Keyboard, Dictation, Settings, Exit**.
+
+## 5. PC companion (mirror your Windows monitors)
+
+**Warning:** while it runs, anyone on your network who knows the token can see your screen. Only use it on your home network, and close it when you're done. DRM-protected video (Netflix and similar) often shows black. That is deliberate on their side, and DeskVR doesn't try to get around it.
+
+1. You need Python 3.11 or newer (the check script installs 3.12).
+2. In File Explorer, open `deskvr\pc-server` and double-click **run_server.bat**. The first run sets itself up, which takes a minute.
+3. **The Windows Firewall prompt:** a window titled *"Windows Security Alert – Windows Defender Firewall has blocked some features of Python"* appears. Tick **Private networks**, leave **Public networks** unticked, and click **Allow access**. If you clicked Cancel by mistake, open *Windows Security > Firewall & network protection > Allow an app through firewall*, find **Python**, and tick **Private**.
+4. The window shows **PC address**, **Port** (8765) and **Token**. In DeskVR's settings, type these into the *PC companion* fields.
+5. In VR, open **Add Screen > PC Screen**. Each monitor can be its own floating screen.
+6. Controlling the PC mouse and keyboard from VR is **off** by default. To turn it on, close the server, open `pc-server\config.json` in Notepad, change `"allow_control": false` to `true`, save, and start it again. Port 8766 is used for this.
+7. Stop the server by closing its window or pressing Ctrl+C.
+
+Your Wi-Fi network in Windows should be set to *Private*: **Settings > Network & internet > Wi-Fi > (your network) > Private network**.
+
+## 6. Calibration guide (the lenses in your case are unknown, so tune these)
+
+Do these in order, inside the headset, using **Settings** in the VR toolbar (live sliders) or the full settings screen.
+
+1. **IPD (lens spacing, default 63 mm).** Open **Layouts > Test pattern** in the VR toolbar. Close one eye, then the other. If the image jumps sideways a lot or you see double, adjust IPD until both eyes fuse into one comfortable image.
+2. **Distortion k1 / k2.** Look at the test pattern's grid. If straight lines near the edges bow **outward** (barrel), lower k1. If they bow **inward** (pincushion), raise k1. Use k2 only for the outer edges. Lines should look straight.
+3. **FOV (default 90°).** If objects seem to "swim" or move against your head turns, adjust FOV until the world stays still as you look around.
+4. **Render scale.** 0.8 is a good start. Raise it for sharper text, lower it if the phone gets hot or the frame rate drops.
+5. **Refresh rate.** 120 Hz is smoothest; 60 Hz saves battery and heat.
+6. **Passthrough.** Toggle it from the toolbar; set opacity and brightness in Settings.
+7. **Hands.** If pinches fire by accident, lower *Pinch close below* (default 0.25). If pinches are hard to trigger, raise it. *Pinch open above* (0.40) must stay above it. If the pointer ray is offset, adjust *Pointer shoulder offset* and *Camera position offset*. Set *Your palm width* to your real palm width for better distance estimates.
+8. **Text sharpness.** Under *Screens*, *When resizing* = **Reflow** gives a bigger screen more pixels (more content, sharp text); **Zoom** keeps the pixels and makes everything bigger. Low-power mode lowers screen resolution.
+
+## 7. Troubleshooting
+
+| Problem | Try this |
+|---|---|
+| Phone gets hot or says it's throttling | Turn on **Low-power mode** (60 Hz, lower resolution, hand tracking at 15 fps). Close web screens you aren't using (max 4). Remove the phone case if possible. DeskVR also offers low power itself when the phone reports heat. |
+| Hands not detected | Use more light; MediaPipe struggles in dim rooms. Keep your hands 30–60 cm from the camera and inside its view. Try the ultrawide camera setting if your model has one. |
+| Hand is detected as the wrong hand / ray on the wrong side | Report it with `adb logcat -s DeskVR`. Handedness is flipped in code because the rear camera isn't mirrored, and this is unverified on hardware. |
+| Screens drift sideways over time | Press volume down to recenter. Some drift is normal with rotation-only sensors. |
+| The world swims when I turn my head | Adjust FOV and IPD (calibration steps 1 and 3). |
+| Bluetooth headphones: video sound is late | Bluetooth adds about 150–250 ms of delay. Use low-latency earbuds (Galaxy Buds with Samsung's codec), or the phone speaker. |
+| Camera image upside down or rotated in passthrough | Report it with logs. Rotation comes from CameraX and hasn't been verified on S21–S23. |
+| PC Screen says "cannot reach PC" | Is the server window open? Are the phone and PC on the same Wi-Fi? Is the Wi-Fi set to *Private* on Windows? Did you allow the firewall prompt? Check the address matches the server window. |
+| PC Screen says "wrong token" | Copy the token from the server window again. It's stored in `pc-server\config.json`. |
+| Google sign-in refuses (Claude, YouTube) | The built-in browser is Firefox's engine (GeckoView), so sign-in usually works. If Google still blocks it, sign in with email and password instead of "Continue with Google". |
+| Black screen in VR | Exit and start again. If it repeats, send the `adb logcat -s DeskVR` output. |
+
+## 8. Privacy
+
+- Camera frames are processed on the phone for hand tracking and passthrough, then thrown away. Nothing is saved or uploaded.
+- There's no analytics or tracking code.
+- Dictation uses Android's speech recognizer. Depending on your phone settings, Samsung or Google may process that audio.
+- The PC link sends your screen only to a phone that has the token, and only over your local network. The app refuses plain (unencrypted) connections to anything except the PC address you configured on a private network.
