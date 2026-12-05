@@ -1,0 +1,13 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.DS_Store
+captures/
+.kotlin/
+app/src/main/assets/hand_landmarker.task
+__pycache__/
+*.pyc
+pc-server/config.json
+pc-server/.venv/
