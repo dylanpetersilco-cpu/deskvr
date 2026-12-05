@@ -5,6 +5,9 @@ import com.deskvr.core.screens.ResizeMode
 
 enum class CameraLens { MAIN_WIDE, ULTRAWIDE }
 
+/** How hands are drawn in VR. */
+enum class HandStyle { OFF, FINGERTIPS, SKELETON }
+
 /** All user settings. Pure data so it can be unit tested and shared by UI and renderer. */
 data class DeskVrSettings(
     // Optics
@@ -41,6 +44,14 @@ data class DeskVrSettings(
     val perfHud: Boolean = false,
     val lowPowerMode: Boolean = false,
     val debugMode: Boolean = false,
+    // DeskVR Glass UI
+    val uiScale: Float = 1.0f,
+    val reduceMotion: Boolean = false,
+    val highContrast: Boolean = false,
+    val uiSoundVolume: Float = 0.5f,
+    val haptics: Boolean = true,
+    val glassBlur: Boolean = true,
+    val handStyle: HandStyle = HandStyle.SKELETON,
 ) {
     fun clamped(): DeskVrSettings = copy(
         ipdMm = ipdMm.coerceIn(50f, 80f),
@@ -57,6 +68,8 @@ data class DeskVrSettings(
         defaultDistanceM = defaultDistanceM.coerceIn(0.5f, 4f),
         pcPort = pcPort.coerceIn(1, 65535),
         handTrackingFps = handTrackingFps.coerceIn(5, 60),
+        uiScale = uiScale.coerceIn(0.8f, 1.4f),
+        uiSoundVolume = uiSoundVolume.coerceIn(0f, 1f),
     )
 
     /** Settings with the low-power profile applied (does not change stored values). */
@@ -64,6 +77,7 @@ data class DeskVrSettings(
         renderScale = minOf(renderScale, 0.7f),
         refreshHz = 60,
         handTrackingFps = minOf(handTrackingFps, 15),
+        glassBlur = false,
     )
 
     /** Content resolution multiplier under low power. */
