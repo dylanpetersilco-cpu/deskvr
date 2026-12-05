@@ -1,6 +1,6 @@
 # DeskVR – build report
 
-**Bottom line:** the Android app compiles to an APK, and every unit test passes (64 core-logic tests, the app's unit tests, and 8 PC-companion tests). All of this ran on GitHub Actions (`.github/workflows/build.yml`). **None of it has run on a real Galaxy phone, a VR case or a Windows PC.** Everything that touches the camera, sensors, GPU, display, network or Windows needs checking on hardware.
+**Bottom line:** the Android app compiles to an APK, and every unit test passes (64 core-logic tests, the app's unit tests, and 8 PC-companion tests). All of this ran on GitHub Actions (`.github/workflows/build.yml`, first fully green run: 47467321986). The debug APK is about 120 MB, mostly GeckoView's browser engine. **None of it has run on a real Galaxy phone, a VR case or a Windows PC.** Everything that touches the camera, sensors, GPU, display, network or Windows needs checking on hardware.
 
 Status key:
 - **Compiles**: the code builds; no test covers it.
