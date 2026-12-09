@@ -47,6 +47,8 @@ data class DeskVrSettings(
     val passthroughOffsetY: Float = 0f,
     val passthroughOpacity: Float = 0.85f,
     val cameraLens: CameraLens = CameraLens.MAIN_WIDE,
+    /** Position tracking (6DoF) with ARCore: leaning and shifting move the view. Off = rotation only (3DoF). */
+    val positionTracking: Boolean = false,
     /** Extra clockwise turn of the camera picture (0/90/180/270), only if it still looks wrong. */
     val cameraTurnDeg: Int = 0,
     /** Flip the camera picture left-to-right. */

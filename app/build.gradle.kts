@@ -104,6 +104,7 @@ dependencies {
     implementation(libs.geckoview)
     implementation(libs.okhttp)
     implementation(libs.zxing.core)
+    implementation(libs.arcore)
 
     testImplementation(libs.junit)
 }

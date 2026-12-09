@@ -118,6 +118,10 @@ fun SettingsScreen(
                 ChoiceRow("Camera", listOf("Main wide" to CameraLens.MAIN_WIDE, "Ultrawide" to CameraLens.ULTRAWIDE), cur.cameraLens) {
                     update(cur.copy(cameraLens = it))
                 }
+                // ARCore then owns the camera: passthrough and hands use its picture, and it always uses the main camera.
+                SwitchRow("Position tracking (lean and move, uses ARCore; main camera only)", cur.positionTracking) {
+                    update(cur.copy(positionTracking = it))
+                }
             }
             GlassSection("Screens") {
                 SliderRow("Default size (diagonal)", cur.defaultDiagonalIn, 5f..55f, "%.0f in") { update(cur.copy(defaultDiagonalIn = it)) }

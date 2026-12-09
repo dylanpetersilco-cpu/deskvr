@@ -1,0 +1,96 @@
+package com.deskvr.core.head
+
+import com.deskvr.core.math.Quat
+import com.deskvr.core.math.Vec3
+import kotlin.math.PI
+import kotlin.math.min
+
+/**
+ * Position tracking (6DoF) for the optional ARCore mode.
+ *
+ * Head ROTATION keeps coming from the phone's rotation sensor (fast, ~400 Hz, predicted a frame ahead).
+ * ARCore adds only the head POSITION. Both worlds are gravity-aligned (+Y up), but their headings differ
+ * by an unknown, slowly drifting angle, so ARCore's movement is turned by the measured heading
+ * difference before it is used. The result is in DeskVR's world: (0, 0, 0) is where the head was at the
+ * last recenter, and screens stay where they are while you lean or shift in your seat.
+ *
+ * Kept honest: when ARCore loses tracking the position is held (it never slides), and when tracking
+ * comes back the position continues from where it was instead of jumping.
+ */
+class PositionFusion(
+    /** Movement further than this from the recenter point is clamped (seated use; also limits a bad ARCore jump). */
+    val maxRadiusM: Float = 1.5f,
+    /** How fast the heading difference follows a new measurement (per second). */
+    val yawFollowPerS: Float = 2f,
+    /** ARCore poses arrive at the camera rate (~30 Hz); the shown position eases toward them over this time. */
+    val smoothS: Float = 0.033f,
+    /** An ARCore position that moves further than this between two frames is a relocalisation, not real movement. */
+    val jumpM: Float = 0.35f,
+) {
+    private var origin: Vec3? = null
+    private var yawOffset = Float.NaN
+    private var lastAr: Vec3? = null
+    private var target = Vec3.ZERO
+
+    /** Last head position, in DeskVR's world (metres). */
+    var position: Vec3 = Vec3.ZERO
+        private set
+    /** True while ARCore is tracking. */
+    var tracking = false
+        private set
+
+    /** Makes the current place the origin and forgets the heading difference. */
+    fun recenter() {
+        origin = null; yawOffset = Float.NaN; lastAr = null
+        target = Vec3.ZERO; position = Vec3.ZERO
+    }
+
+    /**
+     * One render frame.
+     * @param arPos ARCore camera position in ARCore's world, or null when ARCore is not tracking.
+     * @param arYaw ARCore camera heading (radians, 0 = looking down -Z, + = turned left).
+     * @param headYaw DeskVR's head heading at the same moment (from the rotation sensor, after recenter).
+     * @param dtS time since the last call, seconds.
+     */
+    fun update(arPos: Vec3?, arYaw: Float, headYaw: Float, dtS: Float): Vec3 {
+        if (arPos == null) {
+            tracking = false
+            lastAr = null
+            return ease(dtS)
+        }
+        tracking = true
+        val diff = wrap(headYaw - arYaw)
+        yawOffset = if (yawOffset.isNaN()) diff else wrap(yawOffset + wrap(diff - yawOffset) * min(1f, yawFollowPerS * dtS))
+        val prev = lastAr
+        if (origin == null || prev == null || arPos.distanceTo(prev) > jumpM) {
+            // Start, recenter, tracking regained or a relocalisation jump: continue from where we are.
+            origin = arPos - Quat.fromYaw(-yawOffset).rotate(target)
+        }
+        lastAr = arPos
+        var t = Quat.fromYaw(yawOffset).rotate(arPos - origin!!)
+        val len = t.length()
+        if (len > maxRadiusM) t = t * (maxRadiusM / len)
+        target = t
+        return ease(dtS)
+    }
+
+    private fun ease(dtS: Float): Vec3 {
+        val a = if (smoothS <= 0f) 1f else min(1f, dtS / smoothS)
+        position = position.lerp(target, a)
+        return position
+    }
+
+    companion object {
+        private val TWO_PI = (2 * PI).toFloat()
+        private val PI_F = PI.toFloat()
+        fun wrap(a: Float): Float {
+            var x = a % TWO_PI
+            if (x > PI_F) x -= TWO_PI
+            if (x < -PI_F) x += TWO_PI
+            return x
+        }
+
+        /** Heading of a camera whose local +Z axis (pointing backwards, OpenGL camera convention) is [zAxis]. */
+        fun yawFromZAxis(zAxis: FloatArray): Float = kotlin.math.atan2(zAxis[0], zAxis[2])
+    }
+}

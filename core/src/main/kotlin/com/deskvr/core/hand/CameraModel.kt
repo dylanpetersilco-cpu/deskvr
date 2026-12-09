@@ -123,8 +123,8 @@ class HandProjector(
     }
 
     /** All 21 landmarks in the world frame given head rotation at capture time. */
-    fun landmarksInWorld(h: HandLandmarks, head: Quat): Array<Vec3> {
+    fun landmarksInWorld(h: HandLandmarks, head: Quat, headPos: Vec3 = Vec3.ZERO): Array<Vec3> {
         val depth = palmDepth(h)
-        return Array(LM.COUNT) { head.rotate(landmarkInHead(h, it, depth)) }
+        return Array(LM.COUNT) { headPos + head.rotate(landmarkInHead(h, it, depth)) }
     }
 }
