@@ -3,3 +3,6 @@ mss>=9,<11
 Pillow>=10,<14
 websockets>=13,<18
 pynput>=1.7,<2
+# H.264 video (FFmpeg inside, includes NVIDIA/Intel/AMD/Media Foundation encoders and x264)
+av>=14,<20
+numpy>=1.26,<3

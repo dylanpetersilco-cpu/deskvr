@@ -45,8 +45,22 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Test PC companion (logic only; screen capture needs a real desktop)
+      - name: Test PC companion (protocol, pairing, H.264 encode/decode, 3 streams over HTTP with a fake screen)
         run: |
-          python -m pip install pytest
+          python -m pip install pytest -r pc-server/requirements.txt
           python -m py_compile pc-server/*.py
-          python -m pytest -q pc-server/tests
+          python -m pytest -q -s pc-server/tests
+
+  pc-server-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Windows smoke test (real screen capture + H.264 encode on a Windows runner)
+        shell: pwsh
+        run: |
+          python -m pip install pytest -r pc-server/requirements.txt
+          python -m pytest -q -s pc-server/tests
+          python pc-server/tools/smoke_windows.py
