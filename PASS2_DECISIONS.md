@@ -62,3 +62,72 @@ Nothing here has been tried on a phone yet; every item is "built and unit-tested
 21. **Flat debug mode:** the Debug view now draws the hand mask, the touch point, the live gesture and
     grab state, and two fake windows you can hover, grab with a fist and click with a pinch. It uses the
     same core classes as VR.
+
+## Part 2: errors and diagnostics
+
+22. **Crash handler, local only.** An uncaught exception writes a text report to the app's private
+    storage and shows a "DeskVR stopped" card next launch with **Copy debug report**. No third-party
+    crash service, no network upload.
+23. **"Check my setup"** (Settings) checks, with a one-line fix for each failure: camera permission,
+    back camera, hand-tracking model (and how fast it loads), motion sensors, OpenGL ES 3, 120 Hz
+    display, Wi-Fi, the PC (reachable, displays and windows, H.264 or MJPEG, control on/off), voice
+    typing, temperature and battery. **Copy debug report** copies the results, settings (PC token
+    hidden) and DeskVR's own recent log. Shown on screen only; DeskVR never sends it.
+24. **Lint is an error** (`abortOnError = true`) so CI fails on new lint problems. Two Android lint
+    findings in `VrActivity.dispatchKeyEvent` (GestureBackNavigation, RestrictedApi) are suppressed
+    on purpose: a headset has no back gesture and the key routing needs the event as delivered.
+25. **PC lint**: `pc-server/ruff.toml` pins the rule set (E, F, W, B; 160 columns) so results don't
+    depend on whoever runs it.
+
+## Part 3: 8+ screens
+
+26. **Rebuilt on PR 1 instead of duplicating it.** PR 1 (Windows-first branch) already had virtual
+    displays, one H.264 stream per display (`/video`), code pairing, Find my PC and the USB link. Pass 2
+    merged it and dropped its own H.264 framing, codec negotiation, mDNS discovery and token-in-QR.
+27. **Up to 10 PC screens** (`ScreenLimits.MAX_PC_SCREENS`). The phone's decoder, not the PC, is the
+    limit, so a **performance manager** (`StreamPlanner`) gives each screen a size matching how big it
+    looks, drops screens out of view to 5 fps and pauses them after 8 s (the stream is closed, so the
+    PC stops encoding it), and keeps the total under a pixel-rate budget (lower in Low power mode).
+    It suggests Low power if frames run late with 3+ PC screens.
+28. **Virtual Display Driver, safely.** Pinned to 26.12.3, driver-only x64 zip, SHA-256
+    `9238068c…c066`, MIT. The zip is fetched and hash-checked **at build time** and bundled in the exe,
+    so nothing downloads at run time. Installing needs the confirmation box (shows file, source URL,
+    licence, SHA-256, what changes) **and** Windows UAC. **Remove virtual monitors** and
+    `vdd\uninstall_vdd.bat` undo it. Never installed silently.
+29. **App windows without a driver.** `PrintWindow` capture of one window (MJPEG; H.264 for windows
+    is left for later). Only windows the PC lists can be streamed or clicked: a guessed handle is
+    refused. Input aimed at a window maps onto that window and brings it to the front; input for a
+    window that closed is dropped (a held button is still released).
+30. **H.264 first, MJPEG fallback.** PR 1's player is used for displays; when the PC has no encoder or
+    the phone fails to decode, the same screen switches to MJPEG by itself.
+31. **Picker:** one tile per monitor and window, **Add all monitors**, and two desk presets
+    (`DESK_ARC`, `DESK_GRID_2X3`) that place monitors in Windows order, then windows.
+
+## Part 4: simple setup
+
+32. **dist = exactly 4 files** (`DeskVR.apk`, `DeskVR-PC.exe`, `INSTALL.md`, `QUICKSTART.md`), built by
+    the `dist` CI job and downloaded as the **DeskVR-dist** artifact. Publishing a GitHub Release was
+    not allowed from this session, so the artifact is the download.
+33. **Signing.** A persistent release key was made (PKCS12, alias `deskvr`) and kept **out of git**: a
+    backup and instructions are in the project files (`deskvr-keystore/`). CI signs with it once the two
+    repository secrets are added. Until then CI ships the **debug-signed** build as `DeskVR.apk`,
+    because an unsigned APK cannot be installed at all.
+34. **The QR carries the 6-digit code, never the token.** The phone trades the code for the token at
+    `/pair` (5 wrong tries or 10 minutes closes pairing; **New pairing code** reopens it).
+35. **PC app** is one windowed exe (PyInstaller 6.22.3) with a tray icon; closing hides it, **Quit**
+    stops it. **Start with Windows** is off by default (HKCU Run key, no admin). **Mouse and keyboard
+    control is off by default**, and turning it on asks first.
+36. **Getting the phone app:** the PC serves a small page with a QR code and the APK on the LAN only
+    (`/`, `/DeskVR.apk`, no token needed, no screen content). The page and INSTALL.md explain the
+    Samsung blocks: Install unknown apps, Auto Blocker, Play Protect, App not installed.
+37. **First run on the phone:** 5 screens (welcome, permissions, connect PC with the QR scanner,
+    headset and hands, ready). Skippable; Settings has everything later.
+
+## Part 5: cleanup
+
+38. **Dead code removed:** pass 2's H.264 framer and codec chooser, NSD discovery, the old PC
+    `h264.py`/`discovery.py`/`capture.py`, and PR 1's ray-model pieces that direct touch replaced
+    (palm-velocity predictor, middle-finger pinch, pinch detector, knuckle-ray and depth-drag settings).
+    Kept from PR 1's hand work: the stray-hand gate and the 0.40/0.80 pinch thresholds.
+39. **Versions pinned** for every Android and Python dependency; see `THIRD_PARTY.md`, which also
+    explains the GPL x264 inside PyAV for anyone sharing the exe.

@@ -18,3 +18,4 @@ keystore/
 *.jks
 pc-server/build/
 pc-server/.venv-build/
+pc-server/vdd/*.zip

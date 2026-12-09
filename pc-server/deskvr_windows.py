@@ -62,6 +62,23 @@ def list_windows(min_size: int = 200) -> list[dict]:
     return found[:40]
 
 
+_share_cache: dict = {"at": -1e9, "hwnds": frozenset()}
+
+
+def is_shareable(hwnd: int, max_age_s: float = 2.0) -> bool:
+    """True only for windows that list_windows() offers (visible app windows, not DeskVR's own).
+
+    Stops a client from asking for, or clicking into, hidden or system windows by guessing a handle.
+    The list is cached for [max_age_s] so input messages stay cheap.
+    """
+    import time
+    now = time.monotonic()
+    if now - _share_cache["at"] > max_age_s:
+        _share_cache["hwnds"] = frozenset(w["hwnd"] for w in list_windows())
+        _share_cache["at"] = now
+    return hwnd in _share_cache["hwnds"]
+
+
 def window_rect(hwnd: int) -> tuple[int, int, int, int] | None:
     """Screen rectangle (left, top, width, height) of a window, or None if it is gone."""
     if not IS_WINDOWS:

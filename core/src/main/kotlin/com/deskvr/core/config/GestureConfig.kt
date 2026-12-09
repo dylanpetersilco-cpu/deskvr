@@ -29,7 +29,7 @@ data class GestureConfig(
     /** Thumb out: thumb tip farther than this many palm widths from the index knuckle. */
     val thumbExtendPalmRatio: Float = 0.60f,
 
-    // Web-pose ("Spider-Man") timing.
+    // Web-pose timing (thumb, index and little finger out).
     val webPoseHoldMs: Long = 250,
     val webPoseDropMs: Long = 150,
     val webPoseRearmMs: Long = 400,
@@ -86,28 +86,12 @@ data class GestureConfig(
     /** One Euro min cutoff for the depth estimate (lower = smoother). */
     val depthMinCutoff: Float = 0.6f,
 
-    // Thumb-to-middle-finger pinch (a right-click on PC screens). Same measure and thresholds idea.
-    val middlePinchCloseRatio: Float = 0.40f,
-    val middlePinchOpenRatio: Float = 0.80f,
-
     // A hand must appear in this many hand-tracking results in a row before its pinches count,
     // so a hand sweeping through view doesn't click (CardboardXR k_SteadyResults).
     val steadyResults: Int = 2,
     // A hand FIRST seen farther than this from the camera (metres) is ignored: the palm detector
     // finds stray "hands" 0.9-1.7 m away. A hand already followed may go farther (CardboardXR k_MaxReach).
     val maxNewHandDistanceM: Float = 0.8f,
-
-    // Latency hiding: landmarks are moved on by the palm's speed times the time since the result
-    // arrived, times this gain, for at most predictionMaxMs (CardboardXR: 0.8, 150 ms). 0 turns it off.
-    val predictionGain: Float = 0.8f,
-    val predictionMaxMs: Long = 150,
-
-    // The pointer ray aims through the index knuckle (steady while pinching) instead of the
-    // fingertip, which jumps as the fingertips hide each other in a pinch.
-    val rayThroughKnuckle: Boolean = true,
-
-    // Drag gain when pushing/pulling a screen by moving the hand toward/away.
-    val depthDragGain: Float = 3.0f,
 ) {
     /** Keeps every value in a range where the gesture logic still behaves. */
     fun clamped(): GestureConfig = copy(

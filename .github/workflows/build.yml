@@ -122,6 +122,7 @@ jobs:
         run: |
           python -m pip install -r pc-server/requirements.txt pyinstaller==6.22.3
           cd pc-server
+          python vdd.py --fetch vdd
           python -m PyInstaller --noconfirm --clean --distpath ..\dist --workpath build DeskVR-PC.spec
       - name: Check the exe starts (headless, 10 s)
         shell: pwsh
@@ -135,11 +136,23 @@ jobs:
         with:
           name: deskvr-release-apk
           path: apk
+      - uses: actions/download-artifact@v4
+        with:
+          name: deskvr-debug-apk
+          path: apk-debug
       - name: Assemble dist
         shell: pwsh
         run: |
-          $apk = Get-ChildItem apk -Filter *.apk | Select-Object -First 1
-          if ($apk.Name -like "*unsigned*") { Copy-Item $apk.FullName dist\DeskVR-unsigned.apk } else { Copy-Item $apk.FullName dist\DeskVR.apk }
+          # dist holds exactly DeskVR.apk, DeskVR-PC.exe, INSTALL.md, QUICKSTART.md.
+          # An unsigned APK can't be installed, so without the signing secrets the debug-signed
+          # build is shipped instead (installs fine; updates may need an uninstall first).
+          $apk = Get-ChildItem apk -Filter *.apk | Where-Object { $_.Name -notlike "*unsigned*" } | Select-Object -First 1
+          if ($apk) { Copy-Item $apk.FullName dist\DeskVR.apk; Write-Output "DeskVR.apk = release build signed with the DeskVR key" }
+          else {
+            $dbg = Get-ChildItem apk-debug -Filter *.apk | Select-Object -First 1
+            Copy-Item $dbg.FullName dist\DeskVR.apk
+            Write-Output "::warning::No signing secrets: DeskVR.apk is the debug-signed build. Add DESKVR_KEYSTORE_B64 and DESKVR_KEYSTORE_PASSWORD for a release-signed APK."
+          }
           Remove-Item dist\config.json -ErrorAction SilentlyContinue
           Get-ChildItem dist | Format-Table Name, Length
           Get-FileHash dist\* -Algorithm SHA256 | Format-Table Hash, Path
@@ -147,7 +160,7 @@ jobs:
         with:
           name: DeskVR-dist
           path: |
-            dist/*.apk
+            dist/DeskVR.apk
             dist/DeskVR-PC.exe
             dist/INSTALL.md
             dist/QUICKSTART.md

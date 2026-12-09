@@ -36,11 +36,17 @@ import androidx.compose.ui.unit.dp
 import com.deskvr.core.config.CameraLens
 import com.deskvr.core.config.DeskVrSettings
 import com.deskvr.core.config.HandLook
+import com.deskvr.core.config.PcConnection
+import com.deskvr.core.config.PcVideoMode
 import com.deskvr.core.screens.AspectPreset
 import com.deskvr.core.screens.ResizeMode
+import com.deskvr.net.FoundPc
+import com.deskvr.net.PcApi
+import java.util.Locale
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import java.util.Locale
+import kotlinx.coroutines.withContext
 
 @Composable
 fun SettingsScreen(

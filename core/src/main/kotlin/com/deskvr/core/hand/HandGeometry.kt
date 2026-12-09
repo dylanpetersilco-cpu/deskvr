@@ -44,14 +44,7 @@ object HandGeometry {
         return h.dist(LM.THUMB_TIP, LM.INDEX_TIP) / palm
     }
 
-    /** Thumb tip to middle fingertip over palm width: the right-click pinch. */
-    fun middlePinchRatio(h: HandLandmarks): Float {
-        val palm = h.palmScalePx()
-        if (palm < 1e-3f) return Float.MAX_VALUE
-        return h.dist(LM.THUMB_TIP, LM.MIDDLE_TIP) / palm
-    }
-
-    /** Spider-Man web pose: index + pinky + thumb extended, middle + ring curled. Palm orientation ignored. */
+    /** Web pose: index + pinky + thumb extended, middle + ring curled. Palm orientation ignored. */
     fun isWebPose(s: FingerState) = s.index && s.pinky && s.thumb && !s.middle && !s.ring
 
     /** "Rock on": like the web pose but thumb tucked. */

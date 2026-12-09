@@ -10,8 +10,6 @@ import com.deskvr.core.hand.HandLandmarks
 import com.deskvr.core.hand.HandMaskShape
 import com.deskvr.core.hand.HandShape
 import com.deskvr.core.hand.HoldTimer
-import com.deskvr.core.hand.PalmPredictor
-import com.deskvr.core.hand.PinchFinger
 import com.deskvr.core.hand.LM
 import com.deskvr.core.hand.LandmarkPredictor
 import com.deskvr.core.hand.WebPoseTracker

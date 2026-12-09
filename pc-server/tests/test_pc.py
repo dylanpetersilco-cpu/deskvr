@@ -63,3 +63,25 @@ def test_vdd_scripts_exist_and_check_hash():
     assert "Get-FileHash" in install and "SHA-256 mismatch" in install
     assert os.path.exists(os.path.join(d, "uninstall_vdd.ps1"))
     assert os.path.exists(os.path.join(d, "uninstall_vdd.bat"))
+
+
+def test_vdd_bundled_zip_must_match_pinned_hash(tmp_path, monkeypatch):
+    import vdd
+    monkeypatch.setattr(vdd, "script_dir", lambda: str(tmp_path))
+    assert vdd.bundled_zip() is None  # nothing bundled
+    (tmp_path / vdd.BUNDLED_NAME).write_bytes(b"not the driver")
+    assert vdd.bundled_zip() is None  # wrong hash is never used
+
+
+def test_window_focus_is_safe_off_windows():
+    import deskvr_windows
+    if not deskvr_windows.IS_WINDOWS:
+        assert deskvr_windows.focus(12345) is False
+
+
+def test_only_listed_windows_are_shareable(monkeypatch):
+    import deskvr_windows
+    monkeypatch.setattr(deskvr_windows, "list_windows", lambda: [{"hwnd": 42, "title": "Notes", "width": 800, "height": 600}])
+    deskvr_windows._share_cache["at"] = -1e9
+    assert deskvr_windows.is_shareable(42)
+    assert not deskvr_windows.is_shareable(43)  # a guessed handle is refused

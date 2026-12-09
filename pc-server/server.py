@@ -316,6 +316,8 @@ class Handler(BaseHTTPRequestHandler):
         """MJPEG of one app window (no virtual display driver needed)."""
         if not self.cfg.share_windows or not capture_windows.windows_supported():
             return self._deny(403, "window sharing is off")
+        if not capture_windows.is_shareable(hwnd):
+            return self._deny(404, "window closed")  # also: not a window DeskVR offers
         try:
             grabber = capture_windows.WindowGrabber(hwnd)
             grabber.grab()
@@ -419,7 +421,14 @@ def run_control_server(cfg: common.Config, host: str) -> None:
                 t = msg.get("type")
                 if t in ("move", "down", "up"):
                     win = msg.get("window")
-                    rect = capture_windows.window_rect(int(win)) if win and cfg.share_windows else None
+                    ok = bool(win) and cfg.share_windows and capture_windows.is_shareable(int(win))
+                    rect = capture_windows.window_rect(int(win)) if ok else None
+                    if win and not rect:
+                        # Aimed at a window that is gone or not shared: never click elsewhere, but do
+                        # let go of a held button so a drag can't leave it stuck down.
+                        if t == "up":
+                            mouse.release(buttons.get(str(msg.get("button", "left")), Button.left))
+                        continue
                     if rect:  # input for a shared app window: map onto that window, wherever it is now
                         mon = {"left": rect[0], "top": rect[1], "width": rect[2], "height": rect[3]}
                         if t == "down":

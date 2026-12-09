@@ -52,6 +52,7 @@ def plan(count: int) -> str:
         f"  License:  {VDD['license']}  ({VDD['license_url']})\n"
         f"  SHA-256:  {VDD['sha256']}\n"
         f"  Size:     {VDD['size']} bytes (checked before install; any mismatch stops)\n"
+        f"  Copy:     {'included in DeskVR-PC (nothing is downloaded)' if bundled_zip() else 'downloaded from the source above'}\n"
         f"  Files:\n{files}\n"
         f"  It adds a display adapter with hardware id {VDD['hardware_id']} and {count} virtual monitor(s),\n"
         f"  and writes settings to {VDD['settings_dir']}.\n"
@@ -132,6 +133,20 @@ def _run_elevated(script: str, args: str) -> int:
     return int(code.value)
 
 
+BUNDLED_NAME = "VirtualDisplayDriver-x64.Driver.Only.zip"
+
+
+def bundled_zip() -> str | None:
+    """The pinned zip shipped inside DeskVR-PC.exe (fetched and hash-checked at BUILD time), if present."""
+    path = os.path.join(script_dir(), BUNDLED_NAME)
+    return path if os.path.isfile(path) and verify(path) else None
+
+
+def fetch_for_build(dest_dir: str) -> str:
+    """Build step (tools/fetch_vdd.py, CI): downloads the pinned zip next to the scripts and checks it."""
+    return download(dest_dir)
+
+
 def install(count: int, confirmed: bool) -> str:
     """Installs after your explicit confirmation. Returns a message for the window."""
     if not confirmed:
@@ -139,7 +154,9 @@ def install(count: int, confirmed: bool) -> str:
     if sys.platform != "win32":
         return "Virtual monitors need Windows 10 or 11."
     count = max(1, min(int(count), 8))
-    zip_path = download()
+    # The exe carries the pinned, hash-checked zip, so normally nothing is downloaded at run time.
+    # A source checkout without it downloads the same pinned file and checks the same SHA-256.
+    zip_path = bundled_zip() or download()
     script = os.path.join(script_dir(), "install_vdd.ps1")
     code = _run_elevated(script, f'-Zip "{zip_path}" -Count {count} -Sha256 {VDD["sha256"]}')
     if code == -1:
@@ -156,3 +173,11 @@ def uninstall() -> str:
     if code == -1:
         return "Cancelled at the Windows permission prompt."
     return "Virtual monitors removed." if code == 0 else "Remove finished with errors; run vdd\\uninstall_vdd.bat."
+
+
+if __name__ == "__main__":
+    # Build helper: `python vdd.py --fetch vdd` puts the pinned, hash-checked zip into vdd\ for PyInstaller.
+    if len(sys.argv) == 3 and sys.argv[1] == "--fetch":
+        print("Fetched and verified:", fetch_for_build(sys.argv[2]))
+    else:
+        print(plan(3))

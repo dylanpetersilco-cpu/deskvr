@@ -200,7 +200,7 @@ class App:
             return
         self.srv.cfg.virtual_monitors = n
         self.srv.save()
-        self.status.configure(text="Downloading and checking the driver…")
+        self.status.configure(text="Checking the driver file and asking Windows for permission…")
 
         def work():
             try:
