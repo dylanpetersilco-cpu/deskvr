@@ -150,7 +150,8 @@ class VrActivity : ComponentActivity(), SceneHost {
      * (virtual device) still goes to the framework / OnBackPressedDispatcher (predictive back); only a
      * physical keyboard's Back key is routed to the screen.
      */
-    @android.annotation.SuppressLint("GestureBackNavigation")
+    // RestrictedApi: known lint false positive for super.dispatchKeyEvent in androidx ComponentActivity.
+    @android.annotation.SuppressLint("GestureBackNavigation", "RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         when (event.keyCode) {
             KeyEvent.KEYCODE_VOLUME_DOWN -> {

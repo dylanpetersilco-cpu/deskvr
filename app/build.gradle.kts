@@ -42,9 +42,11 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
+            // Without the keystore the release APK is left UNSIGNED (app-release-unsigned.apk) rather than
+            // signed with a throwaway debug key, which would cause "App not installed" on the next update.
             val rel = signingConfigs.getByName("release")
-            signingConfig = if (rel.storeFile != null) rel else signingConfigs.getByName("debug").also {
-                println("DeskVR: no release keystore found, signing the release APK with the debug key")
+            signingConfig = if (rel.storeFile != null) rel else null.also {
+                println("DeskVR: no release keystore found; release APK will be unsigned")
             }
         }
     }
@@ -101,6 +103,7 @@ dependencies {
     implementation(libs.mediapipe.tasks.vision)
     implementation(libs.geckoview)
     implementation(libs.okhttp)
+    implementation(libs.zxing.core)
 
     testImplementation(libs.junit)
 }

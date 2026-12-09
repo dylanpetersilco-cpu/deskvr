@@ -51,6 +51,7 @@ fun SettingsScreen(
     onOpenDebug: () -> Unit,
     onOpenGallery: () -> Unit,
     onSelfTest: () -> Unit,
+    onPair: () -> Unit,
 ) {
     var s by remember { mutableStateOf<DeskVrSettings?>(null) }
     val scope = rememberCoroutineScope()
@@ -105,9 +106,11 @@ fun SettingsScreen(
                 }
             }
             GlassSection("PC companion") {
+                Button(onClick = onPair, shape = CircleShape, modifier = Modifier.fillMaxWidth()) { Text("Pair with PC (scan QR code)") }
+                Text("Or type what DeskVR-PC shows:", style = MaterialTheme.typography.bodyMedium)
                 TextRow("PC address (e.g. 192.168.1.20)", cur.pcHost) { update(cur.copy(pcHost = it)) }
                 TextRow("Port", cur.pcPort.toString(), number = true) { v -> v.toIntOrNull()?.let { update(cur.copy(pcPort = it)) } }
-                TextRow("Token (printed by the PC companion)", cur.pcToken) { update(cur.copy(pcToken = it)) }
+                TextRow("Pairing code", cur.pcToken) { update(cur.copy(pcToken = it)) }
             }
             GlassSection("Hands") {
                 Text("Make a fist over a window to grab it. Pinch to click, scroll and type. No pointer needed.",

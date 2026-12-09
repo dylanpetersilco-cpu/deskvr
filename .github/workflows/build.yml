@@ -86,3 +86,48 @@ jobs:
         run: python -m pytest -q pc-server/tests
       - name: Smoke test (start the server, call every endpoint, stop it)
         run: python pc-server/tests/smoke_test.py
+
+  # Builds DeskVR-PC.exe and assembles the dist folder: DeskVR.apk, DeskVR-PC.exe, INSTALL.md, QUICKSTART.md.
+  # Download it from the run's "DeskVR-dist" artifact.
+  dist:
+    needs: [android, pc-windows]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build DeskVR-PC.exe
+        shell: pwsh
+        run: |
+          python -m pip install -r pc-server/requirements.txt pyinstaller==6.22.3
+          cd pc-server
+          python -m PyInstaller --noconfirm --clean --distpath ..\dist --workpath build DeskVR-PC.spec
+      - name: Check the exe starts (headless, 10 s)
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath dist\DeskVR-PC.exe -ArgumentList "--headless" -PassThru
+          Start-Sleep -Seconds 10
+          if ($p.HasExited) { Write-Error "DeskVR-PC.exe exited early with code $($p.ExitCode)"; exit 1 }
+          Stop-Process -Id $p.Id -Force
+          Write-Output "DeskVR-PC.exe ran for 10 s"
+      - uses: actions/download-artifact@v4
+        with:
+          name: deskvr-release-apk
+          path: apk
+      - name: Assemble dist
+        shell: pwsh
+        run: |
+          $apk = Get-ChildItem apk -Filter *.apk | Select-Object -First 1
+          if ($apk.Name -like "*unsigned*") { Copy-Item $apk.FullName dist\DeskVR-unsigned.apk } else { Copy-Item $apk.FullName dist\DeskVR.apk }
+          Remove-Item dist\config.json -ErrorAction SilentlyContinue
+          Get-ChildItem dist | Format-Table Name, Length
+          Get-FileHash dist\* -Algorithm SHA256 | Format-Table Hash, Path
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DeskVR-dist
+          path: |
+            dist/*.apk
+            dist/DeskVR-PC.exe
+            dist/INSTALL.md
+            dist/QUICKSTART.md

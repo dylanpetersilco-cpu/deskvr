@@ -10,6 +10,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -18,10 +19,13 @@ import com.deskvr.debug.DebugActivity
 import com.deskvr.diag.CrashHandler
 import com.deskvr.diag.CrashScreen
 import com.deskvr.diag.SelfTestScreen
+import com.deskvr.pair.FirstRunWizard
+import com.deskvr.pair.PairScreen
 import com.deskvr.settings.GlassTheme
 import com.deskvr.settings.SettingsRepository
 import com.deskvr.settings.SettingsScreen
 import com.deskvr.vr.VrActivity
+import kotlinx.coroutines.flow.first
 
 /** Pre-VR settings screen (Jetpack Compose). */
 class MainActivity : ComponentActivity() {
@@ -43,9 +47,19 @@ class MainActivity : ComponentActivity() {
         setContent {
             GlassTheme {
                 var screen by remember { mutableStateOf(if (CrashHandler.pending(this) != null) "crash" else "settings") }
+                LaunchedEffect(Unit) {
+                    if (screen == "settings" && !repo.settings.first().firstRunDone) screen = "wizard"
+                }
                 when (screen) {
                     "crash" -> CrashScreen(CrashHandler.pending(this) ?: "", repo) { screen = "settings" }
                     "selftest" -> SelfTestScreen(repo) { screen = "settings" }
+                    "pair" -> PairScreen(repo, this@MainActivity) { screen = "settings" }
+                    "wizard" -> FirstRunWizard(
+                        repo, this@MainActivity,
+                        onStartVr = { screen = "settings"; launchWithPermissions(VrActivity::class.java) },
+                        onCalibrate = { screen = "settings"; launchWithPermissions(VrActivity::class.java) { putExtra(VrActivity.EXTRA_CALIBRATE, true) } },
+                        onFinish = { screen = "settings" },
+                    )
                     else -> SettingsScreen(
                     repo = repo,
                     deviceModel = "${Build.MANUFACTURER} ${Build.MODEL}",
@@ -54,6 +68,7 @@ class MainActivity : ComponentActivity() {
                     onOpenDebug = { launchWithPermissions(DebugActivity::class.java) },
                     onOpenGallery = { startActivity(Intent(this, com.deskvr.gallery.GalleryActivity::class.java)) },
                     onSelfTest = { screen = "selftest" },
+                    onPair = { screen = "pair" },
                 )
                 }
             }
