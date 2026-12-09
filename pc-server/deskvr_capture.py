@@ -7,6 +7,7 @@ mss (GDI BitBlt) is the fallback and works everywhere, including in tests with a
 from __future__ import annotations
 
 import sys
+import threading
 import time
 
 import numpy as np
@@ -27,6 +28,12 @@ class MssCapture:
         pass
 
 
+# dxcam keeps one camera per display. Two viewers of the same display share it, so it is
+# reference-counted here and released only when the last viewer leaves.
+_shared: dict = {}
+_shared_lock = threading.Lock()
+
+
 class DxgiCapture:
     name = "dxgi"
 
@@ -43,16 +50,25 @@ class DxgiCapture:
                     found = (d, o)
         if found is None:
             raise RuntimeError("no DXGI output matches this display")
-        self.cam = dxcam.create(device_idx=found[0], output_idx=found[1], output_color="BGRA",
-                                processor_backend="numpy")
+        self.key = found
+        with _shared_lock:
+            entry = _shared.get(found)
+            if entry is None:
+                cam = dxcam.create(device_idx=found[0], output_idx=found[1], output_color="BGRA",
+                                   processor_backend="numpy")
+                entry = _shared[found] = {"cam": cam, "users": 0, "lock": threading.Lock()}
+            entry["users"] += 1
+        self.cam, self._lock = entry["cam"], entry["lock"]
         self.last = None
         # The first grab can return None until the display changes; force a frame.
         for _ in range(20):
-            self.last = self.cam.grab(new_frame_only=False)
+            with self._lock:
+                self.last = self.cam.grab(new_frame_only=False)
             if self.last is not None:
                 break
             time.sleep(0.05)
         if self.last is None:
+            self.close()
             raise RuntimeError("DXGI returned no frame")
         self._first = True
 
@@ -62,15 +78,24 @@ class DxgiCapture:
         if self._first:
             self._first = False
             return self.last
-        frame = self.cam.grab()
+        with self._lock:
+            frame = self.cam.grab()
         if frame is None:
             return None
         self.last = frame
         return frame
 
     def close(self):
+        with _shared_lock:
+            entry = _shared.get(self.key)
+            if entry is None:
+                return
+            entry["users"] -= 1
+            if entry["users"] > 0:
+                return
+            del _shared[self.key]
         try:
-            self.cam.release()
+            entry["cam"].release()
         except Exception:
             pass
 

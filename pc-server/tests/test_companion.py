@@ -227,13 +227,14 @@ def test_dxgi_capture_returns_first_frame_then_only_changes(monkeypatch):
     class Cam:
         def __init__(self):
             self.calls = 0
+            self.released = False
 
         def grab(self, new_frame_only=True):
             self.calls += 1
             return np.zeros((2, 4, 4), np.uint8) if (not new_frame_only or self.calls == 3) else None
 
         def release(self):
-            pass
+            self.released = True
 
     fake = types.ModuleType("dxcam")
     fake.__dict__["__factory"] = types.SimpleNamespace(outputs=[[Out()]])
@@ -243,3 +244,9 @@ def test_dxgi_capture_returns_first_frame_then_only_changes(monkeypatch):
     assert c.grab() is not None      # first frame for a new viewer
     assert c.grab() is None          # nothing changed
     assert c.grab() is not None      # changed
+    c2 = cap.DxgiCapture({"left": 0, "top": 0, "width": 4, "height": 2})
+    assert c2.cam is c.cam           # two viewers of one display share the camera
+    c.close()
+    assert cap._shared               # still held by the second viewer
+    c2.close()
+    assert not cap._shared
