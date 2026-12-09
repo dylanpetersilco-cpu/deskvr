@@ -135,10 +135,16 @@ jobs:
         shell: pwsh
         run: |
           $p = Start-Process -FilePath dist\DeskVR-PC.exe -ArgumentList "--headless" -PassThru
-          Start-Sleep -Seconds 15
-          if ($p.HasExited) { Write-Error "DeskVR-PC.exe exited early with code $($p.ExitCode)"; exit 1 }
-          # Running is not enough: the exe once listened but dropped every connection (no console).
-          $r = Invoke-WebRequest http://127.0.0.1:8765/health -UseBasicParsing -TimeoutSec 10
+          # The one-file exe unpacks MediaPipe first, so start-up time varies: wait up to 60 s for /health.
+          $r = $null
+          for ($i = 0; $i -lt 60 -and -not $r; $i++) {
+            Start-Sleep -Seconds 1
+            if ($p.HasExited) { Write-Error "DeskVR-PC.exe exited early with code $($p.ExitCode)"; exit 1 }
+            # Running is not enough: the exe once listened but dropped every connection (no console).
+            try { $r = Invoke-WebRequest http://127.0.0.1:8765/health -UseBasicParsing -TimeoutSec 5 } catch { $r = $null }
+          }
+          if (-not $r) { Write-Error "DeskVR-PC.exe did not answer /health within 60 s"; exit 1 }
+          Write-Output "DeskVR-PC.exe answered /health after $i s"
           if ($r.StatusCode -ne 200) { Write-Error "DeskVR-PC.exe /health answered $($r.StatusCode)"; exit 1 }
           Write-Output "DeskVR-PC.exe answered /health: $($r.Content)"
           # Hand tracking inside the exe: send a real hand photo to /hands and expect a hand back.
