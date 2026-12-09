@@ -31,6 +31,10 @@ class SettingsRepository(private val context: Context) {
         val refresh = intPreferencesKey("refresh_hz")
         val passOn = booleanPreferencesKey("pass_on")
         val passZoom = floatPreferencesKey("pass_zoom")
+        val viewSize = floatPreferencesKey("view_size")
+        val buttonsDown = booleanPreferencesKey("buttons_down")
+        val camTurn = intPreferencesKey("camera_turn")
+        val camMirror = booleanPreferencesKey("camera_mirror")
         val passX = floatPreferencesKey("pass_x")
         val passY = floatPreferencesKey("pass_y")
         val passOpacity = floatPreferencesKey("pass_opacity")
@@ -104,6 +108,7 @@ class SettingsRepository(private val context: Context) {
             p[K.ipd] = c.ipdMm; p[K.fov] = c.fovDeg; p[K.k1] = c.k1; p[K.k2] = c.k2
             p[K.renderScale] = c.renderScale; p[K.refresh] = c.refreshHz
             p[K.passOn] = c.passthroughEnabled; p[K.passZoom] = c.passthroughZoom
+            p[K.viewSize] = c.viewSize; p[K.buttonsDown] = c.buttonsDown; p[K.camTurn] = c.cameraTurnDeg; p[K.camMirror] = c.cameraMirror
             p[K.passX] = c.passthroughOffsetX; p[K.passY] = c.passthroughOffsetY
             p[K.passOpacity] = c.passthroughOpacity; p[K.lens] = c.cameraLens.name
             p[K.diag] = c.defaultDiagonalIn; p[K.aspect] = c.defaultAspect.name; p[K.dist] = c.defaultDistanceM
@@ -159,6 +164,10 @@ class SettingsRepository(private val context: Context) {
             refreshHz = this[K.refresh] ?: d.refreshHz,
             passthroughEnabled = this[K.passOn] ?: d.passthroughEnabled,
             passthroughZoom = this[K.passZoom] ?: d.passthroughZoom,
+            viewSize = this[K.viewSize] ?: d.viewSize,
+            buttonsDown = this[K.buttonsDown] ?: d.buttonsDown,
+            cameraTurnDeg = this[K.camTurn] ?: d.cameraTurnDeg,
+            cameraMirror = this[K.camMirror] ?: d.cameraMirror,
             passthroughOffsetX = this[K.passX] ?: d.passthroughOffsetX,
             passthroughOffsetY = this[K.passY] ?: d.passthroughOffsetY,
             passthroughOpacity = this[K.passOpacity] ?: d.passthroughOpacity,

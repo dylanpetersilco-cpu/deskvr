@@ -27,6 +27,10 @@ data class DeskVrSettings(
     val k2: Float = 0.55f,
     val renderScale: Float = 1.0f,
     val refreshHz: Int = 120,
+    /** How much of each eye's half of the screen the picture fills (1 = as large as the lens allows). */
+    val viewSize: Float = 1.0f,
+    /** Phone sits in the headset with the power/volume buttons facing DOWN (default: up). */
+    val buttonsDown: Boolean = false,
     // Passthrough
     val passthroughEnabled: Boolean = true,
     val passthroughZoom: Float = 1.0f,
@@ -34,6 +38,10 @@ data class DeskVrSettings(
     val passthroughOffsetY: Float = 0f,
     val passthroughOpacity: Float = 0.85f,
     val cameraLens: CameraLens = CameraLens.MAIN_WIDE,
+    /** Extra clockwise turn of the camera picture (0/90/180/270), only if it still looks wrong. */
+    val cameraTurnDeg: Int = 0,
+    /** Flip the camera picture left-to-right. */
+    val cameraMirror: Boolean = false,
     // Screens
     val defaultDiagonalIn: Float = 32f,
     val defaultAspect: AspectPreset = AspectPreset.R16_9,
@@ -95,6 +103,8 @@ data class DeskVrSettings(
         k2 = k2.coerceIn(-1f, 2f),
         renderScale = renderScale.coerceIn(0.6f, 1.0f),
         refreshHz = if (refreshHz >= 90) 120 else 60,
+        viewSize = viewSize.coerceIn(0.5f, 1.0f),
+        cameraTurnDeg = ((cameraTurnDeg / 90) * 90 % 360 + 360) % 360,
         passthroughZoom = passthroughZoom.coerceIn(0.5f, 3f),
         passthroughOffsetX = passthroughOffsetX.coerceIn(-0.5f, 0.5f),
         passthroughOffsetY = passthroughOffsetY.coerceIn(-0.5f, 0.5f),

@@ -167,7 +167,7 @@ class Draw(val shaders: Shaders) {
     }
 
     /** Full-viewport quad with the distortion program. */
-    fun distortionPass(eyeTexture: Int, lensCenterU: Float, k1: Float, k2: Float, aspectHOverW: Float) {
+    fun distortionPass(eyeTexture: Int, lensCenterU: Float, k1: Float, k2: Float, aspectHOverW: Float, fill: Float = 1f) {
         val p = shaders.distortion
         GLES30.glUseProgram(p.id)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
@@ -175,6 +175,7 @@ class Draw(val shaders: Shaders) {
         GLES30.glUniform1i(p.uTex, 0)
         GLES30.glUniform2f(p.uLensCenter, lensCenterU, 0.5f)
         GLES30.glUniform2f(p.uK, k1, k2)
+        GLES30.glUniform1f(p.uFill, fill)
         GLES30.glUniform1f(p.uAspect, aspectHOverW)
         fullQuad.position(0)
         GLES30.glEnableVertexAttribArray(p.aPos)
