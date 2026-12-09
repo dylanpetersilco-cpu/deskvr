@@ -7,13 +7,22 @@ enum class CameraLens { MAIN_WIDE, ULTRAWIDE }
 
 /**
  * How your hands look in VR.
- * REAL: your real hands from the camera, cut out and drawn in front of the screens (default).
- * VIRTUAL: translucent glow hands. BOTH: real hands with a soft glow outline. OFF: nothing drawn.
+ * GHOST: white, see-through hand silhouettes with a brighter outline, shaped from the tracked hand
+ * (the look of headset "passthrough hands"; default). Needs no camera picture, so it also works with
+ * passthrough off.
+ * REAL: your real hands from the camera, cut out and drawn in front of the screens.
+ * VIRTUAL: translucent glow skeleton. BOTH: real hands with a soft glow outline. OFF: nothing drawn.
  */
-enum class HandLook { REAL, VIRTUAL, BOTH, OFF }
+enum class HandLook { GHOST, REAL, VIRTUAL, BOTH, OFF }
 
-/** How the headset reaches the Windows PC. USB uses `adb reverse`, so the PC is 127.0.0.1. */
+/**
+ * How the headset reaches the Windows PC. USB (default) uses `adb reverse`, so the PC is 127.0.0.1:
+ * it works on networks that stop devices talking to each other (school and work Wi-Fi).
+ */
 enum class PcConnection { WIFI, USB }
+
+/** Where the hand-tracking model runs. PC: the phone sends small camera pictures, the PC finds the hands. */
+enum class HandCompute { PC, PHONE }
 
 /** Video format for PC screens. AUTO = H.264 when the companion offers it, else MJPEG. */
 enum class PcVideoMode { AUTO, H264, MJPEG }
@@ -53,13 +62,23 @@ data class DeskVrSettings(
     val pcToken: String = "",
     /** SHA-256 of the PC's TLS certificate (hex). "" = learn it on the next connection (trust on first use). */
     val pcCertPin: String = "",
-    val pcConnection: PcConnection = PcConnection.WIFI,
+    val pcConnection: PcConnection = PcConnection.USB,
+    /** Browser, Claude and YouTube open on the PC (in a window on a PC screen) instead of running on the phone. */
+    val appsOnPc: Boolean = true,
+    /** Keyboard-and-mouse mode: looking at another PC screen for a moment moves the mouse pointer onto it. */
+    val mouseFollowsGaze: Boolean = true,
     val pcVideo: PcVideoMode = PcVideoMode.AUTO,
     val pcFps: Int = 30,
     /** 0 = let the companion pick (about 6 Mbit/s per 1080p30 screen). */
     val pcBitrateKbps: Int = 0,
     // Hand tracking
     val handTrackingFps: Int = 30,
+    /** Off = keyboard-and-mouse mode: no hand tracking at all, the camera only shows passthrough. */
+    val handTrackingEnabled: Boolean = true,
+    /** Run the hand model on the PC when it offers it (falls back to the phone by itself). */
+    val handCompute: HandCompute = HandCompute.PC,
+    /** Ghost hands: how see-through the inside of the hand is (0 = only the outline, 1 = solid white). */
+    val ghostHandOpacity: Float = 0.30f,
     val cameraOffsetX: Float = 0.0f,
     val cameraOffsetY: Float = 0.03f,
     val gestures: GestureConfig = GestureConfig(),
@@ -75,7 +94,7 @@ data class DeskVrSettings(
     val haptics: Boolean = true,
     val glassBlur: Boolean = true,
     // Hands and direct touch
-    val handLook: HandLook = HandLook.REAL,
+    val handLook: HandLook = HandLook.GHOST,
     val hoverGlow: Boolean = true,
     /** Hand cut-out size multiplier (1 = default thickness). */
     val handMaskSize: Float = 1.0f,
@@ -119,6 +138,7 @@ data class DeskVrSettings(
         uiSoundVolume = uiSoundVolume.coerceIn(0f, 1f),
         handMaskSize = handMaskSize.coerceIn(0.6f, 1.6f),
         handMaskSoftness = handMaskSoftness.coerceIn(0f, 1f),
+        ghostHandOpacity = ghostHandOpacity.coerceIn(0f, 1f),
         touchCalOffsetX = touchCalOffsetX.coerceIn(-0.2f, 0.2f),
         touchCalOffsetY = touchCalOffsetY.coerceIn(-0.2f, 0.2f),
         touchCalScale = touchCalScale.coerceIn(0.7f, 1.4f),
@@ -139,6 +159,9 @@ data class DeskVrSettings(
 
     /** The address the headset should use for the PC: loopback over USB, the typed address on Wi-Fi. */
     val pcEffectiveHost: String get() = if (pcConnection == PcConnection.USB) "127.0.0.1" else pcHost.trim()
+
+    /** True when hands are drawn and gestures act (false in keyboard-and-mouse mode). */
+    val handsActive: Boolean get() = handTrackingEnabled
 
     /** Content resolution multiplier under low power. */
     val contentResolutionScale: Float get() = if (lowPowerMode) 0.75f else 1.0f

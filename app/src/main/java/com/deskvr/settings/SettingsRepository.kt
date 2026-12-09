@@ -47,7 +47,7 @@ class SettingsRepository(private val context: Context) {
         val pcPort = intPreferencesKey("pc_port")
         val pcToken = stringPreferencesKey("pc_token")
         val pcPin = stringPreferencesKey("pc_cert_pin")
-        val pcConn = stringPreferencesKey("pc_connection")
+        val pcConn = stringPreferencesKey("pc_connection_v2")
         val pcVideo = stringPreferencesKey("pc_video")
         val pcFps = intPreferencesKey("pc_fps")
         val pcKbps = intPreferencesKey("pc_kbps")
@@ -76,7 +76,13 @@ class SettingsRepository(private val context: Context) {
         val uiVolume = floatPreferencesKey("ui_sound_volume")
         val haptics = booleanPreferencesKey("ui_haptics")
         val blur = booleanPreferencesKey("ui_glass_blur")
-        val handLook = stringPreferencesKey("hand_look")
+        // "_v2" keys: the defaults changed (ghost hands, USB cable), so older saved values are not reused.
+        val handLook = stringPreferencesKey("hand_look_v2")
+        val handsOn = booleanPreferencesKey("hands_on")
+        val handCompute = stringPreferencesKey("hand_compute")
+        val ghostFill = floatPreferencesKey("ghost_fill")
+        val appsOnPc = booleanPreferencesKey("apps_on_pc")
+        val mouseGaze = booleanPreferencesKey("mouse_follows_gaze")
         val hoverGlow = booleanPreferencesKey("hover_glow")
         val maskSize = floatPreferencesKey("hand_mask_size")
         val maskSoft = floatPreferencesKey("hand_mask_softness")
@@ -123,6 +129,8 @@ class SettingsRepository(private val context: Context) {
             p[K.uiScale] = c.uiScale; p[K.reduceMotion] = c.reduceMotion; p[K.highContrast] = c.highContrast
             p[K.uiVolume] = c.uiSoundVolume; p[K.haptics] = c.haptics; p[K.blur] = c.glassBlur
             p[K.handLook] = c.handLook.name; p[K.hoverGlow] = c.hoverGlow
+            p[K.handsOn] = c.handTrackingEnabled; p[K.handCompute] = c.handCompute.name; p[K.ghostFill] = c.ghostHandOpacity
+            p[K.appsOnPc] = c.appsOnPc; p[K.mouseGaze] = c.mouseFollowsGaze
             p[K.maskSize] = c.handMaskSize; p[K.maskSoft] = c.handMaskSoftness
             p[K.calX] = c.touchCalOffsetX; p[K.calY] = c.touchCalOffsetY; p[K.calScale] = c.touchCalScale
             p[K.reachCal] = c.reachCalibrated; p[K.debugPointer] = c.debugShowPointer; p[K.firstRun] = c.firstRunDone
@@ -217,6 +225,11 @@ class SettingsRepository(private val context: Context) {
             glassBlur = this[K.blur] ?: d.glassBlur,
             handLook = enumOr(this[K.handLook], d.handLook),
             hoverGlow = this[K.hoverGlow] ?: d.hoverGlow,
+            handTrackingEnabled = this[K.handsOn] ?: d.handTrackingEnabled,
+            handCompute = enumOr(this[K.handCompute], d.handCompute),
+            ghostHandOpacity = this[K.ghostFill] ?: d.ghostHandOpacity,
+            appsOnPc = this[K.appsOnPc] ?: d.appsOnPc,
+            mouseFollowsGaze = this[K.mouseGaze] ?: d.mouseFollowsGaze,
             handMaskSize = this[K.maskSize] ?: d.handMaskSize,
             handMaskSoftness = this[K.maskSoft] ?: d.handMaskSoftness,
             touchCalOffsetX = this[K.calX] ?: d.touchCalOffsetX,

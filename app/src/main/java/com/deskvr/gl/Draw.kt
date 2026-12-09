@@ -120,11 +120,12 @@ class Draw(val shaders: Shaders) {
     /**
      * Real-hands cutout: redraws the camera image only inside [mask], over a rectangle of the
      * head-locked passthrough plane [geom] that just covers the hand. [tint] (rgb + mix amount)
-     * is for the debug view.
+     * is for the debug view. With [ghostFill] set it draws ghost hands instead (white, see-through,
+     * outlined; the camera picture is not used, so [texture] may be 0).
      */
     fun handMask(
         mask: HandMaskShape, geom: PassthroughGeometry, aspect: Float, texture: Int, texMatrix: FloatArray,
-        alpha: Float, mvp: FloatArray, tint: FloatArray? = null,
+        alpha: Float, mvp: FloatArray, tint: FloatArray? = null, ghostFill: Float? = null,
     ) {
         val b = mask.bounds()
         val x0 = (b[0] / aspect).coerceIn(0f, 1f); val x1 = (b[2] / aspect).coerceIn(0f, 1f)
@@ -158,6 +159,8 @@ class Draw(val shaders: Shaders) {
         GLES30.glUniform1f(p.uAlpha, alpha)
         val t = tint ?: NO_TINT
         GLES30.glUniform4f(p.uTint, t[0], t[1], t[2], t[3])
+        if (ghostFill != null) GLES30.glUniform4f(p.uGhost, 1f, ghostFill, mask.ghostRimWidth, HandMaskShape.GHOST_INNER_ALPHA)
+        else GLES30.glUniform4f(p.uGhost, 0f, 0f, 0f, 0f)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, texture)
         GLES30.glUniform1i(p.uTex, 0)

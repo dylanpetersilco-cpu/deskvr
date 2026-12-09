@@ -27,6 +27,8 @@ class Shaders {
         val uFeather = GLES30.glGetUniformLocation(id, "uFeather")
         val uAlpha = GLES30.glGetUniformLocation(id, "uAlpha")
         val uTint = GLES30.glGetUniformLocation(id, "uTint")
+        /** x: 1 = ghost hands, y: fill opacity, z: outline width, w: finger-line opacity. */
+        val uGhost = GLES30.glGetUniformLocation(id, "uGhost")
     }
 
     class TexProgram(vs: String, fs: String) {
@@ -144,12 +146,17 @@ float segDist(vec2 p, vec2 a, vec2 b) {
     float t = l2 < 1e-12 ? 0.0 : clamp(dot(p - a, v) / l2, 0.0, 1.0);
     return length(p - (a + v * t));
 }
+uniform vec4 uGhost;
 void main() {
     vec2 p = vec2(vRaw.x * uAspect, vRaw.y);
     float d = 1e9;
+    float fingerD[5];
+    for (int f = 0; f < 5; f++) fingerD[f] = 1e9;
     for (int i = 0; i < 16; i++) {
         if (i >= uSegN) break;
-        d = min(d, segDist(p, uSeg[i].xy, uSeg[i].zw) - uRad[i]);
+        float di = segDist(p, uSeg[i].xy, uSeg[i].zw) - uRad[i];
+        d = min(d, di);
+        if (i < 15) fingerD[i / 3] = min(fingerD[i / 3], di);
     }
     if (uPolyN >= 3) {
         bool inside = true;
@@ -166,6 +173,18 @@ void main() {
     float t = clamp((d + uFeather * 0.5) / uFeather, 0.0, 1.0);
     float cov = 1.0 - t * t * (3.0 - 2.0 * t);
     if (cov <= 0.002) discard;
+    if (uGhost.x > 0.5) {
+        // Ghost hands: same formula as core HandMaskShape.ghostAlpha (unit-tested there).
+        float rimW = uGhost.z;
+        float rim = 1.0 - smoothstep(0.0, rimW, -d);
+        float inner = 0.0;
+        if (d < -rimW * 0.5) {
+            for (int f = 0; f < 5; f++) inner = max(inner, 1.0 - smoothstep(0.0, rimW * 0.45, abs(fingerD[f])));
+        }
+        float a = uGhost.y + max(0.85 - uGhost.y, 0.0) * rim + uGhost.w * inner;
+        outColor = vec4(0.92, 0.95, 1.0, clamp(a * cov, 0.0, 1.0) * uAlpha);
+        return;
+    }
     vec2 uv = (uTexMatrix * vec4(vRaw, 0.0, 1.0)).xy;
     vec3 c = texture(uTex, uv).rgb;
     c = mix(c, uTint.rgb, uTint.a);

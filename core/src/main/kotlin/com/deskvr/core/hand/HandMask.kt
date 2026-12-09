@@ -61,6 +61,38 @@ class HandMaskShape(
         return 1f - t * t * (3f - 2f * t)
     }
 
+    /**
+     * Ghost-hand opacity 0..1 at (x, y): a white, see-through silhouette with a brighter outline and
+     * faint lines where one finger lies over another or over the palm (so a fist still reads as
+     * fingers). [fill] is the opacity inside the hand; the outline is always clearly visible.
+     * The GPU shader (Shaders.MASK_FS, ghost branch) uses the same formula.
+     */
+    fun ghostAlpha(x: Float, y: Float, fill: Float): Float {
+        val d = distance(x, y)
+        val t = ((d + feather * 0.5f) / feather).coerceIn(0f, 1f)
+        val cov = 1f - t * t * (3f - 2f * t)
+        if (cov <= 0f) return 0f
+        val rimW = ghostRimWidth
+        val rim = 1f - smooth(0f, rimW, -d)
+        var inner = 0f
+        if (d < -rimW * 0.5f) {
+            // Outline of each whole finger (its 3 bones merged, so no lines at the joints) inside the hand.
+            for (f in 0 until FINGER_CAPSULES.coerceAtMost(capsuleCount) / 3) {
+                var df = Float.MAX_VALUE
+                for (b in 0 until 3) {
+                    val o = (f * 3 + b) * 5
+                    df = min(df, segDist(x, y, capsules[o], capsules[o + 1], capsules[o + 2], capsules[o + 3]) - capsules[o + 4])
+                }
+                inner = max(inner, 1f - smooth(0f, rimW * 0.45f, kotlin.math.abs(df)))
+            }
+        }
+        val a = fill.coerceIn(0f, 1f) + (GHOST_RIM_ALPHA - fill).coerceAtLeast(0f) * rim + GHOST_INNER_ALPHA * inner
+        return (a * cov).coerceIn(0f, 1f)
+    }
+
+    /** Width of the bright ghost outline (same units). */
+    val ghostRimWidth: Float get() = feather * 1.6f
+
     private fun polygonDistance(x: Float, y: Float): Float {
         val n = palmCount
         if (n < 3) return Float.MAX_VALUE
@@ -78,6 +110,16 @@ class HandMaskShape(
     }
 
     companion object {
+        /** Capsules 0..14 are finger bones (5 fingers x 3); the 16th is the wrist stub. */
+        const val FINGER_CAPSULES = 15
+        const val GHOST_RIM_ALPHA = 0.85f
+        const val GHOST_INNER_ALPHA = 0.18f
+
+        private fun smooth(e0: Float, e1: Float, x: Float): Float {
+            val t = ((x - e0) / (e1 - e0)).coerceIn(0f, 1f)
+            return t * t * (3f - 2f * t)
+        }
+
         fun segDist(px: Float, py: Float, ax: Float, ay: Float, bx: Float, by: Float): Float {
             val vx = bx - ax; val vy = by - ay
             val l2 = vx * vx + vy * vy
@@ -102,6 +144,10 @@ object HandMaskBuilder {
     private val PALM = intArrayOf(LM.WRIST, LM.THUMB_CMC, LM.INDEX_MCP, LM.MIDDLE_MCP, LM.RING_MCP, LM.PINKY_MCP)
 
     const val MAX_CAPSULES = 16 // 5 chains x 3 bones + wrist capsule
+
+    /** Ghost hands hug the hand more tightly than the camera cut-out, with a crisper edge. */
+    const val GHOST_SIZE = 0.92f
+    const val GHOST_SOFTNESS = 0.12f
 
     /**
      * @param size multiplier on the finger thickness (setting "hand mask size", 1 = default)

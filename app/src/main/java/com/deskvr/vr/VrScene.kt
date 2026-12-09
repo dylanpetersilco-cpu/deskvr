@@ -440,8 +440,13 @@ class VrScene(
             val (px, py) = HandRuntime.palmPoint(aim)
             h.palmRay = TouchRay.build(px, py, geom, cal, headQ)
             h.world = projector?.landmarksInWorld(shown, headQ)
-            h.mask = if (look == HandLook.REAL || look == HandLook.BOTH || debugMask)
-                HandMaskBuilder.build(shown, aspect, settings.handMaskSize, settings.handMaskSoftness) else null
+            h.mask = when {
+                debugMask || look == HandLook.REAL || look == HandLook.BOTH ->
+                    HandMaskBuilder.build(shown, aspect, settings.handMaskSize, settings.handMaskSoftness)
+                look == HandLook.GHOST ->
+                    HandMaskBuilder.build(shown, aspect, HandMaskBuilder.GHOST_SIZE * settings.handMaskSize, HandMaskBuilder.GHOST_SOFTNESS)
+                else -> null
+            }
         }
     }
 
@@ -1572,6 +1577,18 @@ class VrScene(
 
     /** Real hands: camera pixels inside each hand's soft mask, drawn above every virtual screen and panel. */
     private fun drawRealHands() {
+        if (RenderLayer.GHOST_HANDS in plan && !debugMask) {
+            // Ghost hands need only the hand's shape, not the camera picture (they show with passthrough off too).
+            val geom = passGeometry()
+            for (h in hands.values) {
+                val m = h.mask ?: continue
+                // A held window makes the hand a little more solid, so you can tell it is holding.
+                val fill = if (grabs.held(h.hand) != null) (settings.ghostHandOpacity + 0.15f).coerceAtMost(1f) else settings.ghostHandOpacity
+                draw.handMask(m, geom, passthrough.uprightAspect, passthrough.oesTexture, passthrough.texMatrix, 1f, headLockedVP,
+                    ghostFill = fill)
+            }
+            return
+        }
         if (!passthrough.hasFrame) return
         val cutout = RenderLayer.REAL_HANDS_CUTOUT in plan
         if (!cutout && !debugMask) return

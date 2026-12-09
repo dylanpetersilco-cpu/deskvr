@@ -40,6 +40,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.deskvr.core.config.CameraLens
 import com.deskvr.core.config.DeskVrSettings
+import com.deskvr.core.config.HandCompute
 import com.deskvr.core.config.HandLook
 import com.deskvr.core.config.PcConnection
 import com.deskvr.core.config.PcVideoMode
@@ -136,8 +137,23 @@ fun SettingsScreen(
             GlassSection("Hands") {
                 Text("Make a fist over a window to grab it. Pinch to click, scroll and type. No pointer needed.",
                     style = MaterialTheme.typography.bodySmall)
-                ChoiceRow("Hand look", listOf("Real hands" to HandLook.REAL, "Virtual hands" to HandLook.VIRTUAL, "Both" to HandLook.BOTH, "Off" to HandLook.OFF), cur.handLook) {
+                SwitchRow("Hand tracking (off = keyboard and mouse only)", cur.handTrackingEnabled) { update(cur.copy(handTrackingEnabled = it)) }
+                if (!cur.handTrackingEnabled) {
+                    Text("Keyboard-and-mouse mode: use the PC's own keyboard and mouse on every screen. Look at a screen to " +
+                        "make it the active one. PC shortcuts (hold Ctrl + Alt + Shift): arrows move the screen you look at, " +
+                        "Page Up/Down bring it nearer/further, + and - resize it, Enter selects what you look at, " +
+                        "R recentres, M opens the menu, H turns hand tracking back on.",
+                        style = MaterialTheme.typography.bodySmall)
+                    SwitchRow("Mouse pointer jumps to the screen you look at", cur.mouseFollowsGaze) { update(cur.copy(mouseFollowsGaze = it)) }
+                }
+                ChoiceRow("Hand look", listOf("Ghost" to HandLook.GHOST, "Real" to HandLook.REAL, "Skeleton" to HandLook.VIRTUAL, "Both" to HandLook.BOTH, "Off" to HandLook.OFF), cur.handLook) {
                     update(cur.copy(handLook = it))
+                }
+                if (cur.handLook == HandLook.GHOST) {
+                    SliderRow("Ghost hand fill (0 = outline only)", cur.ghostHandOpacity, 0f..0.8f, "%.2f") { update(cur.copy(ghostHandOpacity = it)) }
+                }
+                ChoiceRow("Hand tracking runs on", listOf("PC" to HandCompute.PC, "Phone" to HandCompute.PHONE), cur.handCompute) {
+                    update(cur.copy(handCompute = it))
                 }
                 SliderRow("Grab sensitivity (higher = a looser fist grabs)", g.fistCurlBelow, 0.8f..1.25f, "%.2f") {
                     update(cur.copy(gestures = g.copy(fistCurlBelow = it, fistReleaseAbove = it + 0.3f)))
