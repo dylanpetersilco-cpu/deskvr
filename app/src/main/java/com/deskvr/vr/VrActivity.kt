@@ -2,6 +2,7 @@ package com.deskvr.vr
 
 import android.opengl.GLSurfaceView
 import android.os.Build
+import android.content.pm.ActivityInfo
 import android.os.Bundle
 import android.util.Log
 import android.view.KeyEvent
@@ -53,6 +54,12 @@ class VrActivity : ComponentActivity(), SceneHost {
         Log.i(TAG, "Starting VR on ${Build.MANUFACTURER} ${Build.MODEL}")
         repo = SettingsRepository(applicationContext)
         settings = repo.loadBlocking()
+        // The manifest asks for landscape (power/volume buttons facing up). A headset that holds the
+        // phone the other way round sets "buttons facing down" in Settings: same picture, turned 180°.
+        requestedOrientation = if (settings.buttonsDown) ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
+            else ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        passthrough.extraTurnDeg = settings.cameraTurnDeg
+        passthrough.mirror = settings.cameraMirror
 
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -65,6 +72,8 @@ class VrActivity : ComponentActivity(), SceneHost {
 
         @Suppress("DEPRECATION")
         displayRotation = windowManager.defaultDisplay.rotation
+        if (settings.buttonsDown && displayRotation == Surface.ROTATION_90) displayRotation = Surface.ROTATION_270
+        passthrough.displayRotationDegrees = rotationDegrees(displayRotation)
         val dm = resources.displayMetrics
         val dpi = (dm.xdpi + dm.ydpi) / 2f
         widthMeters = maxOf(dm.widthPixels, dm.heightPixels) / dpi * 0.0254f
@@ -108,6 +117,21 @@ class VrActivity : ComponentActivity(), SceneHost {
         setRefreshRate(settings.effective().refreshHz)
         hands.start()
         hands.lastError?.let { Log.e(TAG, it) }
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        @Suppress("DEPRECATION")
+        val r = windowManager.defaultDisplay.rotation
+        if (r != displayRotation) {
+            Log.i(TAG, "Display rotation now $r")
+            displayRotation = r
+            passthrough.displayRotationDegrees = rotationDegrees(r)
+        }
+    }
+
+    private fun rotationDegrees(r: Int) = when (r) {
+        Surface.ROTATION_90 -> 90; Surface.ROTATION_180 -> 180; Surface.ROTATION_270 -> 270; else -> 0
     }
 
     private fun startCamera() {

@@ -55,6 +55,7 @@ class Shaders {
         val uTex = GLES30.glGetUniformLocation(id, "uTex")
         val uLensCenter = GLES30.glGetUniformLocation(id, "uLensCenter")
         val uK = GLES30.glGetUniformLocation(id, "uK")
+        val uFill = GLES30.glGetUniformLocation(id, "uFill")
         val uAspect = GLES30.glGetUniformLocation(id, "uAspect")
     }
 
@@ -209,6 +210,7 @@ in vec2 vUv;
 uniform sampler2D uTex;
 uniform vec2 uLensCenter;
 uniform vec2 uK;
+uniform float uFill;  // < 1 magnifies so the picture fills the lens instead of a small centre patch
 uniform float uAspect; // viewport height / width
 out vec4 outColor;
 void main() {
@@ -216,7 +218,7 @@ void main() {
     vec2 p = vec2(d.x * 2.0, d.y * 2.0 * uAspect);
     float r2 = dot(p, p);
     float f = 1.0 + uK.x * r2 + uK.y * r2 * r2;
-    vec2 src = vec2(0.5) + d * f;
+    vec2 src = vec2(0.5) + d * f * uFill;
     if (src.x < 0.0 || src.x > 1.0 || src.y < 0.0 || src.y > 1.0) {
         outColor = vec4(0.0, 0.0, 0.0, 1.0);
     } else {
