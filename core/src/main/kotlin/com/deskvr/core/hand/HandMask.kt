@@ -21,6 +21,10 @@ class HandMaskShape(
     val palm: FloatArray,
     /** Edge feather width (same units). */
     val feather: Float,
+    /** Palm size (same units): scales the ghost rim and finger blending. */
+    val palmSize: Float = feather * 10f,
+    /** Wrist x, y and the wrist -> middle-knuckle direction divided by its length (ghost wrist fade). */
+    val wrist: FloatArray = FloatArray(0),
 ) {
     val capsuleCount get() = capsules.size / 5
     val palmCount get() = palm.size / 2
@@ -62,36 +66,50 @@ class HandMaskShape(
     }
 
     /**
-     * Ghost-hand opacity 0..1 at (x, y): a white, see-through silhouette with a brighter outline and
-     * faint lines where one finger lies over another or over the palm (so a fist still reads as
-     * fingers). [fill] is the opacity inside the hand; the outline is always clearly visible.
+     * Distance for ghost hands: the same capsules and palm, but blended with a smooth union so fingers
+     * flow into the palm like a real hand (no hard corners where a finger meets the palm).
+     */
+    fun ghostDistance(x: Float, y: Float): Float {
+        val k = max(palmSize * GHOST_BLEND, 1e-5f)
+        // The palm outline runs through the knuckles; a real palm is a little wider, so grow it slightly.
+        var d = polygonDistance(x, y) - palmSize * GHOST_PALM_GROW
+        for (i in 0 until capsuleCount) {
+            val o = i * 5
+            d = smoothMin(d, segDist(x, y, capsules[o], capsules[o + 1], capsules[o + 2], capsules[o + 3]) - capsules[o + 4], k)
+        }
+        return d
+    }
+
+    /**
+     * Ghost-hand opacity 0..1 at (x, y), after the look of headset system hands: a light, see-through
+     * body ([fill]) that gets brighter toward its edges (a fresnel-like rim, as a rounded hand seen from
+     * the front would), a thin bright edge line, and everything fading out toward the wrist (wrist angle is
+     * not tracked, so a hard cut there would look wrong). No lines inside the hand.
      * The GPU shader (Shaders.MASK_FS, ghost branch) uses the same formula.
      */
     fun ghostAlpha(x: Float, y: Float, fill: Float): Float {
-        val d = distance(x, y)
+        val d = ghostDistance(x, y)
         val t = ((d + feather * 0.5f) / feather).coerceIn(0f, 1f)
         val cov = 1f - t * t * (3f - 2f * t)
         if (cov <= 0f) return 0f
-        val rimW = ghostRimWidth
-        val rim = 1f - smooth(0f, rimW, -d)
-        var inner = 0f
-        if (d < -rimW * 0.5f) {
-            // Outline of each whole finger (its 3 bones merged, so no lines at the joints) inside the hand.
-            for (f in 0 until FINGER_CAPSULES.coerceAtMost(capsuleCount) / 3) {
-                var df = Float.MAX_VALUE
-                for (b in 0 until 3) {
-                    val o = (f * 3 + b) * 5
-                    df = min(df, segDist(x, y, capsules[o], capsules[o + 1], capsules[o + 2], capsules[o + 3]) - capsules[o + 4])
-                }
-                inner = max(inner, 1f - smooth(0f, rimW * 0.45f, kotlin.math.abs(df)))
-            }
-        }
-        val a = fill.coerceIn(0f, 1f) + (GHOST_RIM_ALPHA - fill).coerceAtLeast(0f) * rim + GHOST_INNER_ALPHA * inner
-        return (a * cov).coerceIn(0f, 1f)
+        val inside = -d
+        val fres = 1f - smooth(0f, ghostRimWidth, inside)
+        val edge = 1f - smooth(0f, ghostRimWidth * GHOST_EDGE_FRACTION, inside)
+        val f = fill.coerceIn(0f, 1f)
+        val a = f + (GHOST_RIM_ALPHA - f).coerceAtLeast(0f) * fres + GHOST_EDGE_ALPHA * edge
+        return (a * cov * wristFade(x, y)).coerceIn(0f, 1f)
     }
 
-    /** Width of the bright ghost outline (same units). */
-    val ghostRimWidth: Float get() = feather * 1.6f
+    /** 1 over the hand, falling to 0 just past the wrist (0 when no wrist was given: nothing to fade). */
+    fun wristFade(x: Float, y: Float): Float {
+        if (wrist.size < 4) return 1f
+        // Position along wrist -> middle knuckle, in units of that length (0 = wrist, 1 = knuckle).
+        val t = (x - wrist[0]) * wrist[2] + (y - wrist[1]) * wrist[3]
+        return smooth(GHOST_FADE_START, GHOST_FADE_END, t)
+    }
+
+    /** Width of the soft bright ghost rim (same units). */
+    val ghostRimWidth: Float get() = palmSize * GHOST_RIM
 
     private fun polygonDistance(x: Float, y: Float): Float {
         val n = palmCount
@@ -110,10 +128,21 @@ class HandMaskShape(
     }
 
     companion object {
-        /** Capsules 0..14 are finger bones (5 fingers x 3); the 16th is the wrist stub. */
-        const val FINGER_CAPSULES = 15
-        const val GHOST_RIM_ALPHA = 0.85f
-        const val GHOST_INNER_ALPHA = 0.18f
+                /** Ghost look (fractions of the palm size, opacities). Mirrored in Shaders.MASK_FS. */
+        const val GHOST_RIM = 0.11f
+        const val GHOST_EDGE_FRACTION = 0.22f
+        const val GHOST_BLEND = 0.07f
+        const val GHOST_PALM_GROW = 0.06f
+        const val GHOST_RIM_ALPHA = 0.66f
+        const val GHOST_EDGE_ALPHA = 0.28f
+        const val GHOST_FADE_START = -0.30f
+        const val GHOST_FADE_END = 0.35f
+
+        /** Polynomial smooth minimum (blends two shapes over [k]). */
+        fun smoothMin(a: Float, b: Float, k: Float): Float {
+            val h = (0.5f + 0.5f * (b - a) / k).coerceIn(0f, 1f)
+            return b + (a - b) * h - k * h * (1f - h)
+        }
 
         private fun smooth(e0: Float, e1: Float, x: Float): Float {
             val t = ((x - e0) / (e1 - e0)).coerceIn(0f, 1f)
@@ -145,9 +174,9 @@ object HandMaskBuilder {
 
     const val MAX_CAPSULES = 16 // 5 chains x 3 bones + wrist capsule
 
-    /** Ghost hands hug the hand more tightly than the camera cut-out, with a crisper edge. */
-    const val GHOST_SIZE = 0.92f
-    const val GHOST_SOFTNESS = 0.12f
+    /** Ghost hands: fingers about as thick as real ones, a crisp (anti-aliased) edge. */
+    const val GHOST_SIZE = 1.1f
+    const val GHOST_SOFTNESS = 0.05f
 
     /**
      * @param size multiplier on the finger thickness (setting "hand mask size", 1 = default)
@@ -178,7 +207,8 @@ object HandMaskBuilder {
         caps[k++] = wx; caps[k++] = wy; caps[k++] = wx + dx * palm * 0.5f; caps[k++] = wy + dy * palm * 0.5f; caps[k++] = palm * 0.38f * size.coerceIn(0.5f, 2f)
         val poly = convexHullCcw(FloatArray(PALM.size * 2) { i -> if (i % 2 == 0) x(PALM[i / 2]) else y(PALM[i / 2]) })
         val feather = palm * (0.04f + 0.18f * softness.coerceIn(0f, 1f))
-        return HandMaskShape(caps, poly, feather)
+        val wristAxis = floatArrayOf(wx, wy, (mx - wx) / (len * len), (my - wy) / (len * len))
+        return HandMaskShape(caps, poly, feather, palm, wristAxis)
     }
 
     /** Gift-wrapping hull (counter-clockwise) of a small point set. */

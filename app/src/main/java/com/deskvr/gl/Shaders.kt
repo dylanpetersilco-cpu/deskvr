@@ -27,8 +27,10 @@ class Shaders {
         val uFeather = GLES30.glGetUniformLocation(id, "uFeather")
         val uAlpha = GLES30.glGetUniformLocation(id, "uAlpha")
         val uTint = GLES30.glGetUniformLocation(id, "uTint")
-        /** x: 1 = ghost hands, y: fill opacity, z: outline width, w: finger-line opacity. */
+        /** x: 1 = ghost hands, y: fill opacity, z: rim width, w: finger-to-palm blend width. */
         val uGhost = GLES30.glGetUniformLocation(id, "uGhost")
+        /** Ghost wrist fade: wrist x, y and the wrist -> knuckle direction over its length. */
+        val uWrist = GLES30.glGetUniformLocation(id, "uWrist")
     }
 
     class TexProgram(vs: String, fs: String) {
@@ -147,17 +149,17 @@ float segDist(vec2 p, vec2 a, vec2 b) {
     return length(p - (a + v * t));
 }
 uniform vec4 uGhost;
+uniform vec4 uWrist;
+float smin(float a, float b, float k) {
+    float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
+    return b + (a - b) * h - k * h * (1.0 - h);
+}
 void main() {
     vec2 p = vec2(vRaw.x * uAspect, vRaw.y);
+    bool ghost = uGhost.x > 0.5;
+    float palmSize = uGhost.w / 0.07;  // HandMaskShape.GHOST_BLEND
     float d = 1e9;
-    float fingerD[5];
-    for (int f = 0; f < 5; f++) fingerD[f] = 1e9;
-    for (int i = 0; i < 16; i++) {
-        if (i >= uSegN) break;
-        float di = segDist(p, uSeg[i].xy, uSeg[i].zw) - uRad[i];
-        d = min(d, di);
-        if (i < 15) fingerD[i / 3] = min(fingerD[i / 3], di);
-    }
+    float pd = 1e9;
     if (uPolyN >= 3) {
         bool inside = true;
         float e = 1e9;
@@ -168,21 +170,34 @@ void main() {
             e = min(e, segDist(p, a, b));
             if ((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x) < 0.0) inside = false;
         }
-        d = min(d, inside ? -e : e);
+        pd = inside ? -e : e;
+    }
+    if (ghost) {
+        // Same as core HandMaskShape.ghostDistance: smooth union, palm grown by 6% of the palm size.
+        d = pd - palmSize * 0.06;
+        for (int i = 0; i < 16; i++) {
+            if (i >= uSegN) break;
+            d = smin(d, segDist(p, uSeg[i].xy, uSeg[i].zw) - uRad[i], max(uGhost.w, 1e-5));
+        }
+    } else {
+        for (int i = 0; i < 16; i++) {
+            if (i >= uSegN) break;
+            d = min(d, segDist(p, uSeg[i].xy, uSeg[i].zw) - uRad[i]);
+        }
+        d = min(d, pd);
     }
     float t = clamp((d + uFeather * 0.5) / uFeather, 0.0, 1.0);
     float cov = 1.0 - t * t * (3.0 - 2.0 * t);
     if (cov <= 0.002) discard;
-    if (uGhost.x > 0.5) {
-        // Ghost hands: same formula as core HandMaskShape.ghostAlpha (unit-tested there).
-        float rimW = uGhost.z;
-        float rim = 1.0 - smoothstep(0.0, rimW, -d);
-        float inner = 0.0;
-        if (d < -rimW * 0.5) {
-            for (int f = 0; f < 5; f++) inner = max(inner, 1.0 - smoothstep(0.0, rimW * 0.45, abs(fingerD[f])));
-        }
-        float a = uGhost.y + max(0.85 - uGhost.y, 0.0) * rim + uGhost.w * inner;
-        outColor = vec4(0.92, 0.95, 1.0, clamp(a * cov, 0.0, 1.0) * uAlpha);
+    if (ghost) {
+        // Same formula as core HandMaskShape.ghostAlpha (unit-tested there).
+        float inside = -d;
+        float fres = 1.0 - smoothstep(0.0, uGhost.z, inside);
+        float edge = 1.0 - smoothstep(0.0, uGhost.z * 0.22, inside);
+        float a = uGhost.y + max(0.66 - uGhost.y, 0.0) * fres + 0.28 * edge;
+        float fade = 1.0;
+        if (dot(uWrist.zw, uWrist.zw) > 0.0) fade = smoothstep(-0.30, 0.35, dot(p - uWrist.xy, uWrist.zw));
+        outColor = vec4(0.90, 0.925, 0.96, clamp(a * cov * fade, 0.0, 1.0) * uAlpha);
         return;
     }
     vec2 uv = (uTexMatrix * vec4(vRaw, 0.0, 1.0)).xy;

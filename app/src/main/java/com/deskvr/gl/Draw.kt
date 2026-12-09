@@ -128,6 +128,11 @@ class Draw(val shaders: Shaders) {
         alpha: Float, mvp: FloatArray, tint: FloatArray? = null, ghostFill: Float? = null,
     ) {
         val b = mask.bounds()
+        if (ghostFill != null) {
+            // Ghost palm is grown and blended a little beyond the cut-out's outline.
+            val g = mask.palmSize * (HandMaskShape.GHOST_PALM_GROW + HandMaskShape.GHOST_BLEND)
+            b[0] -= g; b[1] -= g; b[2] += g; b[3] += g
+        }
         val x0 = (b[0] / aspect).coerceIn(0f, 1f); val x1 = (b[2] / aspect).coerceIn(0f, 1f)
         val v0 = b[1].coerceIn(0f, 1f); val v1 = b[3].coerceIn(0f, 1f)
         if (x1 <= x0 || v1 <= v0) return
@@ -159,8 +164,11 @@ class Draw(val shaders: Shaders) {
         GLES30.glUniform1f(p.uAlpha, alpha)
         val t = tint ?: NO_TINT
         GLES30.glUniform4f(p.uTint, t[0], t[1], t[2], t[3])
-        if (ghostFill != null) GLES30.glUniform4f(p.uGhost, 1f, ghostFill, mask.ghostRimWidth, HandMaskShape.GHOST_INNER_ALPHA)
-        else GLES30.glUniform4f(p.uGhost, 0f, 0f, 0f, 0f)
+        if (ghostFill != null) {
+            GLES30.glUniform4f(p.uGhost, 1f, ghostFill, mask.ghostRimWidth, mask.palmSize * HandMaskShape.GHOST_BLEND)
+            val w = mask.wrist
+            if (w.size >= 4) GLES30.glUniform4f(p.uWrist, w[0], w[1], w[2], w[3]) else GLES30.glUniform4f(p.uWrist, 0f, 0f, 0f, 0f)
+        } else GLES30.glUniform4f(p.uGhost, 0f, 0f, 0f, 0f)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, texture)
         GLES30.glUniform1i(p.uTex, 0)

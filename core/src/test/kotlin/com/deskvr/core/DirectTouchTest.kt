@@ -165,7 +165,7 @@ class DirectTouchTest {
         assertTrue("inside $inside", inside in 0.2f..0.6f)
         // Walk from the palm centre straight left until we leave the hand: the outline is brighter than the inside.
         var x = px; var peak = 0f
-        while (x > 0f && m.distance(x, py) < 0f) { peak = maxOf(peak, m.ghostAlpha(x, py, fill)); x -= 0.0005f }
+        while (x > 0f && m.ghostDistance(x, py) < 0f) { peak = maxOf(peak, m.ghostAlpha(x, py, fill)); x -= 0.0005f }
         peak = maxOf(peak, m.ghostAlpha(x, py, fill))
         assertTrue("outline $peak vs inside $inside", peak > inside + 0.3f)
         // Background: nothing.
@@ -173,29 +173,20 @@ class DirectTouchTest {
         // Opacity 0 still leaves a visible outline.
         assertTrue(m.ghostAlpha(px, py, 0f) < 0.05f)
         x = px; peak = 0f
-        while (x > 0f && m.distance(x, py) < m.feather) { peak = maxOf(peak, m.ghostAlpha(x, py, 0f)); x -= 0.0005f }
+        while (x > 0f && m.ghostDistance(x, py) < m.feather) { peak = maxOf(peak, m.ghostAlpha(x, py, 0f)); x -= 0.0005f }
         assertTrue(peak > 0.5f)
     }
 
-    @Test fun ghostHandShowsFingerLinesInAFist() {
+    @Test fun ghostHandFadesOutAtTheWrist() {
+        val h = HandFixtures.openPalm()
         val aspect = HandFixtures.W.toFloat() / HandFixtures.H
-        val fist = HandFixtures.build(false, false, false, false, false)
-        val m = HandMaskBuilder.build(fist, aspect, size = HandMaskBuilder.GHOST_SIZE, softness = HandMaskBuilder.GHOST_SOFTNESS)
-        // Somewhere deep inside the fist the alpha must rise above the plain fill (a finger line).
-        val b = m.bounds()
-        var maxInside = 0f; var minInside = 1f
-        var y = b[1]
-        while (y < b[3]) {
-            var x = b[0]
-            while (x < b[2]) {
-                if (m.distance(x, y) < -m.ghostRimWidth * 1.5f) {
-                    val a = m.ghostAlpha(x, y, 0.3f); maxInside = maxOf(maxInside, a); minInside = minOf(minInside, a)
-                }
-                x += 0.002f
-            }
-            y += 0.002f
-        }
-        assertTrue("inside alpha $minInside..$maxInside", maxInside > minInside + 0.1f)
+        val m = HandMaskBuilder.build(h, aspect, size = HandMaskBuilder.GHOST_SIZE, softness = HandMaskBuilder.GHOST_SOFTNESS)
+        fun at(i: Int) = h.nx(i) * aspect to 1f - h.ny(i)
+        val (wx, wy) = at(LM.WRIST); val (mx, my) = at(LM.MIDDLE_MCP)
+        // On the forearm, half a palm-length past the wrist: gone. Over the knuckles: fully there.
+        assertEquals(0f, m.ghostAlpha(wx + (wx - mx) * 0.5f, wy + (wy - my) * 0.5f, 0.3f), 1e-4f)
+        assertEquals(1f, m.wristFade(mx, my), 1e-4f)
+        assertTrue(m.wristFade(wx, wy) in 0.2f..0.8f)
     }
 
     @Test fun handMaskScalesWithPalmAndSettings() {
