@@ -8,7 +8,10 @@ H.264 video, so every floating screen in VR is an independent Windows desktop.
 WARNING: this shares what is on your screen with devices that have the token.
 Only run it on a network you trust, and stop it (Ctrl+C) when you're done.
 
-Endpoints (all need ?token=... except /pair, /health, / and /DeskVR.apk):
+Transport: HTTPS and WSS with this PC's own certificate (deskvr_tls.py); the headset pins its
+fingerprint. Plain HTTP on the same port only serves /, /DeskVR.apk and /health.
+
+Endpoints (all need the token, as X-DeskVR-Token or ?token=..., except /pair, /health, / and /DeskVR.apk):
   GET /  and /DeskVR.apk -> "Get the phone app" page with a QR code, and the APK next to the exe
   GET /stream?source=window:HWND -> MJPEG of one app window (no driver needed)
   GET /pair?code=123456&device=S23 -> {"token": ...} once, with the 6-digit code shown on the PC
@@ -16,10 +19,14 @@ Endpoints (all need ?token=... except /pair, /health, / and /DeskVR.apk):
   GET /video?monitor=1&w=1920&h=1080&fps=30&kbps=8000 -> DeskVR video stream v1 (H.264)
   GET /stream?monitor=1&w=1280&h=720&fps=30 -> multipart/x-mixed-replace MJPEG (fallback)
   GET /stats      -> JSON encoder/capture timings per open stream
+  GET /time       -> {"now_us": PC wall clock}; the headset uses it to measure end-to-end video latency
+  GET /display/modes?monitor=N -> current mode and the modes Windows lists for that display
+  GET /display/set?monitor=N&next=1 | &aspect=1.78 | &w=..&h=..[&hz=..] -> change it (virtual displays by default)
+  GET /display/count?n=4 -> ask for more/fewer virtual monitors; confirmed in the PC window (+ Windows UAC)
   GET /health     -> "ok"
 UDP 47620: answers "DESKVR-FIND 1" so the headset can find this PC on Wi-Fi.
 USB: run with adb installed and the phone plugged in; ports are forwarded with adb reverse.
-Optional mouse/keyboard control (OFF by default) on ws://<ip>:<control_port>/control?token=...
+Optional mouse/keyboard control (OFF by default) on wss://<ip>:<control_port>/control?token=...
 """
 from __future__ import annotations
 
@@ -30,6 +37,7 @@ import io
 import json
 import os
 import socket
+import ssl
 import sys
 import threading
 import time
@@ -40,7 +48,9 @@ import deskvr_apppage as apppage
 import deskvr_capture as capture
 import deskvr_common as common
 import deskvr_displays as displays
+import deskvr_modes as modes
 import deskvr_pairing as pairing
+import deskvr_tls as tls
 import deskvr_usb as usb
 import deskvr_video as video
 import deskvr_windows as capture_windows
@@ -108,9 +118,18 @@ class Stats:
             return {k: dict(v) for k, v in cls.streams.items()}
 
 
+# Paths that plain HTTP may serve when TLS is on: none of them carries screen content or secrets.
+PLAIN_PATHS = {"/", "/app", "/DeskVR.apk", "/health"}
+
+
 class Handler(BaseHTTPRequestHandler):
     cfg: common.Config = common.Config()
     pair: pairing.Pairing | None = None
+    # This PC's certificate. None = TLS unavailable (then plain HTTP serves everything, as before).
+    identity: tls.Identity | None = None
+    # Set by the PC window: asks you to confirm a virtual monitor count requested from the headset.
+    # None in console mode, where the request is refused (the driver is never changed unconfirmed).
+    count_request = None
     server_version = "DeskVR/1.0"
     protocol_version = "HTTP/1.1"
 
@@ -130,6 +149,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._deny(403, "LAN clients only")
         url = urlparse(self.path)
         q = parse_qs(url.query)
+        secure = isinstance(self.connection, ssl.SSLSocket)
+        if self.identity is not None and not secure and url.path not in PLAIN_PATHS:
+            # Never send screens, tokens or accept pairing over plain HTTP once TLS is available.
+            return self._deny(426, "use https (update the DeskVR phone app)")
         if url.path == "/health":
             return self._deny(200, "ok")
         # "Get the phone app" page and the APK: no screen content, LAN only, no token.
@@ -147,12 +170,22 @@ class Handler(BaseHTTPRequestHandler):
         token = (q.get("token") or [self.headers.get("X-DeskVR-Token")])[0]
         if not common.token_ok(self.cfg.token, token):
             return self._deny(401, "bad token")
+        if url.path in ("/video", "/stream") and (q.get("monitor") or [None])[0]:
+            try:
+                if int(q["monitor"][0]) in self.cfg.disabled_monitors:
+                    return self._deny(403, "this display is not shared (ticked off in the DeskVR window)")
+            except ValueError:
+                pass
         if url.path == "/monitors":
             mons = list_monitors()
             data = json.loads(common.monitors_json(mons, self.cfg))
             for entry, m in zip(data["monitors"], mons):
                 entry["name"] = m.get("name", "")
                 entry["virtual"] = bool(m.get("virtual", False))
+            # Keep Windows numbering (the index), but leave out displays you chose not to share.
+            data["monitors"] = [e for e in data["monitors"] if e["index"] not in self.cfg.disabled_monitors]
+            data["display_changes"] = self.cfg.display_changes
+            data["virtual_count"] = displays.vdd_status().get("count", 0)
             data["video"] = True
             data["vdd"] = displays.vdd_status()
             # Single app windows (PrintWindow, no driver). MJPEG only for now.
@@ -163,11 +196,93 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(data)
         if url.path == "/stats":
             return self._json({"streams": Stats.snapshot()})
+        if url.path == "/time":
+            return self._json({"now_us": video.now_us()})
+        if url.path == "/display/modes":
+            return self._display_modes(q)
+        if url.path == "/display/set":
+            return self._display_set(q)
+        if url.path == "/display/count":
+            return self._display_count(q)
         if url.path == "/stream":
             return self._stream(q)
         if url.path == "/video":
             return self._video(q)
         return self._deny(404, "not found")
+
+    # ------------------------------------------------------------ display management from the headset
+
+    def _monitor(self, q) -> dict | None:
+        try:
+            idx = int((q.get("monitor") or ["0"])[0])
+        except ValueError:
+            return None
+        mons = list_monitors()
+        return mons[idx - 1] if 1 <= idx <= len(mons) else None
+
+    def _display_modes(self, q):
+        mon = self._monitor(q)
+        if mon is None:
+            return self._deny(404, "no such display")
+        device = mon.get("device", "")
+        cur = modes.current_mode(device) if device else None
+        listed = modes.list_modes(device) if device else []
+        return self._json({
+            "device": device, "virtual": bool(mon.get("virtual")),
+            "changeable": modes.can_change(self.cfg.display_changes, bool(mon.get("virtual"))) and bool(device),
+            "current": cur[0].as_dict() | {"orientation": cur[1]} if cur else None,
+            "resolutions": [{"width": w, "height": h, "hz": modes.best_hz(listed, w, h)} for (w, h) in modes.resolutions(listed)],
+        })
+
+    def _display_set(self, q):
+        mon = self._monitor(q)
+        if mon is None:
+            return self._deny(404, "no such display")
+        if not modes.can_change(self.cfg.display_changes, bool(mon.get("virtual"))):
+            return self._deny(403, "changing this display from the headset is off (display_changes in config.json)")
+        device = mon.get("device", "")
+        cur = modes.current_mode(device) if device else None
+        if cur is None:
+            return self._deny(503, "Windows did not report this display's mode")
+        listed = modes.list_modes(device)
+
+        def num(name, kind=float):
+            v = (q.get(name) or [None])[0]
+            try:
+                return kind(v) if v is not None else None
+            except ValueError:
+                return None
+        if q.get("next"):
+            target = modes.next_mode(listed, cur[0])
+        elif num("aspect"):
+            target = modes.mode_for_aspect(listed, num("aspect"), cur[0])
+        elif num("w", int) and num("h", int):
+            w, h = num("w", int), num("h", int)
+            land = (w, h) if w >= h else (h, w)
+            target = modes.Mode(w, h, num("hz", int) or modes.best_hz(listed, *land) or cur[0].hz)
+        else:
+            return self._deny(400, "say next=1, aspect=..., or w=..&h=..")
+        if target is None:
+            return self._deny(404, "no matching mode")
+        result = modes.set_mode(device, target)
+        print(f"Display {device}: {target.width}x{target.height}@{target.hz} requested from the headset -> {result}")
+        if result != "ok":
+            return self._deny(409, f"Windows refused {target.width}x{target.height}: {result}")
+        return self._json({"ok": True, "mode": target.as_dict()})
+
+    def _display_count(self, q):
+        try:
+            n = int((q.get("n") or ["0"])[0])
+        except ValueError:
+            n = 0
+        if not 1 <= n <= common.MAX_VIRTUAL_MONITORS:
+            return self._deny(400, f"n must be 1..{common.MAX_VIRTUAL_MONITORS}")
+        ask = type(self).count_request
+        if ask is None:
+            return self._deny(409, "open the DeskVR window on the PC to change the number of virtual monitors")
+        ask(n)
+        return self._json({"pending": True, "count": n,
+                           "message": "Confirm on your PC: DeskVR asks first, then Windows asks for permission."})
 
     def _json(self, obj) -> None:
         body = json.dumps(obj).encode()
@@ -217,10 +332,11 @@ class Handler(BaseHTTPRequestHandler):
                 frame_time = 1.0 / fps
                 n, cap_ms, enc_ms, sent, skipped = 0, 0.0, 0.0, 0, 0
                 t_report = time.perf_counter()
-                last_frame, last_sent = None, 0.0
+                last_frame, last_sent, last_captured_us = None, 0.0, 0
                 try:
                     while True:
                         t0 = time.perf_counter()
+                        captured_us = video.now_us()  # stamped at capture: the headset measures glass-to-glass from it
                         bgra = cap.grab()
                         t1 = time.perf_counter()
                         if bgra is None:
@@ -231,11 +347,12 @@ class Handler(BaseHTTPRequestHandler):
                                 bgra = None
                             else:
                                 bgra = last_frame
+                                captured_us = last_captured_us
                         if bgra is not None:
-                            last_frame = bgra
+                            last_frame, last_captured_us = bgra, captured_us
                             packets = enc.encode(bgra)
                             t2 = time.perf_counter()
-                            pts = video.now_us()
+                            pts = captured_us
                             for flags, data in packets:
                                 self.wfile.write(video.frame_bytes(data, flags, pts))
                                 sent += len(data) + 16
@@ -384,9 +501,42 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(chunk)
 
 
+class DeskVrHTTPServer(ThreadingHTTPServer):
+    """HTTP and HTTPS on one port: peeks at the first byte of each connection (0x16 = TLS handshake)."""
+
+    daemon_threads = True
+    ssl_context: ssl.SSLContext | None = None
+
+    def finish_request(self, request, client_address):  # runs in the connection's own thread
+        conn = request
+        if self.ssl_context is not None:
+            try:
+                request.settimeout(10.0)
+                first = request.recv(1, socket.MSG_PEEK)
+                if first and first[0] == tls.TLS_HANDSHAKE:
+                    conn = self.ssl_context.wrap_socket(request, server_side=True)
+                conn.settimeout(None)
+            except (OSError, ssl.SSLError) as e:
+                if not isinstance(e, (socket.timeout, ConnectionResetError)):
+                    print(f"TLS handshake with {client_address[0]} failed: {e}")
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+                return
+        try:
+            self.RequestHandlerClass(conn, client_address, self)
+        finally:
+            if conn is not request:
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+
+
 # ---------------------------------------------------------------- optional control
 
-def run_control_server(cfg: common.Config, host: str) -> None:
+def run_control_server(cfg: common.Config, host, ssl_context: ssl.SSLContext | None = None) -> None:
     """Mouse/keyboard from VR. Only started when allow_control is true in config.json."""
     import websockets
     from pynput.keyboard import Controller as Keyboard, Key
@@ -444,6 +594,17 @@ def run_control_server(cfg: common.Config, host: str) -> None:
                         mouse.press(button)
                     elif t == "up":
                         mouse.release(button)
+                elif t == "focus":
+                    # Headset focus moved to this display: bring its top window forward so a keyboard
+                    # plugged into the PC (or the headset's) types there.
+                    mons = monitors()
+                    idx = int(msg.get("monitor", 1))
+                    if 1 <= idx <= len(mons):
+                        m = mons[idx - 1]
+                        cx, cy = common.normalized_to_absolute(m, 0.5, 0.5)
+                        hwnd = capture_windows.top_window_at(cx, cy)
+                        if hwnd:
+                            capture_windows.focus(hwnd)
                 elif t == "scroll":
                     dx = max(-20, min(20, int(msg.get("dx", 0))))
                     dy = max(-20, min(20, int(msg.get("dy", 0))))
@@ -471,17 +632,35 @@ def run_control_server(cfg: common.Config, host: str) -> None:
         except ImportError:  # older websockets
             serve = websockets.serve
         hosts = host if isinstance(host, list) else [host]
-        async with serve(handler, hosts, cfg.control_port):
+        async with serve(handler, hosts, cfg.control_port, ssl=ssl_context):
             await asyncio.Future()
 
     asyncio.run(main())
 
 
+def private_ipv4_addresses() -> list[str]:
+    """Every private IPv4 address of this PC: Wi-Fi/Ethernet, and the USB-tethering adapter that
+    Windows adds when the phone shares its connection over the cable (no adb needed for that)."""
+    found: list[str] = []
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = info[4][0]
+            if ip not in found and common.is_private_client(ip) and not ip.startswith("127."):
+                found.append(ip)
+    except OSError:
+        pass
+    return found
+
+
 def bind_hosts(cfg: common.Config) -> list[str]:
-    """LAN address for Wi-Fi plus 127.0.0.1 for the USB cable (adb reverse arrives on loopback)."""
+    """LAN address first (shown to the user), every other private address (USB tethering), then
+    127.0.0.1 for the USB cable with adb reverse. Public addresses are never bound."""
     if cfg.bind != "auto":
         return [cfg.bind]
     hosts = [lan_ip()]
+    for ip in private_ipv4_addresses():
+        if ip not in hosts:
+            hosts.append(ip)
     if "127.0.0.1" not in hosts:
         hosts.append("127.0.0.1")
     return hosts
@@ -523,6 +702,17 @@ class Services:
         self.error: str | None = None
         Handler.cfg = cfg
         Handler.pair = pairing.Pairing()
+        identity, why = tls.try_identity(APP_DIR, f"DeskVR {socket.gethostname()}")
+        if identity is None:
+            # Fall back to a per-user folder (the exe may sit in a read-only place).
+            alt = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "DeskVR")
+            try:
+                os.makedirs(alt, exist_ok=True)
+                identity, why = tls.try_identity(alt, f"DeskVR {socket.gethostname()}")
+            except OSError as e:
+                why = str(e)
+        Handler.identity = identity
+        self.tls_error = None if identity else why
 
     @property
     def pair(self) -> pairing.Pairing:
@@ -535,19 +725,25 @@ class Services:
     def save(self) -> None:
         common.save_config(CONFIG_PATH, self.cfg)
 
+    @property
+    def identity(self) -> tls.Identity | None:
+        return Handler.identity
+
     def pairing_uri(self) -> str:
-        return common.pairing_uri(self.hosts[0], self.cfg.port, self.pair.code, socket.gethostname())
+        fp = Handler.identity.fingerprint if Handler.identity else ""
+        return common.pairing_uri(self.hosts[0], self.cfg.port, self.pair.code, socket.gethostname(), fp)
 
     def start(self) -> bool:
         cfg = self.cfg
         threading.Thread(target=run_discovery, args=(cfg, self.stop_event), daemon=True).start()
         usb.UsbLink([cfg.port, cfg.control_port]).start()
+        ctx = Handler.identity.server_context() if Handler.identity else None
         if cfg.allow_control:
-            threading.Thread(target=run_control_server, args=(cfg, self.hosts), daemon=True).start()
+            threading.Thread(target=run_control_server, args=(cfg, self.hosts, ctx), daemon=True).start()
         for h in self.hosts:
             try:
-                srv = ThreadingHTTPServer((h, cfg.port), Handler)
-                srv.daemon_threads = True
+                srv = DeskVrHTTPServer((h, cfg.port), Handler)
+                srv.ssl_context = ctx
                 self.servers.append(srv)
             except OSError as e:
                 print(f"Could not listen on {h}:{cfg.port}: {e}")
@@ -585,6 +781,12 @@ def print_banner(svc: Services) -> None:
     print(f"  Phone app download page:  http://{hosts[0]}:{cfg.port}/")
     print("  USB:    plug the phone in with USB debugging on; choose 'USB cable' in the headset")
     print(f"  Manual token (if you don't use the code): {cfg.token}")
+    if svc.identity:
+        print(f"  Encrypted (TLS). Security check code: {svc.identity.check_code}  (the headset shows the same)")
+    else:
+        print(f"  WARNING: encryption unavailable ({svc.tls_error}); everything is sent as plain HTTP.")
+    if len(hosts) > 2:
+        print(f"  Also listening on {', '.join(hosts[1:-1])} (other network adapters, e.g. USB tethering)")
     print()
     for i, m in enumerate(monitors, start=1):
         tag = "  [virtual]" if m.get("virtual") else ""

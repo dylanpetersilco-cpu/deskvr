@@ -21,6 +21,14 @@ interface ScreenContent {
     val currentUrl: String get() = ""
     val canGoBack: Boolean get() = false
     val acceptsText: Boolean get() = true
+    /**
+     * Width/height of a picture with a fixed shape (a Windows display or window), or null when the
+     * content fills whatever shape the panel has (web pages reflow). A fixed picture on a freeform-resized
+     * panel is letterboxed, never stretched.
+     */
+    val contentAspect: Float? get() = null
+    /** The panel's current width/height, so touches on a letterboxed picture land on the right pixel. */
+    fun setPanelAspect(aspect: Float) {}
 
     fun initGl(draw: Draw, resolution: ContentResolution)
     /** Pull new frames. [inView] false means "update at most ~10 fps". */

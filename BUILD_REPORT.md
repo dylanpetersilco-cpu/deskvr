@@ -9,6 +9,52 @@ Status key:
 - **Unit-tested**: the logic behind it has automated tests that pass.
 - **Needs hardware**: it can only be confirmed on a phone, headset or PC. Every feature here needs this.
 
+## Pass 3 status (9 December 2026): mission acceptance criteria
+
+**Still true first: nothing in DeskVR has run on a Galaxy phone, in a headset, or on Dylan's PC.** Every
+"verified" below means an automated test on GitHub's machines (Linux, and Windows Server VMs without a GPU)
+or in the cloud sandbox. Pass 3 added: encrypted link with certificate pinning, USB tethering, measured
+latency, per-screen orientation, freeform resize with letterboxing, maximize/minimize, named workspaces,
+drag-and-drop across Windows displays, resolution/orientation/count of Windows displays from the headset,
+keyboard focus that follows the headset, and fixed a crash of the PC window (DECISIONS 57-69).
+
+Local results for pass 3: 161 core tests and 53 PC-companion tests pass, ruff clean. CI: see the PR.
+
+The brief's four categories, for every acceptance criterion:
+
+| Acceptance criterion | Status | Evidence / what's missing |
+|---|---|---|
+| Windows companion builds | **Verified (CI)** | `dist` job builds DeskVR-PC.exe with PyInstaller on a Windows VM |
+| Windows companion launches | **Verified (CI), not on your PC** | exe runs 10 s headless; the window is built and filled in by `smoke_app_window.py` on a Windows VM |
+| Android app builds | **Verified (CI)** | debug + release APK, lint as error |
+| Android app launches | **Implemented, not hardware-verified** | no emulator or phone run |
+| Device connection (pairing, Wi-Fi) | **Implemented, not hardware-verified** | pairing, HTTPS, pinning, WSS input tested over real sockets on loopback; Find my PC not tried on a real network |
+| Three independently managed Windows virtual displays | **Verified on a Windows VM** | Virtual Display Driver installed with 3 monitors; Windows listed them as separate displays |
+| Different content on each display | **Verified on a Windows VM** | 3 displays painted red/green/blue, 3 H.264 streams decoded to 3 different pictures |
+| Monitor positioning | **Implemented, not hardware-verified** | grab/move maths unit-tested; feel needs the headset |
+| Monitor orientation (tilt/turn, portrait) | **Implemented, not hardware-verified** | orientation maths unit-tested (normal faces the head etc.) |
+| Monitor resizing, freeform and aspect-locked | **Implemented, not hardware-verified** | corner resize, tilted resize, letterbox mapping unit-tested |
+| Sizes phone (5 in) to ~45 in and beyond (55 in max) | **Implemented, not hardware-verified** | limits and presets unit-tested; physical size kept separate from resolution |
+| Saved layouts | **Implemented, not hardware-verified** | auto-save + 3 named workspaces; codec v2/v1 unit-tested |
+| Camera passthrough | **Implemented, not hardware-verified** | flat camera image, not depth-correct |
+| Head tracking | **Partially implemented** | rotation only (3DoF). 6DoF not shipped: ARCore needs the camera passthrough and hands use (DECISIONS 54) |
+| Hand tracking and gestures | **Implemented, not hardware-verified** | MediaPipe; gesture classifier, grab and touch state machines unit-tested |
+| Windows mouse input forwarding | **Implemented, not hardware-verified** | messages tested both sides; pynput not driven in CI (VM has no interactive input) |
+| Windows keyboard forwarding + focus | **Implemented, not hardware-verified** | key mapping tested; focus-follows-headset added; nothing typed into a real app in CI |
+| Drag and drop between displays | **Implemented, not hardware-verified** | Windows itself carries the drag once the cursor moves display with the button held |
+| Text input | **Implemented, not hardware-verified** | in-VR keyboard, dictation, phone Bluetooth keyboard, PC keyboard |
+| Stable video streaming | **Partially verified** | 3 concurrent streams on a no-GPU VM at 10-17 fps each (CPU-bound software x264); a GPU PC should be far faster, unmeasured |
+| USB connection | **Implemented, not hardware-verified** | `adb reverse` and USB tethering; S23 USB-C can't take video **in**, so the cable carries data only |
+| Wi-Fi connection | **Implemented, not hardware-verified** | |
+| Encrypted link | **Verified (tests over real TLS sockets)** | HTTPS, pinning, 426 for plain requests, WSS control |
+| Performance measurements | **Partially implemented** | PC-side capture/encode measured on VMs; phone decode and capture-to-decoded latency are now measured live in the headset overlay but have never been run |
+| Display resolution / count from the headset | **Resolution: verified on the CI Windows VM. Count: implemented, not verified** | on a real virtual display the CI runner changed 1920x1080 to the next size, then to portrait 1440x2560, and Windows reported the new mode back ("DISPLAY MODE CHANGE OK", "PORTRAIT OK"); never tried from a phone or on Dylan's PC; changing the count needs UAC, so it isn't run in CI |
+| Regression testing | **Verified (CI)** | every push runs all Android, core and PC tests plus Windows smoke tests |
+| Arbitrary Android apps as screens | **Blocked (platform)** | Android only lets system apps host other apps' windows (DECISIONS 55) |
+
+**What you need to do to get real results:** see QUICKSTART.md; the first things to check on your PC and S23
+are in KNOWN_ISSUES.md "Not yet verified".
+
 ## Pass 2 status (9 December 2026)
 
 **CI run 48329127847 on branch `pass2` is green** (all 5 jobs): Android debug + release build, Android

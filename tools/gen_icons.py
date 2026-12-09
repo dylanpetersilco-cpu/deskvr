@@ -36,6 +36,8 @@ ICONS = {
     "brightness": "sun", "contrast": "contrast", "motion": "wind", "haptics": "vibrate", "textSize": "a-large-small",
     "blur": "droplets", "plus": "plus", "minus": "minus", "chevronRight": "chevron-right", "more": "ellipsis",
     "webPose": "hand-metal", "window": "app-window", "unplug": "unplug",
+    "lock": "lock", "unlock": "lock-open", "orient": "rotate-3d", "minimize": "minimize-2", "maximize": "maximize",
+    "save": "save", "open": "folder-open",
 }
 
 def fmt(v):

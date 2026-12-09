@@ -103,9 +103,15 @@ object WindowChrome {
                     b.text(pf, e.addressText(), tx, rr.cy, TextStyle.BODY, fg, maxW = rr.right - tx - 12f, z = 0.4f)
                     continue
                 }
-                val icon = when (id) { "back" -> "back"; "reload" -> "reload"; "rotate" -> "rotate"; "size" -> "size"; "curve" -> "curve"; else -> "more" }
+                val icon = when (id) {
+                    "back" -> "back"; "reload" -> "reload"; "rotate" -> "rotate"; "size" -> "size"; "curve" -> "curve"
+                    "lock" -> if (e.state.aspectLocked) "lock" else "unlock"
+                    "orient" -> "orient"; "min" -> "minimize"; "max" -> "maximize"; "res" -> "pc"
+                    else -> "more"
+                }
                 val st = Controls.State(ctx.anim.hover(key + id, e.hoveredButton == id, nowMs), 0f, false, false)
-                val style = if (id == "curve" && e.state.curved) ControlStyle.SELECTED else ControlStyle.GHOST
+                val selected = (id == "curve" && e.state.curved) || (id == "orient" && (e.state.tilt != 0f || e.state.turn != 0f))
+                val style = if (selected) ControlStyle.SELECTED else ControlStyle.GHOST
                 Controls.button(ctx, pf, rr, st, style, icon = icon)
             }
         }

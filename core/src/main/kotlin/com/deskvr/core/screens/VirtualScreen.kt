@@ -13,8 +13,16 @@ data class ScreenState(
     val resolution: ContentResolution = ContentSizing.forSize(size),
     /** URL for web screens; for PC screens "monitor:N", "window:HWND" or a bare monitor number (old layouts). */
     val source: String = "",
+    /** Lean of the panel about its horizontal axis, radians (positive = top away from you). See [ScreenOrientation]. */
+    val tilt: Float = 0f,
+    /** Turn of the panel about its vertical axis, radians (positive = faces more to your left). */
+    val turn: Float = 0f,
+    /** Corner resizing keeps the width:height ratio (default). Off = freeform width and height. */
+    val aspectLocked: Boolean = true,
+    /** Hidden from view; its stream is paused. Brought back by Home (gather) or Show all. */
+    val minimized: Boolean = false,
 ) {
-    val rect: WorldRect get() = WorldRect.forScreen(pose, size, curved)
+    val rect: WorldRect get() = WorldRect.forScreen(pose, size, curved, tilt, turn)
     val isWeb: Boolean get() = kind == ScreenKind.BROWSER || kind == ScreenKind.CLAUDE || kind == ScreenKind.YOUTUBE
 }
 

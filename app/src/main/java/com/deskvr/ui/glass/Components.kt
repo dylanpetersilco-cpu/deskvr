@@ -7,6 +7,7 @@ import com.deskvr.core.input.KeyboardState
 import com.deskvr.core.math.Vec3
 import com.deskvr.core.screens.ScreenPose
 import com.deskvr.core.screens.SnapLayout
+import com.deskvr.core.screens.Workspaces
 import com.deskvr.core.ui.AnimValue
 import com.deskvr.core.ui.DockLayout
 import com.deskvr.core.ui.DockSlot
@@ -198,7 +199,10 @@ class QuickSettingsPanel(private val status: SystemStatus) : GlassPanel(760f, 40
 // Layouts popover
 // =====================================================================================================
 
-class LayoutsPanel : GlassPanel(860f, 140f) {
+class LayoutsPanel : GlassPanel(860f, 300f) {
+    /** One line per workspace slot ("2 PC + 1 web" or "Empty"), set by the scene before opening. */
+    var summaries: List<String> = List(Workspaces.SLOTS) { "Empty" }
+
     private val items = listOf(
         Triple(SnapLayout.ROW_OF_3.name, "Row of 3", "rowOf3"),
         Triple(SnapLayout.GRID_2X2.name, "2 × 2 grid", "grid2x2"),
@@ -212,9 +216,24 @@ class LayoutsPanel : GlassPanel(860f, 140f) {
     override fun content(ctx: UiCtx, f: Frame) {
         glassBackground(ctx, f)
         val pad = S.md
+        val rowH = (heightDp - 2 * pad - S.xs) / 2f
         val w = (widthDp - 2 * pad - (items.size - 1) * S.xs) / items.size
+        // Second row: save / open named workspaces, and bring back minimized screens.
+        val ws = (0 until Workspaces.SLOTS).flatMap { i ->
+            listOf(Triple("ws.save.$i", "Save ${i + 1}", "save"), Triple("ws.load.$i", "Open ${i + 1}: ${summaries.getOrElse(i) { "" }}", "open"))
+        } + Triple("showall", "Show all", "maximize")
+        val w2 = (widthDp - 2 * pad - (ws.size - 1) * S.xs) / ws.size
+        ws.forEachIndexed { i, (id, label, icon) ->
+            val r = Rect2(pad + i * (w2 + S.xs), pad + rowH + S.xs, w2, rowH)
+            button(id, r, label)
+            val s = Controls.state(ctx, this, id)
+            Controls.button(ctx, f, r, s, ControlStyle.GHOST, radius = GlassTokens.Radius.card)
+            val lift = com.deskvr.core.ui.ControlVisual.of(s.hover, s.press, ctx.reduceMotion).liftMm
+            ctx.batch.icon(f, icon, r.cx, r.cy - 14f, GlassTokens.Size.iconLg, C.textPrimary, z = lift + 0.5f)
+            ctx.batch.text(f, label, r.cx, r.cy + 26f, TextStyle.CAPTION, C.textPrimary, Align.CENTER, maxW = r.w - 8f, z = lift + 0.5f)
+        }
         items.forEachIndexed { i, (id, label, icon) ->
-            val r = Rect2(pad + i * (w + S.xs), pad, w, heightDp - 2 * pad)
+            val r = Rect2(pad + i * (w + S.xs), pad, w, rowH)
             button(id, r, label)
             val s = Controls.state(ctx, this, id)
             Controls.button(ctx, f, r, s, ControlStyle.GHOST, radius = GlassTokens.Radius.card)
@@ -436,6 +455,8 @@ class PcPickerPanel : GlassPanel(760f, 400f) {
     var items: List<PcPickItem> = emptyList()
     var gridLayout = false
     var message: String = ""
+    /** Virtual Display Driver monitors on the PC (0 = driver not installed). */
+    var virtualCount = 0
 
     override fun content(ctx: UiCtx, f: Frame) {
         val pad = S.lg
@@ -445,7 +466,7 @@ class PcPickerPanel : GlassPanel(760f, 400f) {
         val shown = items.take(MAX_TILES)
         val rows = (shown.size + cols - 1) / cols
         val top = pad + 30f + S.md
-        heightDp = top + GlassTokens.Size.targetPrimary + S.md + rows * (tileH + S.sm) + (if (message.isNotEmpty()) 28f else 0f) + pad
+        heightDp = top + 2 * (GlassTokens.Size.targetPrimary + S.md) + rows * (tileH + S.sm) + (if (message.isNotEmpty()) 28f else 0f) + pad
         glassBackground(ctx, f)
         b.text(f, "Show from your PC", pad, pad + 15f, TextStyle.TITLE, C.textPrimary)
         // Top row: Add all monitors + layout preset toggle + close
@@ -457,7 +478,17 @@ class PcPickerPanel : GlassPanel(760f, 400f) {
         Controls.button(ctx, f, rAll, Controls.state(ctx, this, "pc.all"), ControlStyle.PRIMARY, icon = "plus", label = "Add all monitors")
         Controls.button(ctx, f, rGrid, Controls.state(ctx, this, "pc.grid"), if (gridLayout) ControlStyle.SELECTED else ControlStyle.DEFAULT, icon = "grid2x2", label = "Desk 2 × 3")
         Controls.button(ctx, f, rArc, Controls.state(ctx, this, "pc.arc"), if (!gridLayout) ControlStyle.SELECTED else ControlStyle.DEFAULT, icon = "rowOf3", label = "Desk arc")
-        val y0 = top + GlassTokens.Size.targetPrimary + S.md
+        // Second row: how many virtual Windows monitors the PC has (the PC asks you to confirm).
+        val top2 = top + GlassTokens.Size.targetPrimary + S.md
+        val hw = (widthDp - 2 * pad - S.sm) / 2f
+        val rLess = Rect2(pad, top2, hw, GlassTokens.Size.targetPrimary)
+        val rMore = Rect2(pad + hw + S.sm, top2, hw, GlassTokens.Size.targetPrimary)
+        val lessLabel = if (virtualCount > 1) "Fewer virtual (${virtualCount - 1})" else "Fewer virtual"
+        val moreLabel = if (virtualCount > 0) "More virtual (${virtualCount + 1})" else "Add 3 virtual monitors"
+        button("pc.vless", rLess, lessLabel); button("pc.vmore", rMore, moreLabel)
+        Controls.button(ctx, f, rLess, Controls.state(ctx, this, "pc.vless"), ControlStyle.DEFAULT, icon = "minus", label = lessLabel)
+        Controls.button(ctx, f, rMore, Controls.state(ctx, this, "pc.vmore"), ControlStyle.DEFAULT, icon = "plus", label = moreLabel)
+        val y0 = top2 + GlassTokens.Size.targetPrimary + S.md
         val tileW = (widthDp - 2 * pad - (cols - 1) * S.sm) / cols
         shown.forEachIndexed { i, it ->
             val r = Rect2(pad + (i % cols) * (tileW + S.sm), y0 + (i / cols) * (tileH + S.sm), tileW, tileH)

@@ -13,7 +13,8 @@ import vdd
 def test_pairing_uri_round_trip():
     uri = c.pairing_uri("192.168.1.20", 8765, "123456", "My PC")
     assert uri.startswith("deskvr://pair?")
-    assert c.parse_pairing_uri(uri) == {"host": "192.168.1.20", "port": 8765, "code": "123456", "name": "My PC"}
+    assert c.parse_pairing_uri(uri) == {"host": "192.168.1.20", "port": 8765, "code": "123456", "name": "My PC",
+                                      "fp": ""}
     with pytest.raises(ValueError):
         c.parse_pairing_uri("https://example.com")
 

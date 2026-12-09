@@ -60,6 +60,10 @@ import com.deskvr.core.screens.ScreenSize
 import com.deskvr.core.screens.ScreenState
 import com.deskvr.core.screens.SizePresets
 import com.deskvr.core.screens.SnapLayout
+import com.deskvr.core.screens.ContentFit
+import com.deskvr.core.screens.Workspaces
+import com.deskvr.core.screens.WindowOps
+import com.deskvr.core.screens.ScreenOrientation
 import com.deskvr.core.stream.LowPowerAdvisor
 import com.deskvr.core.stream.StreamDemand
 import com.deskvr.core.stream.StreamPlanner
@@ -109,6 +113,9 @@ interface SceneHost {
     fun saveSettings(s: DeskVrSettings)
     fun saveLayout(text: String)
     fun loadLayout(): String
+    /** Named workspace slot [slot] (0-based); "" when empty. */
+    fun saveWorkspace(slot: Int, text: String)
+    fun loadWorkspace(slot: Int): String
     fun exit()
     fun toggleDictation()
     fun setRefreshRate(hz: Int)
@@ -163,6 +170,9 @@ class VrScene(
     private val dock = Dock(sysStatus)
     private val quick = QuickSettingsPanel(sysStatus)
     private val layoutsPanel = LayoutsPanel()
+    /** State before Maximize, per screen id, so the button can put it back. Not saved. */
+    private val maximizedFrom = HashMap<Int, ScreenState>()
+    private val workspaceSummaries = Array(Workspaces.SLOTS) { "Empty" }
     private val pcPicker = PcPickerPanel()
     private val streamPlanner = StreamPlanner()
     private val lowPowerAdvisor = LowPowerAdvisor()
@@ -317,7 +327,8 @@ class VrScene(
         for (s in screens) {
             val angle = acos(fwd.dot(s.direction).coerceIn(-1f, 1f))
             val half = atan(s.state.size.widthM / 2f / s.state.pose.distance)
-            val inView = angle < fovHalf + half + 0.1f
+            // A minimized screen counts as out of view, so its PC stream slows and then pauses.
+            val inView = !s.state.minimized && angle < fovHalf + half + 0.1f
             s.inView = inView
             s.content.updateGl(nowMs, inView)
             s.refreshChrome()
@@ -487,6 +498,7 @@ class VrScene(
             consider(Hit(target, r.t - 0.005f, r.point))
         }
         for (s in screens) {
+            if (s.state.minimized) continue
             val (part, t) = s.hitTest(ray, nowMs, s.id == focusedId) ?: continue
             consider(Hit(Target.ScreenPart(s, part), t, ray.at(t)))
         }
@@ -514,7 +526,9 @@ class VrScene(
     private val windowAccess = object : WindowAccess {
         override fun state(id: Int): ScreenState? = screens.firstOrNull { it.id == id }?.state
         override fun setPose(id: Int, pose: ScreenPose) {
-            screens.firstOrNull { it.id == id }?.let { it.state = it.state.copy(pose = pose); layoutDirty = true }
+            screens.firstOrNull { it.id == id }?.let {
+                it.state = ScreenOrientation.follow(it.state, it.state.copy(pose = pose)); layoutDirty = true
+            }
         }
         override fun setSize(id: Int, size: ScreenSize) {
             screens.firstOrNull { it.id == id }?.let { it.state = it.state.copy(size = size); layoutDirty = true }
@@ -601,9 +615,33 @@ class VrScene(
         if (touching != null && h.touch.active) {
             val uv = touchUv(touching.target, ray) ?: return
             touching.u = uv.first; touching.v = uv.second
+            crossMonitorDrag(touching, ray, nowMs)
             val ev = h.touch.move(TouchPoint(uv.first, uv.second), ray.direction, nowMs) ?: return
             dispatchTouch(h, touching, ev, nowMs)
         }
+    }
+
+    /**
+     * Drag and drop between Windows displays: while a PC screen holds the left button down (long press
+     * then drag), a hand that moves onto ANOTHER PC display's screen moves the Windows cursor onto that
+     * display, button still held, so Windows carries the dragged window, file or selection across.
+     */
+    private fun crossMonitorDrag(touching: Touching, ray: Ray, nowMs: Long) {
+        val src = (touching.target as? Target.ScreenPart)?.entity ?: return
+        val pc = src.content as? PcScreenContent ?: return
+        if (!pc.isMouseDragging) { pc.crossTarget = null; return }
+        var target: Triple<Int, Float, Float>? = null
+        for (o in screens) {
+            if (o === src || o.state.minimized) continue
+            val oc = o.content as? PcScreenContent ?: continue
+            if (oc.monitor <= 0) continue
+            val (part, _) = o.hitTest(ray, nowMs, false) ?: continue
+            val hit = (part as? ChromeHit.Content)?.hit ?: continue
+            val (u, v) = oc.toWindowsUv(hit.u, hit.v) ?: continue
+            target = Triple(oc.monitor, u, v)
+            break
+        }
+        pc.crossTarget = target
     }
 
     private fun otherHandHovers(h: HandRuntime, p: Panel): Target? {
@@ -736,6 +774,8 @@ class VrScene(
         if (focusedId != e.id) {
             screens.firstOrNull { it.id == focusedId }?.let { if (it.addressEditing) { it.addressEditing = false } }
             focusedId = e.id
+            // Keyboard focus on the PC follows: a keyboard plugged into the PC types into this display.
+            (e.content as? PcScreenContent)?.focusOnPc()
         }
     }
 
@@ -811,6 +851,7 @@ class VrScene(
         val wins = info.windows.map { PcPickItem("src:${it.id}", it.title.take(28), "App window", "window", it.id in open) }
         pcPicker.items = (mons + wins).take(PcPickerPanel.MAX_TILES)
         pcPicker.gridLayout = settings.desktopLayoutPreset == SnapLayout.DESK_GRID_2X3.name
+        pcPicker.virtualCount = info.virtualCount
         pcPicker.message = when {
             info.windowsSupported && info.windows.isEmpty() -> "No app windows open on the PC."
             !info.windowsSupported -> "Window sharing needs the new DeskVR-PC app."
@@ -888,6 +929,18 @@ class VrScene(
         }
     }
 
+    /** Runs a PC request off the GL thread and shows its answer (or the PC's reason it refused) as a toast. */
+    private fun pcBackground(pending: String, nowMs: Long, work: () -> String) {
+        showMessage(pending, nowMs, icon = "pcLink")
+        Thread {
+            val msg = try { work() } catch (e: Exception) { PcApi.explain(e) }
+            post {
+                showMessage(msg, SystemClock.uptimeMillis(), icon = "pc")
+                refreshPcInfo { info, _ -> if (info != null && pcPicker.visible) fillPcPicker(info) }
+            }
+        }.start()
+    }
+
     /** Fetches PC info on a background thread; [done] runs on the GL thread. */
     private fun refreshPcInfo(done: ((PcInfo?, String?) -> Unit)?) {
         if (!pcApi.configured) { done?.invoke(null, "Set the PC address in Settings"); return }
@@ -925,7 +978,53 @@ class VrScene(
             }
             "rotate" -> { e.state = e.state.copy(size = ScreenSize.clamp(e.state.size.rotated(), lockAspect = true)); applyResolutionAfterResize(e) }
             "size" -> { e.state = e.state.copy(size = SizePresets.next(e.state.size)); applyResolutionAfterResize(e) }
-            "curve" -> { e.state = e.state.copy(curved = !e.state.curved); layoutDirty = true }
+            "curve" -> { e.state = e.state.copy(curved = !e.state.curved, tilt = 0f, turn = 0f); layoutDirty = true }
+            "orient" -> {
+                e.state = ScreenOrientation.next(e.state.copy(curved = false))
+                showMessage(ScreenOrientation.of(e.state).label, nowMs, icon = "orient")
+                layoutDirty = true
+            }
+            "res" -> {
+                val pc = e.content as? PcScreenContent
+                val mon = pc?.monitor ?: 0
+                val info = pcInfo
+                if (pc == null || mon <= 0) { showMessage("Only whole Windows displays have a resolution to change", nowMs, icon = "alert"); return }
+                if (info != null && !info.canChange(mon)) {
+                    showMessage("The PC only lets the headset change virtual displays (display_changes in the PC's config.json)", nowMs, icon = "alert"); return
+                }
+                val ca = pc.contentAspect
+                val pa = e.state.size.aspect
+                // A screen whose shape no longer matches the picture (freeform or rotated to portrait):
+                // make the Windows display that shape (turned 90 degrees for portrait). Otherwise: next size.
+                val match = ca != null && kotlin.math.abs(ca / pa - 1f) > 0.03f
+                pcBackground(if (match) "Matching display $mon to this screen's shape…" else "Next resolution for display $mon…", nowMs) {
+                    val wh = if (match) pcApi.setDisplayMode(mon, aspect = pa) else pcApi.setDisplayMode(mon, next = true)
+                    "Display $mon is now $wh"
+                }
+            }
+            "lock" -> {
+                e.state = e.state.copy(aspectLocked = !e.state.aspectLocked)
+                showMessage(if (e.state.aspectLocked) "Corners keep the shape" else
+                    if (e.content.contentAspect != null) "Free resize: the picture keeps its shape inside (bars fill the rest)"
+                    else "Free resize: width and height change separately", nowMs, icon = if (e.state.aspectLocked) "lock" else "unlock")
+                layoutDirty = true
+            }
+            "max" -> {
+                val restore = maximizedFrom.remove(e.id)
+                if (restore != null && WindowOps.isMaximized(e.state)) {
+                    e.state = restore.copy(id = e.id, source = e.state.source)
+                } else {
+                    maximizedFrom[e.id] = e.state
+                    e.state = WindowOps.maximized(e.state, headYaw, headPitch)
+                }
+                applyResolutionAfterResize(e)
+            }
+            "min" -> {
+                e.state = e.state.copy(minimized = true)
+                if (focusedId == e.id) focusedId = screens.lastOrNull { !it.state.minimized }?.id
+                showMessage("Minimized. Home or Layouts > Show all brings it back.", nowMs, icon = "minimize")
+                layoutDirty = true
+            }
             "close" -> closeScreen(e)
         }
     }
@@ -939,15 +1038,52 @@ class VrScene(
                     if (kind == ScreenKind.PC_MONITOR) spawnPcScreen(nowMs)
                     else MenuConfig.DEFAULT_ITEMS.firstOrNull { it.kind == kind }?.let { spawnScreen(kind, it.url) }
                 }
-                id == "layouts" -> togglePopover(layoutsPanel)
+                id == "layouts" -> {
+                    if (!layoutsPanel.visible) {
+                        for (i in 0 until Workspaces.SLOTS) workspaceSummaries[i] = Workspaces.summary(host.loadWorkspace(i))
+                        layoutsPanel.summaries = workspaceSummaries.toList()
+                    }
+                    togglePopover(layoutsPanel)
+                }
                 id == "keyboard" -> showKeyboard(!keyboardPanel.visible)
                 id == "passthrough" -> setPassthrough(!settings.passthroughEnabled, nowMs)
                 id == "recenter" -> recenter(nowMs)
                 id == "status" -> { syncSliders(); togglePopover(quick) }
             }
-            layoutsPanel -> { applyLayout(id); layoutsPanel.visible = false }
+            layoutsPanel -> when {
+                id.startsWith("ws.save.") -> {
+                    val slot = id.removePrefix("ws.save.").toIntOrNull() ?: return
+                    host.saveWorkspace(slot, LayoutCodec.encode(screens.map { it.state.copy(source = sourceFor(it)) }))
+                    workspaceSummaries[slot] = Workspaces.summary(LayoutCodec.encode(screens.map { it.state }))
+                    layoutsPanel.summaries = workspaceSummaries.toList()
+                    showMessage("Saved as ${Workspaces.slotName(slot)}", nowMs, icon = "save")
+                }
+                id.startsWith("ws.load.") -> {
+                    val slot = id.removePrefix("ws.load.").toIntOrNull() ?: return
+                    val saved = LayoutCodec.decode(host.loadWorkspace(slot), nextId)
+                    if (saved.isEmpty()) showMessage("${Workspaces.slotName(slot)} is empty. Arrange your screens, then Save.", nowMs, icon = "alert")
+                    else {
+                        for (e in screens.toList()) closeScreen(e)
+                        maximizedFrom.clear()
+                        for (s in saved) addEntity(s.copy(id = nextId++), animate = true)
+                        focusedId = screens.firstOrNull { !it.state.minimized }?.id
+                        layoutDirty = true
+                        showMessage("Opened ${Workspaces.slotName(slot)}", nowMs, icon = "open")
+                    }
+                    layoutsPanel.visible = false
+                }
+                id == "showall" -> { showAllScreens(); layoutsPanel.visible = false }
+                else -> { applyLayout(id); layoutsPanel.visible = false }
+            }
             pcPicker -> when {
                 id == "pc.all" -> { addAllMonitors(nowMs); pcPicker.visible = false }
+                id == "pc.vless" || id == "pc.vmore" -> {
+                    val cur = pcInfo?.virtualCount ?: 0
+                    val n = if (id == "pc.vmore") (if (cur == 0) 3 else cur + 1) else cur - 1
+                    if (n < 1 || n > 8) { showMessage(if (n < 1) "Use Remove virtual monitors in the PC app to remove the last one" else "8 virtual monitors is the most", nowMs, icon = "alert"); return }
+                    pcBackground("Asking the PC for $n virtual monitor(s)…", nowMs) { pcApi.requestVirtualCount(n) +
+                        " You may need to lift the headset: Windows shows its permission prompt on a screen DeskVR can't stream." }
+                }
                 id == "pc.grid" || id == "pc.arc" -> {
                     val preset = if (id == "pc.grid") SnapLayout.DESK_GRID_2X3 else SnapLayout.DESK_ARC
                     updateSettings(settings.copy(desktopLayoutPreset = preset.name), persist = true)
@@ -1006,7 +1142,13 @@ class VrScene(
         showMessage(if (on) "Passthrough on" else "Passthrough off", nowMs, icon = if (on) "passthrough" else "passthroughOff")
     }
 
+    private fun showAllScreens() {
+        for (e in screens) if (e.state.minimized) e.state = e.state.copy(minimized = false)
+        layoutDirty = true
+    }
+
     private fun applyLayout(id: String) {
+        if (id == "gather") showAllScreens()
         val states = screens.map { it.state }
         val laid: List<ScreenState>? = when (id) {
             "gather" -> LayoutEngine.gather(states, headYaw, settings.defaultDistanceM)
@@ -1263,6 +1405,8 @@ class VrScene(
         plan = RenderPlan.layers(settings)
         // World layer: far to near so translucent layers blend in order.
         for (e in screens) {
+            if (e.state.minimized) continue
+            e.content.setPanelAspect(e.state.size.aspect)
             val held = Hand.entries.filter { grabs.held(it) == e.id }.map { grabs.machine(it).mode }
             val moving = GrabMode.MOVE in held
             val resizing = GrabMode.RESIZE in held || GrabMode.SCALE in held
@@ -1357,6 +1501,7 @@ class VrScene(
         // Screens: rounded corners, unfocused ones dimmed, new ones scale up from 0.92 and fade in.
         val dimK = GlassTokens.Motion.focusDim
         for (e in screens) {
+            if (e.state.minimized) continue
             val p = CubicBezier.STANDARD.ease(e.spawnProgress(nowMs))
             e.focusAnim.set(if (e.id == focusedId || screens.size == 1) 1f else 0f)
             e.focusAnim.step(16f, settings.reduceMotion)
@@ -1368,7 +1513,14 @@ class VrScene(
             val k = dimK + (1f - dimK) * e.focusAnim.value
             tint[0] = k; tint[1] = k; tint[2] = k; tint[3] = 1f
             val tex = e.content.texture
-            if (tex != 0) draw.texturedRect(rect, tex, alpha = p, vFlip = e.content.topRowFirst, cornerRadius = corner, tint = tint)
+            val ca = e.content.contentAspect
+            if (tex != 0 && ca != null && kotlin.math.abs(ca - rect.halfWidth / rect.halfHeight) > 0.01f) {
+                // Freeform-resized PC screen: keep the picture's shape, bars fill the rest (never stretched).
+                val (sx, sy) = ContentFit.scale(rect.halfWidth / rect.halfHeight, ca)
+                draw.solidRect(rect, LETTERBOX_COLOR)
+                draw.texturedRect(rect.copy(halfWidth = rect.halfWidth * sx, halfHeight = rect.halfHeight * sy), tex, alpha = p,
+                    vFlip = e.content.topRowFirst, tint = tint)
+            } else if (tex != 0) draw.texturedRect(rect, tex, alpha = p, vFlip = e.content.topRowFirst, cornerRadius = corner, tint = tint)
             else draw.solidRect(rect, LOADING_COLOR)
         }
         // Glass UI: world layer depth-tested without depth writes, overlay always on top.
@@ -1432,6 +1584,7 @@ class VrScene(
         private const val TAG = "DeskVR-Scene"
         private val FOCUS_COLOR = Draw.rgba(0x409CFFFFL)
         private val LOADING_COLOR = Draw.rgba(0x1C2230FFL)
+        private val LETTERBOX_COLOR = Draw.rgba(0x050608FFL)
         private const val HAND_LOST_MS = 200L
         private val DEBUG_MASK_TINT = floatArrayOf(0.2f, 0.9f, 0.5f, 0.35f)
         private val DEBUG_GRAB_TINT = floatArrayOf(0.4f, 0.6f, 1f, 0.45f)

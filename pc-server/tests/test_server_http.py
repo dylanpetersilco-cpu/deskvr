@@ -56,6 +56,7 @@ def running(monkeypatch):
     cfg = c.Config(token="tok123", default_fps=30)
     server.Handler.cfg = cfg
     server.Handler.pair = p.Pairing()
+    server.Handler.identity = None  # plain HTTP here; test_tls.py covers the encrypted path
     srv = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
     srv.daemon_threads = True
     threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -114,3 +115,49 @@ def test_three_video_streams_are_three_different_displays(running):
     # Display 1, 2 and 3 were painted 40, 100 and 160: three distinct pictures, not one mirrored.
     assert means[0] < means[1] < means[2]
     assert means[1] - means[0] > 30 and means[2] - means[1] > 30
+
+
+def test_display_changes_only_virtual_by_default(running, monkeypatch):
+    base, _ = running
+    import deskvr_modes as m
+    mons = [{"left": 0, "top": 0, "width": 1920, "height": 1080, "device": r"\\.\DISPLAY1", "virtual": False},
+            {"left": 1920, "top": 0, "width": 1920, "height": 1080, "device": r"\\.\DISPLAY2", "virtual": True}]
+    monkeypatch.setattr(server, "list_monitors", lambda: mons)
+    monkeypatch.setattr(server.modes, "current_mode", lambda d: (m.Mode(1920, 1080, 60), 0))
+    monkeypatch.setattr(server.modes, "list_modes", lambda d: [m.Mode(1920, 1080, 60), m.Mode(2560, 1440, 60), m.Mode(3440, 1440, 60)])
+    applied = []
+    monkeypatch.setattr(server.modes, "set_mode", lambda d, mode: applied.append((d, mode)) or "ok")
+    info = json.load(urllib.request.urlopen(f"{base}/display/modes?token=tok123&monitor=2"))
+    assert info["changeable"] and info["current"]["width"] == 1920 and len(info["resolutions"]) == 3
+    with pytest.raises(urllib.error.HTTPError) as e:
+        urllib.request.urlopen(f"{base}/display/set?token=tok123&monitor=1&next=1")
+    assert e.value.code == 403 and not applied  # the real monitor is protected
+    r = json.load(urllib.request.urlopen(f"{base}/display/set?token=tok123&monitor=2&next=1"))
+    assert r["mode"] == {"width": 2560, "height": 1440, "hz": 60}
+    r = json.load(urllib.request.urlopen(f"{base}/display/set?token=tok123&monitor=2&aspect=2.39"))
+    assert r["mode"]["width"] == 3440
+    # Count changes need the PC window to confirm; console mode refuses.
+    server.Handler.count_request = None
+    with pytest.raises(urllib.error.HTTPError) as e:
+        urllib.request.urlopen(f"{base}/display/count?token=tok123&n=4")
+    assert e.value.code == 409
+    asked = []
+    server.Handler.count_request = asked.append
+    try:
+        assert json.load(urllib.request.urlopen(f"{base}/display/count?token=tok123&n=4"))["pending"]
+    finally:
+        server.Handler.count_request = None
+    assert asked == [4]
+
+
+def test_unshared_display_is_hidden_and_refused(running):
+    base, _ = running
+    server.Handler.cfg.disabled_monitors = [2]
+    try:
+        data = json.load(urllib.request.urlopen(f"{base}/monitors?token=tok123"))
+        assert [mm["index"] for mm in data["monitors"]] == [1, 3]
+        with pytest.raises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(f"{base}/video?token=tok123&monitor=2")
+        assert e.value.code == 403
+    finally:
+        server.Handler.cfg.disabled_monitors = []

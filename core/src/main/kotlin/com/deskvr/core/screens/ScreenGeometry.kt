@@ -130,10 +130,32 @@ data class WorldRect(
     }
 
     companion object {
-        fun forScreen(pose: ScreenPose, size: ScreenSize, curved: Boolean): WorldRect = WorldRect(
-            center = pose.center, right = pose.right, up = pose.up,
-            halfWidth = size.widthM / 2f, halfHeight = size.heightM / 2f,
-            curveRadius = if (curved) pose.distance else 0f,
-        )
+        /**
+         * The rectangle of a screen at [pose]. [turn] rotates it about its own vertical axis (radians,
+         * positive = right edge toward you, so it faces more to your left) and [tilt] about its own
+         * horizontal axis (positive = top leans away from you). Curving needs an upright, unturned
+         * screen (the cylinder is vertical and centred on the head), so a turned or tilted screen is flat.
+         */
+        fun forScreen(pose: ScreenPose, size: ScreenSize, curved: Boolean, tilt: Float = 0f, turn: Float = 0f): WorldRect {
+            val (right, up) = orientedBasis(pose, tilt, turn)
+            val flat = tilt != 0f || turn != 0f
+            return WorldRect(
+                center = pose.center, right = right, up = up,
+                halfWidth = size.widthM / 2f, halfHeight = size.heightM / 2f,
+                curveRadius = if (curved && !flat) pose.distance else 0f,
+            )
+        }
+
+        /** Right and up vectors of a screen after [turn] (about its up axis) then [tilt] (about its new right axis). */
+        fun orientedBasis(pose: ScreenPose, tilt: Float, turn: Float): Pair<Vec3, Vec3> {
+            if (tilt == 0f && turn == 0f) return pose.right to pose.up
+            val r0 = pose.right; val n0 = pose.normal; val u0 = pose.up
+            val ct = cos(turn); val st = sin(turn)
+            val r1 = r0 * ct + n0 * st
+            val n1 = n0 * ct - r0 * st
+            val cl = cos(tilt); val sl = sin(tilt)
+            val u2 = u0 * cl - n1 * sl
+            return r1.normalized() to u2.normalized()
+        }
     }
 }

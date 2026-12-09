@@ -9,6 +9,8 @@ import secrets
 from dataclasses import asdict, dataclass, field
 
 BOUNDARY = "deskvrframe"
+# Most virtual monitors DeskVR asks the Virtual Display Driver for (its settings allow 1..8).
+MAX_VIRTUAL_MONITORS = 8
 
 
 @dataclass
@@ -33,6 +35,11 @@ class Config:
     start_with_windows: bool = False
     # How many virtual monitors "Add virtual monitors" asks the driver for.
     virtual_monitors: int = 3
+    # Which displays the headset may change resolution/orientation of: "virtual" (default: only
+    # Virtual Display Driver monitors, never your real screen), "all", or "off".
+    display_changes: str = "virtual"
+    # Displays (1-based, Windows order) the PC window's "What the phone can show" has unticked.
+    disabled_monitors: list[int] = field(default_factory=list)
     token: str = field(default_factory=lambda: secrets.token_urlsafe(9))
 
 
@@ -152,12 +159,15 @@ KEY_NAMES = {
 
 # ---------------------------------------------------------------- QR pairing and window sources (pass 2)
 
-def pairing_uri(host: str, port: int, code: str, name: str = "") -> str:
-    """Text of the pairing QR code: the headset scans it, then calls /pair with the code (never the token)."""
+def pairing_uri(host: str, port: int, code: str, name: str = "", fingerprint: str = "") -> str:
+    """Text of the pairing QR code: the headset scans it, then calls /pair with the code (never the token).
+    [fingerprint] is the SHA-256 of the PC's TLS certificate, which the headset pins."""
     from urllib.parse import quote
     q = f"host={quote(host)}&port={int(port)}&code={quote(code)}"
     if name:
         q += f"&name={quote(name)}"
+    if fingerprint:
+        q += f"&fp={fingerprint.lower()}"
     return f"deskvr://pair?{q}"
 
 
@@ -168,7 +178,8 @@ def parse_pairing_uri(uri: str) -> dict:
     if u.scheme != "deskvr" or u.netloc != "pair":
         raise ValueError("not a DeskVR pairing code")
     q = parse_qs(u.query)
-    return {"host": q["host"][0], "port": int(q["port"][0]), "code": q["code"][0], "name": (q.get("name") or [""])[0]}
+    return {"host": q["host"][0], "port": int(q["port"][0]), "code": q["code"][0], "name": (q.get("name") or [""])[0],
+            "fp": (q.get("fp") or [""])[0]}
 
 
 def parse_window_source(text: str | None) -> int | None:

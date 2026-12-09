@@ -53,6 +53,7 @@ def match_names(monitors: list[dict], win_displays: list[dict]) -> list[dict]:
                      and d["width"] == m["width"] and d["height"] == m["height"]), None)
         mm = dict(m)
         mm["name"] = (info or {}).get("name") or ""
+        mm["device"] = (info or {}).get("device") or ""
         mm["virtual"] = bool(info and looks_virtual(info.get("name", ""), info.get("adapter", "")))
         out.append(mm)
     return out

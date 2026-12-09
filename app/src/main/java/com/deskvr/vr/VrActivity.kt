@@ -71,7 +71,11 @@ class VrActivity : ComponentActivity(), SceneHost {
 
         head = HeadTracker(this) { displayRotation }
         hands = HandTracker(applicationContext)
-        val pcApi = PcApi({ settings.pcEffectiveHost }, { settings.pcPort }, { settings.pcToken })
+        val pcApi = PcApi({ settings.pcEffectiveHost }, { settings.pcPort }, { settings.pcToken }, { settings.pcCertPin }) { fp ->
+            // Paired before the encrypted link existed (or by typing a token): keep the PC's key from now on.
+            settings = settings.copy(pcCertPin = fp)
+            lifecycleScope.launch(Dispatchers.IO) { repo.savePcCertPin(fp) }
+        }
         val feedback = Feedback(this)
         scene = VrScene(this, settings, head, hands, passthrough, feedback, pcApi, this)
         if (intent?.getBooleanExtra(EXTRA_CALIBRATE, false) == true) scene.startCalibration()
@@ -178,6 +182,12 @@ class VrActivity : ComponentActivity(), SceneHost {
     }
 
     override fun loadLayout(): String = repo.loadLayoutBlocking()
+
+    override fun saveWorkspace(slot: Int, text: String) {
+        lifecycleScope.launch(Dispatchers.IO) { repo.saveWorkspace(slot, text) }
+    }
+
+    override fun loadWorkspace(slot: Int): String = repo.loadWorkspaceBlocking(slot)
 
     override fun exit() = runOnUiThread { finish() }
 

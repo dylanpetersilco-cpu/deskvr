@@ -115,14 +115,17 @@ object SelfTest {
             if (s.pcHost.isBlank()) {
                 add("PC program", CheckStatus.WARN, "Not paired yet", "Start DeskVR-PC.exe on your PC, then tap \"Pair with PC\" and scan its QR code.")
             } else {
-                val api = PcApi({ s.pcEffectiveHost }, { s.pcPort }, { s.pcToken })
+                val api = PcApi({ s.pcEffectiveHost }, { s.pcPort }, { s.pcToken }, { s.pcCertPin })
                 try {
                     val info = api.fetchInfo()
                     add("PC program", CheckStatus.PASS, "Reached ${s.pcHost}:${s.pcPort}: ${info.monitors.size} monitor(s)" +
                         (if (info.windowsSupported) ", window sharing available" else "") + (if (info.video) ", H.264" else ", MJPEG only"))
                     add("PC mouse/keyboard control", CheckStatus.INFO, if (info.controlEnabled) "On" else "Off (default)")
+                    add("Encrypted link", if (s.pcCertPin.isEmpty()) CheckStatus.INFO else CheckStatus.PASS,
+                        "TLS, security check code ${com.deskvr.core.net.CertPin.checkCode(api.seenFingerprint)}" +
+                            if (s.pcCertPin.isEmpty()) " (will be remembered when VR starts)" else " (pinned)")
                 } catch (e: Exception) {
-                    add("PC program", CheckStatus.FAIL, "Can't reach ${s.pcHost}:${s.pcPort} (${e.message})",
+                    add("PC program", CheckStatus.FAIL, "Can't reach ${s.pcHost}:${s.pcPort} (${PcApi.explain(e)})",
                         "Make sure DeskVR-PC is running, both devices are on the same Wi-Fi, and Windows Firewall allows DeskVR-PC on Private networks.")
                 }
             }

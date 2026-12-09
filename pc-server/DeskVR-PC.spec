@@ -9,7 +9,7 @@ a = Analysis(
     datas=[("vdd/install_vdd.ps1", "vdd"), ("vdd/uninstall_vdd.ps1", "vdd"),
            ("vdd/uninstall_vdd.bat", "vdd"), ("deskvr.ico", ".")] + _vdd_zip,
     hiddenimports=["app", "vdd", "deskvr_common", "deskvr_capture", "deskvr_displays", "deskvr_pairing",
-                   "deskvr_usb", "deskvr_video", "deskvr_windows", "deskvr_apppage", "dxcam", "av", "numpy",
+                   "deskvr_usb", "deskvr_video", "deskvr_windows", "deskvr_apppage", "deskvr_tls", "dxcam", "av", "numpy",
                    "pystray._win32", "pynput.keyboard._win32", "pynput.mouse._win32",
                    ],
     excludes=["matplotlib", "pytest"],

@@ -7,9 +7,17 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import com.deskvr.core.net.CertPin
+import com.deskvr.core.net.ClockSync
 import org.json.JSONArray
 import org.json.JSONObject
+import java.security.SecureRandom
+import java.security.cert.CertificateException
+import java.security.cert.X509Certificate
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.HostnameVerifier
+import javax.net.ssl.SSLContext
+import javax.net.ssl.X509TrustManager
 
 data class PcMonitor(
     val index: Int, val width: Int, val height: Int, val left: Int, val top: Int, val primary: Boolean,
@@ -35,7 +43,17 @@ data class PcInfo(
     val video: Boolean = false,
     val windowsSupported: Boolean = false,
     val windows: List<PcWindow> = emptyList(),
+    /** Which displays the headset may change: "virtual" (default), "all" or "off". */
+    val displayChanges: String = "virtual",
+    /** Virtual Display Driver monitors on the PC (0 = not installed). */
+    val virtualCount: Int = 0,
 ) {
+    fun canChange(monitor: Int): Boolean = when (displayChanges) {
+        "all" -> true
+        "virtual" -> monitors.firstOrNull { it.index == monitor }?.virtual == true
+        else -> false
+    }
+
     /** Aspect ratio of a source id ("monitor:N", "window:H" or a bare monitor number), 16:9 if unknown. */
     fun aspectOf(source: String): Float {
         val id = normalizeSource(source)
@@ -68,10 +86,62 @@ data class PcInfo(
 /** A companion that answered "Find my PC". */
 data class FoundPc(val address: String, val port: Int, val pairingOpen: Boolean, val name: String)
 
-/** Client for the DeskVR PC companion (/pc-server). */
-class PcApi(private val host: () -> String, private val port: () -> Int, private val token: () -> String) {
+/**
+ * Client for the DeskVR PC companion (/pc-server). Everything goes over TLS (HTTPS and WSS) to the
+ * PC's own certificate, which is **pinned**: [pin] is its SHA-256 from the pairing QR code or from
+ * the first connection after pairing by code. With no pin yet, the first certificate seen is
+ * accepted and handed to [onPinLearned] to be saved (trust on first use); after that a different
+ * certificate is refused with [PinMismatch].
+ */
+class PcApi(
+    private val host: () -> String,
+    private val port: () -> Int,
+    private val token: () -> String,
+    private val pin: () -> String = { "" },
+    private val onPinLearned: (String) -> Unit = {},
+) {
+    /** Thrown (as the cause of an SSL error) when the PC presents a different certificate. */
+    class PinMismatch(msg: String) : CertificateException(msg)
+
+    /** Fingerprint learned this session before [onPinLearned]'s save shows up in [pin]. */
+    @Volatile var learnedPin: String = ""; private set
+
+    /** Fingerprint of the certificate the PC presented last (for the "security check code"). */
+    @Volatile var seenFingerprint: String = ""; private set
+
+    private fun effectivePin(): String = CertPin.normalize(pin()).ifEmpty { learnedPin }
+
+    private val trust = object : X509TrustManager {
+        override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) =
+            throw CertificateException("DeskVR does not accept client certificates")
+
+        override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
+            val leaf = chain?.firstOrNull() ?: throw CertificateException("PC sent no certificate")
+            val fp = CertPin.fingerprint(leaf.encoded)
+            seenFingerprint = fp
+            val expected = effectivePin()
+            if (expected.isEmpty()) {
+                learnedPin = fp
+                onPinLearned(fp)
+                return
+            }
+            if (!CertPin.matches(expected, fp)) throw PinMismatch(
+                "This PC's security key (${CertPin.checkCode(fp)}) is not the one you paired with " +
+                    "(${CertPin.checkCode(expected)}). Pair again from Settings > Pair with PC.")
+        }
+
+        override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+    }
+
+    /** The certificate was already checked against the pin; the address is an IP, so names don't apply. */
+    private val pinnedHost = HostnameVerifier { _, session ->
+        val leaf = session.peerCertificates.firstOrNull() as? X509Certificate
+        leaf != null && CertPin.matches(effectivePin(), CertPin.fingerprint(leaf.encoded))
+    }
 
     val client: OkHttpClient = OkHttpClient.Builder()
+        .sslSocketFactory(SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), SecureRandom()) }.socketFactory, trust)
+        .hostnameVerifier(pinnedHost)
         .addInterceptor(LanOnlyCleartextInterceptor(host))
         .connectTimeout(4, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS)
@@ -81,7 +151,7 @@ class PcApi(private val host: () -> String, private val port: () -> Int, private
     val configured: Boolean get() = host().isNotBlank()
 
     fun baseUrl(path: String): HttpUrl = HttpUrl.Builder()
-        .scheme("http").host(host().trim()).port(port()).addPathSegments(path.trimStart('/'))
+        .scheme("https").host(host().trim()).port(port()).addPathSegments(path.trimStart('/'))
         .addQueryParameter("token", token().trim())
         .build()
 
@@ -111,6 +181,7 @@ class PcApi(private val host: () -> String, private val port: () -> Int, private
         if (!configured) throw IllegalStateException("Set the PC address in Settings first.")
         client.newCall(Request.Builder().url(baseUrl("monitors")).build()).execute().use { r ->
             if (r.code == 401 || r.code == 403) throw IllegalStateException("The PC rejected the token. Check it in Settings.")
+            if (r.code == 426) throw IllegalStateException("The PC app needs updating to match this phone app.")
             if (!r.isSuccessful) throw IllegalStateException("PC companion answered ${r.code}")
             val json = JSONObject(r.body.string())
             val arr: JSONArray = json.getJSONArray("monitors")
@@ -125,7 +196,8 @@ class PcApi(private val host: () -> String, private val port: () -> Int, private
                 PcWindow(w.getString("id"), w.optString("title", "Window"), w.optInt("width"), w.optInt("height"))
             }
             return PcInfo(list, json.optBoolean("control_enabled", false), json.optInt("control_port", port() + 1),
-                json.optBoolean("video", false), json.optBoolean("windows_supported", false), windows)
+                json.optBoolean("video", false), json.optBoolean("windows_supported", false), windows,
+                json.optString("display_changes", "virtual"), json.optInt("virtual_count", 0))
         }
     }
 
@@ -135,25 +207,97 @@ class PcApi(private val host: () -> String, private val port: () -> Int, private
      */
     fun pair(code: String, device: String): String {
         if (!configured) throw IllegalStateException("Set the PC address first (or use Find my PC).")
-        val url = HttpUrl.Builder().scheme("http").host(host().trim()).port(port()).addPathSegment("pair")
+        val url = HttpUrl.Builder().scheme("https").host(host().trim()).port(port()).addPathSegment("pair")
             .addQueryParameter("code", code.trim()).addQueryParameter("device", device.take(40)).build()
         client.newCall(Request.Builder().url(url).build()).execute().use { r ->
             if (r.code == 403) throw IllegalStateException("Wrong or expired code. Press \"New pairing code\" on the PC and try again.")
+            if (r.code == 426) throw IllegalStateException("The PC app is older or newer than this phone app. Update both from the same DeskVR download.")
             if (!r.isSuccessful) throw IllegalStateException("PC companion answered ${r.code}")
             return JSONObject(r.body.string()).getString("token")
         }
     }
 
+    /**
+     * Blocking: changes a Windows display's mode. Exactly one of: [next] (next bigger resolution),
+     * [aspect] (the listed mode closest to that width/height, e.g. a freeform-resized screen), or [width]x[height].
+     * Returns the new "WxH" or throws with the PC's reason.
+     */
+    fun setDisplayMode(monitor: Int, next: Boolean = false, aspect: Float = 0f, width: Int = 0, height: Int = 0): String {
+        val b = baseUrl("display/set").newBuilder().addQueryParameter("monitor", monitor.toString())
+        when {
+            next -> b.addQueryParameter("next", "1")
+            aspect > 0f -> b.addQueryParameter("aspect", "%.4f".format(java.util.Locale.ROOT, aspect))
+            else -> b.addQueryParameter("w", width.toString()).addQueryParameter("h", height.toString())
+        }
+        client.newCall(Request.Builder().url(b.build()).build()).execute().use { r ->
+            val text = r.body.string()
+            if (!r.isSuccessful) throw IllegalStateException(text.ifBlank { "PC answered ${r.code}" })
+            val m = JSONObject(text).getJSONObject("mode")
+            return "${m.getInt("width")}x${m.getInt("height")}"
+        }
+    }
+
+    /** Blocking: asks the PC for [count] virtual monitors. The PC window asks the user, then Windows asks (UAC). */
+    fun requestVirtualCount(count: Int): String {
+        val url = baseUrl("display/count").newBuilder().addQueryParameter("n", count.toString()).build()
+        client.newCall(Request.Builder().url(url).build()).execute().use { r ->
+            val text = r.body.string()
+            if (!r.isSuccessful) throw IllegalStateException(text.ifBlank { "PC answered ${r.code}" })
+            return JSONObject(text).optString("message", "Confirm on your PC.")
+        }
+    }
+
     /** Opens the mouse/keyboard control WebSocket (only works if enabled in the PC's config). */
     fun openControl(controlPort: Int, listener: WebSocketListener): WebSocket {
-        val url = HttpUrl.Builder().scheme("http").host(host().trim()).port(controlPort)
+        val url = HttpUrl.Builder().scheme("https").host(host().trim()).port(controlPort)
             .addPathSegment("control").addQueryParameter("token", token().trim()).build()
-        val req = Request.Builder().url(url.toString().replaceFirst("http", "ws")).build()
+        // OkHttp takes wss:// as https:// for the handshake, so the same pinned TLS applies.
+        val req = Request.Builder().url(url.toString().replaceFirst("https", "wss")).build()
         return client.newWebSocket(req, listener)
+    }
+
+    /**
+     * Blocking: a few `/time` round trips to learn the PC clock offset, so a screen can tell how old
+     * each decoded frame is (capture on the PC to decoded on the phone). Returns false if the PC is
+     * too old to have /time.
+     */
+    /** PC clock offset shared by every screen of this PC (see [ensureClockSynced]). */
+    val clock = ClockSync()
+    @Volatile private var clockSyncedAtMs = 0L
+
+    /** Re-measures the PC clock offset at most once a minute (clocks drift slowly). */
+    fun ensureClockSynced() {
+        val now = System.currentTimeMillis()
+        if (now - clockSyncedAtMs < 60_000) return
+        clockSyncedAtMs = now
+        syncClock(clock)
+    }
+
+    fun syncClock(sync: ClockSync, rounds: Int = 5): Boolean {
+        var ok = false
+        repeat(rounds) {
+            val sent = System.currentTimeMillis() * 1000
+            try {
+                client.newCall(Request.Builder().url(baseUrl("time")).build()).execute().use { r ->
+                    val received = System.currentTimeMillis() * 1000
+                    if (!r.isSuccessful) return ok
+                    sync.add(ClockSync.Sample(sent, JSONObject(r.body.string()).getLong("now_us"), received))
+                    ok = true
+                }
+            } catch (e: Exception) { Log.w(TAG, "clock sync: ${e.message}"); return ok }
+        }
+        return ok
     }
 
     companion object {
         private const val TAG = "DeskVR-PC"
+
+        /** Friendly text for an exception, pointing at re-pairing when the PC's key changed. */
+        fun explain(e: Throwable): String {
+            var c: Throwable? = e
+            while (c != null) { if (c is PinMismatch) return c.message ?: "PC security key changed"; c = c.cause }
+            return e.message ?: e.javaClass.simpleName
+        }
 
         /**
          * Blocking: broadcasts "Find my PC" on the Wi-Fi network for [timeoutMs] and returns every
@@ -165,7 +309,12 @@ class PcApi(private val host: () -> String, private val port: () -> Int, private
                 sock.broadcast = true
                 sock.soTimeout = 250
                 val query = com.deskvr.core.net.PcDiscovery.FIND.toByteArray()
-                val targets = listOf("255.255.255.255")
+                // Every interface's own broadcast address too: with USB tethering the PC sits on the phone's
+                // tether network (rndis/ncm), which the 255.255.255.255 broadcast may not leave through.
+                val targets = (listOf("255.255.255.255") + try {
+                    java.net.NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback }
+                        .flatMap { it.interfaceAddresses }.mapNotNull { it.broadcast?.hostAddress }
+                } catch (_: Exception) { emptyList() }).distinct()
                 for (t in targets) {
                     try { sock.send(java.net.DatagramPacket(query, query.size, java.net.InetAddress.getByName(t), com.deskvr.core.net.PcDiscovery.PORT)) }
                     catch (e: Exception) { Log.w(TAG, "discovery send to $t failed: ${e.message}") }

@@ -68,6 +68,7 @@ time.sleep(1.0)
 
 server.Handler.cfg = common.Config(token="ci-token")
 server.Handler.pair = pairing.Pairing()
+server.Handler.identity = None  # plain HTTP on loopback for this check
 srv = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
 srv.daemon_threads = True
 threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -124,3 +125,27 @@ with mss.mss() as sct:
     print(f"Capture 1920x1080 median {times[15]:.1f} ms")
 assert ok, "a stream did not show its own display"
 print("VIRTUAL DISPLAYS OK: 3 independent Windows displays streamed at once")
+
+# Change a virtual display's mode the way the headset's "display" button does, then read it back.
+# Safe here: this is a throwaway runner, and only a virtual display is touched.
+import urllib.error  # noqa: E402
+
+server.Handler.cfg.display_changes = "virtual"
+vidx = virtual[0]
+before = json.load(urllib.request.urlopen(f"{base}/display/modes?token=ci-token&monitor={vidx}"))
+print(f"Display {vidx} modes before: current {before['current']}, {len(before['resolutions'])} sizes, changeable={before['changeable']}")
+try:
+    r = json.load(urllib.request.urlopen(f"{base}/display/set?token=ci-token&monitor={vidx}&next=1"))
+    time.sleep(2.0)
+    after = json.load(urllib.request.urlopen(f"{base}/display/modes?token=ci-token&monitor={vidx}"))
+    print(f"Display {vidx}: asked for {r['mode']}, Windows now reports {after['current']}")
+    changed = (after["current"]["width"], after["current"]["height"]) == (r["mode"]["width"], r["mode"]["height"])
+    print("DISPLAY MODE CHANGE " + ("OK" if changed else "NOT APPLIED"))
+    # Portrait: turn the same display 90 degrees, as the headset does for a portrait screen.
+    r2 = json.load(urllib.request.urlopen(f"{base}/display/set?token=ci-token&monitor={vidx}&aspect=0.5625"))
+    time.sleep(2.0)
+    after2 = json.load(urllib.request.urlopen(f"{base}/display/modes?token=ci-token&monitor={vidx}"))
+    print(f"Display {vidx}: asked for portrait {r2['mode']}, Windows now reports {after2['current']}")
+    print("PORTRAIT " + ("OK" if after2["current"]["height"] > after2["current"]["width"] else "NOT APPLIED"))
+except urllib.error.HTTPError as e:
+    print(f"Display mode change refused: {e.code} {e.read().decode(errors='replace')}")

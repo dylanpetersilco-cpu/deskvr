@@ -57,3 +57,17 @@ with mss.mss() as sct:
     t.sort()
     print(f"{cap.name} capture median {t[15]:.1f} ms")
 print("SMOKE OK")
+
+# Display modes the headset can switch between (read-only here: nothing is changed in CI).
+import ctypes  # noqa: E402
+
+import deskvr_modes as modes  # noqa: E402
+
+assert ctypes.sizeof(modes._devmode()) == 220, "DEVMODEW layout is wrong"
+for m in mons:
+    dev = m.get("device", "")
+    cur = modes.current_mode(dev) if dev else None
+    listed = modes.list_modes(dev) if dev else []
+    print(f"Display {dev or '?'}: current {cur}, {len(listed)} modes, sizes {modes.resolutions(listed)[:8]}")
+    if cur:
+        print("  next would be:", modes.next_mode(listed, cur[0]), " 21:9 would be:", modes.mode_for_aspect(listed, 21 / 9, cur[0]))

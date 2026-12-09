@@ -42,6 +42,7 @@ class SettingsRepository(private val context: Context) {
         val pcHost = stringPreferencesKey("pc_host")
         val pcPort = intPreferencesKey("pc_port")
         val pcToken = stringPreferencesKey("pc_token")
+        val pcPin = stringPreferencesKey("pc_cert_pin")
         val pcConn = stringPreferencesKey("pc_connection")
         val pcVideo = stringPreferencesKey("pc_video")
         val pcFps = intPreferencesKey("pc_fps")
@@ -108,6 +109,7 @@ class SettingsRepository(private val context: Context) {
             p[K.diag] = c.defaultDiagonalIn; p[K.aspect] = c.defaultAspect.name; p[K.dist] = c.defaultDistanceM
             p[K.resize] = c.resizeMode.name
             p[K.pcHost] = c.pcHost.trim(); p[K.pcPort] = c.pcPort; p[K.pcToken] = c.pcToken.trim()
+            p[K.pcPin] = c.pcCertPin
             p[K.pcConn] = c.pcConnection.name; p[K.pcVideo] = c.pcVideo.name; p[K.pcFps] = c.pcFps; p[K.pcKbps] = c.pcBitrateKbps
             p[K.gestureVersion] = GESTURE_VERSION
             p[K.handFps] = c.handTrackingFps
@@ -133,8 +135,16 @@ class SettingsRepository(private val context: Context) {
 
     fun saveBlocking(s: DeskVrSettings) = runBlocking { save(s) }
 
+    /** Stores only the PC certificate pin (learned on first connection), leaving other settings alone. */
+    suspend fun savePcCertPin(pin: String) { context.dataStore.edit { it[K.pcPin] = pin } }
+
     suspend fun saveLayout(text: String) { context.dataStore.edit { it[K.layout] = text } }
     fun loadLayoutBlocking(): String = runBlocking { context.dataStore.data.first()[K.layout] ?: "" }
+
+    /** Named workspaces (Layouts > Save 1-3): whole arrangements in the same text format as the auto-saved layout. */
+    private fun workspaceKey(slot: Int) = stringPreferencesKey("workspace_$slot")
+    suspend fun saveWorkspace(slot: Int, text: String) { context.dataStore.edit { it[workspaceKey(slot)] = text } }
+    fun loadWorkspaceBlocking(slot: Int): String = runBlocking { context.dataStore.data.first()[workspaceKey(slot)] ?: "" }
 
     private fun Preferences.toSettings(): DeskVrSettings {
         val d = DeskVrSettings()
@@ -160,6 +170,7 @@ class SettingsRepository(private val context: Context) {
             pcHost = this[K.pcHost] ?: d.pcHost,
             pcPort = this[K.pcPort] ?: d.pcPort,
             pcToken = this[K.pcToken] ?: d.pcToken,
+            pcCertPin = this[K.pcPin] ?: d.pcCertPin,
             pcConnection = enumOr(this[K.pcConn], d.pcConnection),
             pcVideo = enumOr(this[K.pcVideo], d.pcVideo),
             pcFps = this[K.pcFps] ?: d.pcFps,

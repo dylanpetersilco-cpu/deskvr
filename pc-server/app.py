@@ -132,7 +132,10 @@ class App:
         self._qr_img = ImageTk.PhotoImage(img)
         self.qr.configure(image=self._qr_img)
         self.addr.configure(text=f"Or use Find my PC in the headset and type the code {self.srv.pair.code} "
-                                 f"(valid 10 minutes). Address {self.srv.hosts[0]}  port {self.srv.cfg.port}.")
+                                 f"(valid 10 minutes). Address {self.srv.hosts[0]}  port {self.srv.cfg.port}.\n"
+                                 + (f"Encrypted link. Security check code: {self.srv.identity.check_code} "
+                                    "(the headset shows the same after pairing)." if self.srv.identity else
+                                    f"Encryption unavailable: {self.srv.tls_error}"))
         for w in self.mon_frame.winfo_children():
             w.destroy()
         self.mon_vars = {}
@@ -211,6 +214,25 @@ class App:
 
         threading.Thread(target=work, daemon=True).start()
 
+    def confirm_count_from_headset(self, n: int):
+        """The headset asked for [n] virtual monitors. Same confirmation as the button, then Windows UAC."""
+        self.show()
+        if not messagebox.askokcancel("DeskVR: request from the headset",
+                                      f"The headset asks for {n} virtual monitor(s).\n\n" + vdd.plan(n) + "\n\nApply now?",
+                                      icon="warning", default="cancel"):
+            return
+        self.srv.cfg.virtual_monitors = n
+        self.srv.save()
+
+        def work():
+            try:
+                msg = vdd.install(n, confirmed=True)
+            except Exception as e:  # noqa: BLE001 - shown to the user
+                msg = f"Not changed: {e}"
+            self.root.after(0, lambda: (self.status.configure(text=msg), self.refresh_static()))
+
+        threading.Thread(target=work, daemon=True).start()
+
     def remove_virtual(self):
         if not messagebox.askokcancel("DeskVR", "Remove the virtual monitors and their driver?"):
             return
@@ -268,6 +290,8 @@ class App:
 
 def run(srv) -> int:
     ui = App(srv)
+    # The headset may ask for more or fewer virtual monitors; this window asks you first.
+    server.Handler.count_request = lambda n: ui.root.after(0, lambda: ui.confirm_count_from_headset(n))
     if not srv.start():
         messagebox.showerror("DeskVR", srv.error or "Could not start.")
         return 2

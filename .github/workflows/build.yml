@@ -86,6 +86,7 @@ jobs:
           python -m pip install pytest -r pc-server/requirements.txt
           python -m pytest -q -s pc-server/tests
           python pc-server/tools/smoke_windows.py
+          python pc-server/tools/smoke_app_window.py
 
   virtual-displays-windows:
     # Installs the free Virtual Display Driver on a throwaway Windows runner and checks that three

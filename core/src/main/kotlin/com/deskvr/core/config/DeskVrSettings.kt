@@ -43,6 +43,8 @@ data class DeskVrSettings(
     val pcHost: String = "",
     val pcPort: Int = 8765,
     val pcToken: String = "",
+    /** SHA-256 of the PC's TLS certificate (hex). "" = learn it on the next connection (trust on first use). */
+    val pcCertPin: String = "",
     val pcConnection: PcConnection = PcConnection.WIFI,
     val pcVideo: PcVideoMode = PcVideoMode.AUTO,
     val pcFps: Int = 30,

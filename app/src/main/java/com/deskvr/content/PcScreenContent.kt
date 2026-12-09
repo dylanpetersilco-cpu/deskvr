@@ -1,5 +1,7 @@
 package com.deskvr.content
 
+import com.deskvr.core.interact.TouchPoint
+import com.deskvr.core.screens.ContentFit
 import android.view.KeyEvent
 import com.deskvr.core.config.PcVideoMode
 import com.deskvr.core.input.PcInput
@@ -52,6 +54,21 @@ class PcScreenContent(
         else PcMirrorContent(api, source, fps, title)
 
     override val texture get() = active.texture
+    override val contentAspect: Float? get() = active.contentAspect
+    @Volatile private var panelAspect = 0f
+    override fun setPanelAspect(aspect: Float) { panelAspect = aspect }
+
+    /** Panel point -> Windows point on a letterboxed picture; null on the bars (clamped instead when [clamp]). */
+    private fun fit(u: Float, v: Float, clamp: Boolean): Pair<Float, Float>? {
+        val ca = contentAspect ?: return u to v
+        if (panelAspect <= 0f) return u to v
+        ContentFit.toContent(u, v, panelAspect, ca)?.let { return it }
+        if (!clamp) return null
+        val (sx, sy) = ContentFit.scale(panelAspect, ca)
+        return (((u - 0.5f) / sx + 0.5f).coerceIn(0f, 1f)) to (((v - 0.5f) / sy + 0.5f).coerceIn(0f, 1f))
+    }
+
+    private fun fit(p: TouchPoint, clamp: Boolean): TouchPoint? = fit(p.u, p.v, clamp)?.let { TouchPoint(it.first, it.second) }
     override val topRowFirst get() = active.topRowFirst
     override val acceptsText get() = control != null
 
@@ -87,8 +104,9 @@ class PcScreenContent(
         }
     }
 
-    override fun pointer(action: PointerAction, u: Float, v: Float) {
+    override fun pointer(action: PointerAction, u0: Float, v0: Float) {
         val c = control ?: return
+        val (u, v) = fit(u0, v0, clamp = action != PointerAction.DOWN) ?: return
         when (action) {
             PointerAction.DOWN -> c.down(u, v)
             PointerAction.MOVE -> c.move(u, v)
@@ -98,6 +116,18 @@ class PcScreenContent(
 
     /** 0 = none, 1 = scrolling (plain drag), 2 = mouse drag (drag after a long press). */
     private var dragMode = 0
+
+    /** Left button held down by a long-press drag (so it can be carried onto another display). */
+    val isMouseDragging get() = dragMode == 2 && control != null && windowHandle == null
+
+    /**
+     * Set by the scene while a mouse drag from this screen is over ANOTHER Windows display's screen:
+     * (display number, u, v). Moves and the release then go to that display, so Windows drags across.
+     */
+    @Volatile var crossTarget: Triple<Int, Float, Float>? = null
+
+    /** Panel uv (as hit) -> Windows uv on this display's picture, or null on letterbox bars. */
+    fun toWindowsUv(u: Float, v: Float): Pair<Float, Float>? = fit(u, v, clamp = false)
     private var lastU = 0f; private var lastV = 0f
 
     /**
@@ -105,25 +135,48 @@ class PcScreenContent(
      * hold = right click, drag = scroll wheel (drag up to scroll down, like a touchscreen), hold then
      * drag = left-button drag (select text, move windows). A hesitant release cancels a drag.
      */
-    override fun touch(ev: TouchEvent) {
+    override fun touch(ev0: TouchEvent) {
         val c = control ?: return
+        // Letterboxed picture: a press on the bars does nothing; drags that leave the picture stick to its edge.
+        val ev = when (ev0) {
+            is TouchEvent.Down -> TouchEvent.Down(fit(ev0.at, false) ?: return)
+            is TouchEvent.Click -> TouchEvent.Click(fit(ev0.at, false) ?: return)
+            is TouchEvent.LongPress -> TouchEvent.LongPress(fit(ev0.at, false) ?: return)
+            is TouchEvent.LongPressEnd -> TouchEvent.LongPressEnd(fit(ev0.at, true)!!)
+            is TouchEvent.DragStart -> TouchEvent.DragStart(fit(ev0.from, true)!!, ev0.afterLongPress)
+            is TouchEvent.DragMove -> TouchEvent.DragMove(fit(ev0.at, true)!!)
+            is TouchEvent.DragEnd -> TouchEvent.DragEnd(fit(ev0.at, true)!!)
+            TouchEvent.Cancel -> ev0
+        }
         when (ev) {
             is TouchEvent.Down -> c.move(ev.at.u, ev.at.v)
             is TouchEvent.Click -> c.click(ev.at.u, ev.at.v, PcInput.Button.LEFT)
             is TouchEvent.LongPress -> c.click(ev.at.u, ev.at.v, PcInput.Button.RIGHT)
             is TouchEvent.DragStart -> if (ev.afterLongPress) { dragMode = 2; c.down(ev.from.u, ev.from.v) } else { dragMode = 1; scroll.reset(); lastU = ev.from.u; lastV = ev.from.v }
             is TouchEvent.DragMove -> when (dragMode) {
-                2 -> c.move(ev.at.u, ev.at.v)
+                2 -> crossTarget?.let { (m, u, v) -> c.moveOn(m, u, v) } ?: c.move(ev.at.u, ev.at.v)
                 1 -> { scrollDrag(ev.at.u, ev.at.v, ev.at.u - lastU, ev.at.v - lastV); lastU = ev.at.u; lastV = ev.at.v }
                 else -> Unit
             }
-            is TouchEvent.DragEnd -> { if (dragMode == 2) c.up(ev.at.u, ev.at.v); dragMode = 0; endScroll() }
-            TouchEvent.Cancel -> { if (dragMode == 2) c.up(0.5f, 0.5f); dragMode = 0; endScroll() }
+            is TouchEvent.DragEnd -> {
+                if (dragMode == 2) crossTarget?.let { (m, u, v) -> c.upOn(m, u, v) } ?: c.up(ev.at.u, ev.at.v)
+                dragMode = 0; crossTarget = null; endScroll()
+            }
+            TouchEvent.Cancel -> {
+                if (dragMode == 2) crossTarget?.let { (m, u, v) -> c.upOn(m, u, v) } ?: c.up(0.5f, 0.5f)
+                dragMode = 0; crossTarget = null; endScroll()
+            }
             is TouchEvent.LongPressEnd -> Unit
         }
     }
 
-    override fun rightClick(u: Float, v: Float) { control?.click(u, v, PcInput.Button.RIGHT) }
+    /** Called when the headset's focus moves to this screen: Windows keyboard focus follows. */
+    fun focusOnPc() { control?.focusDisplay() }
+
+    override fun rightClick(u: Float, v: Float) {
+        val (fu, fv) = fit(u, v, clamp = false) ?: return
+        control?.click(fu, fv, PcInput.Button.RIGHT)
+    }
 
     override fun scrollDrag(u: Float, v: Float, du: Float, dv: Float) {
         val c = control ?: return
