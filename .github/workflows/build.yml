@@ -64,3 +64,23 @@ jobs:
           python -m pip install pytest -r pc-server/requirements.txt
           python -m pytest -q -s pc-server/tests
           python pc-server/tools/smoke_windows.py
+
+  virtual-displays-windows:
+    # Installs the free Virtual Display Driver on a throwaway Windows runner and checks that three
+    # virtual monitors become three independent H.264 streams. Informational: a runner without
+    # display-driver support must not block the build.
+    runs-on: windows-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Virtual Display Driver with 3 monitors
+        shell: pwsh
+        run: pc-server/tools/ci_install_vdd.ps1 -Count 3
+      - name: Stream the 3 virtual displays
+        shell: pwsh
+        run: |
+          python -m pip install -r pc-server/requirements.txt
+          python pc-server/tools/verify_virtual_displays.py
