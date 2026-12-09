@@ -99,12 +99,13 @@ fun PairScreen(
                         val api = PcApi({ h }, { port }, { "" }, { fingerprint })
                         return api.pair(code, device) to fingerprint.ifEmpty { api.learnedPin }
                     }
-                    // Wi-Fi first. Many school and office networks stop devices reaching each other; then try the
-                    // USB cable (the PC forwards 127.0.0.1 through adb). The QR fingerprint still pins the same PC.
-                    var usb = false
-                    val (token, pin) = try { tryPair(host) } catch (wifi: Exception) {
-                        if (host == USB_HOST) throw wifi
-                        try { tryPair(USB_HOST).also { usb = true } } catch (_: Exception) { throw wifi }
+                    // USB cable first (the PC forwards 127.0.0.1 through adb): it works on school and office networks
+                    // that stop devices reaching each other, and it is faster. Wi-Fi only if no cable answers.
+                    // The QR fingerprint still pins the same PC either way.
+                    var usb = true
+                    val (token, pin) = try { tryPair(USB_HOST) } catch (cable: Exception) {
+                        if (host == USB_HOST || host.isBlank()) throw cable
+                        try { tryPair(host).also { usb = false } } catch (wifi: Exception) { throw wifi }
                     }
                     val cur = repo.settings.first()
                     repo.save(cur.copy(pcHost = host, pcPort = port, pcToken = token, pcCertPin = pin,
@@ -116,8 +117,9 @@ fun PairScreen(
                         ". Security check code ${CertPin.checkCode(pin)}" +
                         (if (fingerprint.isNotEmpty()) " (verified from the QR code)." else ": the PC window should show the same.")
                 } catch (e: Exception) {
-                    "Couldn't pair with $label: ${PcApi.explain(e)}. Is DeskVR running on the PC, and are both on the same Wi-Fi? " +
-                        "On school or work Wi-Fi, plug the phone into the PC with USB debugging on and scan again."
+                    "Couldn't pair with $label: ${PcApi.explain(e)}. Is DeskVR running on the PC? Plug the phone into the PC with " +
+                        "a USB-C cable (USB debugging on, and allow this computer on the phone), then scan again. " +
+                        "Wi-Fi is only tried when no cable answers."
                 }
             }
             status = msg

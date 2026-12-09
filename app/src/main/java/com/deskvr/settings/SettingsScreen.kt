@@ -292,7 +292,7 @@ private fun PcSetup(cur: DeskVrSettings, deviceModel: String, update: (DeskVrSet
         PcApi({ cur.pcEffectiveHost }, { cur.pcPort }, { cur.pcToken }, { cur.pcCertPin }) { learnedPin = it }
     }
 
-    ChoiceRow("Connection", listOf("Wi-Fi" to PcConnection.WIFI, "USB cable" to PcConnection.USB), cur.pcConnection) {
+    ChoiceRow("Connection", listOf("USB-C cable" to PcConnection.USB, "Wi-Fi" to PcConnection.WIFI), cur.pcConnection) {
         update(cur.copy(pcConnection = it)); message = ""
     }
     if (cur.pcConnection == PcConnection.USB) {

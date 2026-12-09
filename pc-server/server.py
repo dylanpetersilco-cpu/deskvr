@@ -44,10 +44,15 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
+import numpy as np
+
 import deskvr_apppage as apppage
 import deskvr_capture as capture
 import deskvr_common as common
+import deskvr_cursor as cursor
 import deskvr_displays as displays
+import deskvr_hands as hands
+import deskvr_headset as headset
 import deskvr_modes as modes
 import deskvr_pairing as pairing
 import deskvr_tls as tls
@@ -121,6 +126,10 @@ def list_monitors() -> list[dict]:
         return displays.match_names(mons, displays.windows_displays())
     except Exception:
         return mons
+
+
+# PC keyboard shortcuts waiting for the headset (GET /events).
+EVENTS = headset.EventBus()
 
 
 class Stats:
@@ -224,6 +233,33 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"streams": Stats.snapshot()})
         if url.path == "/time":
             return self._json({"now_us": video.now_us()})
+        if url.path == "/events":
+            # Long poll: PC keyboard shortcuts for the headset (works over the USB cable too).
+            try:
+                after = int((q.get("after") or ["-1"])[0])
+            except ValueError:
+                after = -1
+            seq, events = EVENTS.after(after, timeout=20.0)
+            return self._json({"seq": seq, "events": events})
+        if url.path == "/pointer/to":
+            # Keyboard-and-mouse mode: you looked at another screen, so the mouse pointer goes there
+            # (unless it is already on it) and that display's top window takes the keyboard.
+            mon = self._monitor(q)
+            if mon is None:
+                return self._deny(404, "no such display")
+            moved = headset.pointer_to_display(mon, cursor.cursor_position(), headset.set_pointer)
+            if moved:
+                hwnd = capture_windows.top_window_at(*headset.display_center(mon))
+                if hwnd:
+                    capture_windows.focus(hwnd)
+            return self._json({"moved": moved})
+        if url.path == "/open":
+            # A web page the headset asked for opens in this PC's browser, on that display: the PC does the work.
+            mon = self._monitor(q)
+            target = headset.safe_web_url((q.get("url") or [""])[0])
+            if mon is None or target is None:
+                return self._deny(400, "need a display and an http(s) address")
+            return self._json({"message": headset.open_on_display(target, mon, capture_windows)})
         if url.path == "/display/modes":
             return self._display_modes(q)
         if url.path == "/display/set":
@@ -356,6 +392,7 @@ class Handler(BaseHTTPRequestHandler):
                 if why:
                     print(f"  display {index}: {why}; using GDI capture")
                 frame_time = 1.0 / fps
+                pointer = cursor.PointerOverlay(mon, enabled=self.cfg.draw_pointer)
                 n, cap_ms, enc_ms, sent, skipped = 0, 0.0, 0.0, 0, 0
                 t_report = time.perf_counter()
                 last_frame, last_sent, last_captured_us = None, 0.0, 0
@@ -364,8 +401,12 @@ class Handler(BaseHTTPRequestHandler):
                         t0 = time.perf_counter()
                         captured_us = video.now_us()  # stamped at capture: the headset measures glass-to-glass from it
                         bgra = cap.grab()
+                        moved = pointer.poll()
                         t1 = time.perf_counter()
-                        if bgra is None:
+                        if bgra is None and moved and last_frame is not None:
+                            # Only the mouse pointer moved (Windows draws it outside the captured image).
+                            bgra = last_frame
+                        elif bgra is None:
                             # DXGI: nothing changed on this display. Send nothing, except a repeat
                             # once a second so the headset knows the link is alive.
                             if last_frame is None or t1 - last_sent < 1.0:
@@ -376,7 +417,7 @@ class Handler(BaseHTTPRequestHandler):
                                 captured_us = last_captured_us
                         if bgra is not None:
                             last_frame, last_captured_us = bgra, captured_us
-                            packets = enc.encode(bgra)
+                            packets = enc.encode(pointer.apply(bgra))
                             t2 = time.perf_counter()
                             pts = captured_us
                             for flags, data in packets:
@@ -437,10 +478,13 @@ class Handler(BaseHTTPRequestHandler):
                 if index < 1 or index >= len(monitors):
                     index = 1
                 mon = monitors[index]
+                pointer = cursor.PointerOverlay(mon, enabled=self.cfg.draw_pointer)
                 while True:
                     t0 = time.perf_counter()
                     shot = sct.grab(mon)
-                    img = Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
+                    pointer.poll()
+                    frame = pointer.apply(np.frombuffer(shot.bgra, dtype=np.uint8).reshape(shot.height, shot.width, 4))
+                    img = Image.frombytes("RGB", shot.size, frame.tobytes(), "raw", "BGRX")
                     tw, th = common.fit_size(img.width, img.height, w, h)
                     if (tw, th) != img.size:
                         img = img.resize((tw, th), Image.LANCZOS)
@@ -562,9 +606,56 @@ class DeskVrHTTPServer(ThreadingHTTPServer):
 
 # ---------------------------------------------------------------- optional control
 
-def run_control_server(cfg: common.Config, host, ssl_context: ssl.SSLContext | None = None) -> None:
-    """Mouse/keyboard from VR. Only started when allow_control is true in config.json."""
+def run_ws_server(cfg: common.Config, host, ssl_context: ssl.SSLContext | None = None,
+                  hand_service: hands.HandService | None = None) -> None:
+    """WebSocket server on control_port, always running:
+    /hands   hand tracking on this PC (pictures in, hand points out),
+    /control mouse/keyboard from VR, refused unless allow_control is true in config.json."""
     import websockets
+
+    control_handler = make_control_handler(cfg) if cfg.allow_control else None
+
+    async def handler(ws):
+        try:
+            path = ws.request.path  # websockets >= 13
+            addr = ws.remote_address[0]
+        except AttributeError:
+            path, addr = getattr(ws, "path", ""), ws.remote_address[0]
+        url = urlparse(path)
+        q = parse_qs(url.query)
+        if not common.is_private_client(addr) or not common.token_ok(cfg.token, (q.get("token") or [None])[0]):
+            await ws.close(code=4001, reason="unauthorized")
+            return
+        if url.path == "/hands":
+            if hand_service is None:
+                await ws.close(code=4004, reason="hand tracking not on this PC")
+                return
+            print(f"Hand tracking for {addr}: started")
+            try:
+                await hands.serve_connection(ws, hand_service)
+            finally:
+                print(f"Hand tracking for {addr}: stopped")
+            return
+        if control_handler is None:
+            await ws.close(code=4003, reason="mouse and keyboard control is off on this PC")
+            return
+        await control_handler(ws, addr)
+
+    async def main():
+        try:
+            from websockets.asyncio.server import serve
+        except ImportError:  # older websockets
+            serve = websockets.serve
+        hosts = host if isinstance(host, list) else [host]
+        # Hand pictures are small (about 15 KB); 1 MB leaves room without letting anyone flood memory.
+        async with serve(handler, hosts, cfg.control_port, ssl=ssl_context, max_size=1 << 20):
+            await asyncio.Future()
+
+    asyncio.run(main())
+
+
+def make_control_handler(cfg: common.Config):
+    """Mouse/keyboard from VR (only when allow_control is true in config.json)."""
     from pynput.keyboard import Controller as Keyboard, Key
     from pynput.mouse import Button, Controller as Mouse
 
@@ -580,16 +671,7 @@ def run_control_server(cfg: common.Config, host, ssl_context: ssl.SSLContext | N
             state["monitors"], state["at"] = list_monitors(), time.monotonic()
         return state["monitors"]
 
-    async def handler(ws):
-        try:
-            path = ws.request.path  # websockets >= 13
-            addr = ws.remote_address[0]
-        except AttributeError:
-            path, addr = getattr(ws, "path", ""), ws.remote_address[0]
-        q = parse_qs(urlparse(path).query)
-        if not common.is_private_client(addr) or not common.token_ok(cfg.token, (q.get("token") or [None])[0]):
-            await ws.close(code=4001, reason="unauthorized")
-            return
+    async def handler(ws, addr):
         print(f"Control connected from {addr}")
         async for raw in ws:
             try:
@@ -652,16 +734,7 @@ def run_control_server(cfg: common.Config, host, ssl_context: ssl.SSLContext | N
             except Exception as e:  # never crash on bad input
                 print("control message ignored:", e)
 
-    async def main():
-        try:
-            from websockets.asyncio.server import serve
-        except ImportError:  # older websockets
-            serve = websockets.serve
-        hosts = host if isinstance(host, list) else [host]
-        async with serve(handler, hosts, cfg.control_port, ssl=ssl_context):
-            await asyncio.Future()
-
-    asyncio.run(main())
+    return handler
 
 
 def private_ipv4_addresses() -> list[str]:
@@ -725,6 +798,8 @@ class Services:
         self.hosts = bind_hosts(cfg)
         self.stop_event = threading.Event()
         self.servers: list[ThreadingHTTPServer] = []
+        self.usb: usb.UsbLink | None = None
+        self.hand_service: hands.HandService | None = None
         self.error: str | None = None
         Handler.cfg = cfg
         Handler.pair = pairing.Pairing()
@@ -762,10 +837,15 @@ class Services:
     def start(self) -> bool:
         cfg = self.cfg
         threading.Thread(target=run_discovery, args=(cfg, self.stop_event), daemon=True).start()
-        usb.UsbLink([cfg.port, cfg.control_port]).start()
+        self.usb = usb.UsbLink([cfg.port, cfg.control_port])
+        self.usb.start()
         ctx = Handler.identity.server_context() if Handler.identity else None
-        if cfg.allow_control:
-            threading.Thread(target=run_control_server, args=(cfg, self.hosts, ctx), daemon=True).start()
+        self.hand_service = hands.HandService(APP_DIR, enabled=cfg.hands_on_pc)
+        # Check (and fetch the model) early, so the first headset doesn't wait for it.
+        threading.Thread(target=self.hand_service.available, daemon=True).start()
+        threading.Thread(target=run_ws_server, args=(cfg, self.hosts, ctx, self.hand_service), daemon=True).start()
+        if cfg.headset_shortcuts:
+            headset.ShortcutListener(EVENTS).start()
         for h in self.hosts:
             try:
                 srv = DeskVrHTTPServer((h, cfg.port), Handler)

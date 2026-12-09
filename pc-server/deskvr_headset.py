@@ -1,0 +1,180 @@
+"""PC -> headset: shortcuts on the PC keyboard that act in the headset, and helpers for
+keyboard-and-mouse mode (move the pointer to the screen you look at, open a web page on a display).
+
+Shortcuts (hold Ctrl + Alt + Shift). Ctrl+Alt+arrow alone is avoided on purpose: Intel graphics
+drivers use it to rotate the screen.
+  arrows          move the screen you look at (left/right/up/down)
+  Page Up / Down  bring it nearer / push it further
+  + / -           make it bigger / smaller
+  Enter           select what you look at (a button, a menu item, a screen)
+  R               recentre everything in front of you
+  M               open or close the menu (dock)
+  H               hand tracking on/off
+
+The headset fetches these with a long poll on GET /events (so they work over the USB cable too).
+"""
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import threading
+import time
+from collections import deque
+
+# Windows virtual-key codes -> command.
+VK_COMMANDS = {
+    0x25: "move_left", 0x27: "move_right", 0x26: "move_up", 0x28: "move_down",
+    0x21: "nearer", 0x22: "further",
+    0xBB: "bigger", 0x6B: "bigger",      # '=/+' key and numpad +
+    0xBD: "smaller", 0x6D: "smaller",    # '-' key and numpad -
+    0x0D: "select",
+    0x52: "recenter",                    # R
+    0x4D: "menu",                        # M
+    0x48: "toggle_hands",                # H
+}
+COMMANDS = sorted(set(VK_COMMANDS.values()))
+
+
+def command_for(vk: int | None, ctrl: bool, alt: bool, shift: bool, win: bool = False) -> str | None:
+    """The headset command for a key press, or None. Only Ctrl+Alt+Shift (without Win) counts."""
+    if vk is None or not (ctrl and alt and shift) or win:
+        return None
+    return VK_COMMANDS.get(vk)
+
+
+class EventBus:
+    """Numbered events for the headset. Keeps the last 64; a poll returns everything after `after`."""
+
+    def __init__(self, keep: int = 64):
+        self._events: deque[tuple[int, dict]] = deque(maxlen=keep)
+        self._seq = 0
+        self._cond = threading.Condition()
+
+    @property
+    def seq(self) -> int:
+        return self._seq
+
+    def post(self, event: dict) -> int:
+        with self._cond:
+            self._seq += 1
+            self._events.append((self._seq, dict(event, seq=self._seq, at=time.time())))
+            self._cond.notify_all()
+            return self._seq
+
+    def after(self, after: int, timeout: float = 0.0) -> tuple[int, list[dict]]:
+        """(latest seq, events newer than `after`), waiting up to `timeout` s for one to arrive.
+        A headset that is new (after < 0) or far behind gets only the latest seq, never old keys."""
+        deadline = time.monotonic() + timeout
+        with self._cond:
+            while True:
+                if after < 0:
+                    return self._seq, []
+                new = [e for s, e in self._events if s > after]
+                if new or timeout <= 0:
+                    return self._seq, new
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    return self._seq, []
+                self._cond.wait(left)
+
+
+class ShortcutListener:
+    """Watches this PC's keyboard for the Ctrl+Alt+Shift shortcuts (pynput, LGPL, already used for input)."""
+
+    def __init__(self, bus: EventBus, log=print):
+        self.bus, self.log = bus, log
+        self._down: set[str] = set()
+        self._listener = None
+
+    def start(self) -> bool:
+        try:
+            from pynput import keyboard
+        except Exception as e:  # noqa: BLE001
+            self.log(f"Headset shortcuts unavailable: {e}")
+            return False
+        K = keyboard.Key
+        mods = {K.ctrl: "ctrl", K.ctrl_l: "ctrl", K.ctrl_r: "ctrl", K.alt: "alt", K.alt_l: "alt", K.alt_r: "alt",
+                K.alt_gr: "alt", K.shift: "shift", K.shift_l: "shift", K.shift_r: "shift",
+                K.cmd: "win", K.cmd_l: "win", K.cmd_r: "win"}
+
+        def vk_of(key):
+            v = getattr(key, "vk", None)
+            if v is None and getattr(key, "value", None) is not None:
+                v = getattr(key.value, "vk", None)
+            return v
+
+        def on_press(key):
+            m = mods.get(key)
+            if m:
+                self._down.add(m)
+                return
+            cmd = command_for(vk_of(key), "ctrl" in self._down, "alt" in self._down, "shift" in self._down,
+                              "win" in self._down)
+            if cmd:
+                self.bus.post({"type": "command", "command": cmd})
+
+        def on_release(key):
+            m = mods.get(key)
+            if m:
+                self._down.discard(m)
+
+        try:
+            self._listener = keyboard.Listener(on_press=on_press, on_release=on_release)
+            self._listener.daemon = True
+            self._listener.start()
+            return True
+        except Exception as e:  # noqa: BLE001
+            self.log(f"Headset shortcuts unavailable: {e}")
+            return False
+
+
+def display_center(mon: dict) -> tuple[int, int]:
+    return mon["left"] + mon["width"] // 2, mon["top"] + mon["height"] // 2
+
+
+def pointer_to_display(mon: dict, current: tuple[int, int] | None, move) -> bool:
+    """Puts the mouse pointer in the middle of display `mon` unless it is already on it.
+    `move(x, y)` sets the pointer. Returns True when it moved."""
+    if current is not None:
+        x, y = current
+        if mon["left"] <= x < mon["left"] + mon["width"] and mon["top"] <= y < mon["top"] + mon["height"]:
+            return False
+    move(*display_center(mon))
+    return True
+
+
+def set_pointer(x: int, y: int) -> None:
+    if sys.platform == "win32":
+        import ctypes
+        ctypes.windll.user32.SetCursorPos(int(x), int(y))
+
+
+def safe_web_url(url: str) -> str | None:
+    """Only plain web addresses may be opened from the headset (never files or programs)."""
+    from urllib.parse import urlparse
+    u = (url or "").strip()
+    p = urlparse(u)
+    if p.scheme not in ("http", "https") or not p.netloc or len(u) > 2000 or any(c in u for c in "\r\n\"'<>` "):
+        return None
+    return u
+
+
+def open_on_display(url: str, mon: dict, windows_mod, wait_s: float = 6.0, log=print) -> str:
+    """Opens `url` in the PC's default browser and moves the new browser window onto display `mon`,
+    maximised there. Returns a short result for the headset."""
+    before = windows_mod.foreground_window() if hasattr(windows_mod, "foreground_window") else None
+    if sys.platform == "win32":
+        os.startfile(url)  # noqa: S606  (default browser; url checked by safe_web_url)
+    else:
+        subprocess.Popen(["xdg-open", url])  # noqa: S603,S607  dev machines only
+    deadline = time.monotonic() + wait_s
+    while time.monotonic() < deadline:
+        time.sleep(0.25)
+        fg = windows_mod.foreground_window() if hasattr(windows_mod, "foreground_window") else None
+        if fg and fg != before:
+            time.sleep(0.4)  # let the browser finish creating its window
+            if windows_mod.move_to_display(fg, mon):
+                return "Opened on the PC"
+            break
+    return "Opened on the PC (move the browser window onto this screen if it opened elsewhere)"

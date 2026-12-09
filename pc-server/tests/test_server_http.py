@@ -184,3 +184,68 @@ def test_windowed_exe_without_console_still_answers(tmp_path, monkeypatch):
         srv.server_close()
         sys.stderr.flush()
     assert "/health" in log.read_text(encoding="utf-8")
+
+
+def _first_gray_frame(base, idx=1):
+    import struct
+
+    import av
+    r = urllib.request.urlopen(f"{base}/video?token=tok123&monitor={idx}&w=640&h=360&fps=30", timeout=10)
+    buf = r.read(16)
+    for _ in range(3):
+        head = r.read(16)
+        buf += head + r.read(struct.unpack(">I", head[:4])[0])
+    r.close()
+    _, frames = v.parse_stream(buf)
+    dec = av.CodecContext.create("h264", "r")
+    img = None
+    for _, _, payload in frames:
+        for pkt in dec.parse(payload):
+            for fr in dec.decode(pkt):
+                img = fr.to_ndarray(format="gray")
+    return img
+
+
+def test_mouse_pointer_is_drawn_into_the_video(running, monkeypatch):
+    """Capture leaves the Windows pointer out; the PC draws it so keyboard-and-mouse users can see it."""
+    pytest.importorskip("av")
+    base, _ = running
+    # The pointer sits at (200, 100) on display 1 (desktop coordinates of display 1 start at 0,0).
+    monkeypatch.setattr(server.cursor, "cursor_position", lambda: (200, 100))
+    img = _first_gray_frame(base, 1)
+    assert img is not None
+    # Inside the white arrow, just below-right of the tip, the picture is bright; elsewhere it is the grey 40.
+    assert img[100 + 8, 200 + 3] > 180
+    assert abs(float(img[300, 500]) - 40) < 15
+
+
+def test_events_long_poll_delivers_pc_shortcuts(running):
+    base, _ = running
+    seq = json.load(urllib.request.urlopen(f"{base}/events?token=tok123&after=-1", timeout=30))["seq"]
+    threading.Timer(0.3, lambda: server.EVENTS.post({"type": "command", "command": "bigger"})).start()
+    data = json.load(urllib.request.urlopen(f"{base}/events?token=tok123&after={seq}", timeout=30))
+    assert [e["command"] for e in data["events"]] == ["bigger"]
+    assert data["seq"] == seq + 1
+
+
+def test_open_accepts_only_web_addresses(running, monkeypatch):
+    base, _ = running
+    opened = []
+    monkeypatch.setattr(server.headset, "open_on_display", lambda url, mon, w: opened.append(url) or "Opened on the PC")
+    with pytest.raises(urllib.error.HTTPError) as e:
+        urllib.request.urlopen(f"{base}/open?token=tok123&monitor=1&url=file:///C:/Windows/System32/cmd.exe")
+    assert e.value.code == 400 and not opened
+    r = json.load(urllib.request.urlopen(f"{base}/open?token=tok123&monitor=1&url=https%3A%2F%2Fm.youtube.com%2F"))
+    assert r["message"] == "Opened on the PC" and opened == ["https://m.youtube.com/"]
+
+
+def test_pointer_follows_gaze_moves_only_when_on_another_display(running, monkeypatch):
+    base, _ = running
+    mons = [{"left": 0, "top": 0, "width": 1920, "height": 1080}, {"left": 1920, "top": 0, "width": 1920, "height": 1080}]
+    monkeypatch.setattr(server, "list_monitors", lambda: mons)
+    moved_to = []
+    monkeypatch.setattr(server.headset, "set_pointer", lambda x, y: moved_to.append((x, y)))
+    monkeypatch.setattr(server.cursor, "cursor_position", lambda: (100, 100))
+    assert json.load(urllib.request.urlopen(f"{base}/pointer/to?token=tok123&monitor=1"))["moved"] is False
+    assert json.load(urllib.request.urlopen(f"{base}/pointer/to?token=tok123&monitor=2"))["moved"] is True
+    assert moved_to == [(1920 + 960, 540)]
