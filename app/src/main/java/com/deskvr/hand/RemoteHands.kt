@@ -16,8 +16,8 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Hand tracking on the PC (the phone stays a thin client): each camera picture is shrunk to
- * [MAX_SIDE] px, sent as a JPEG over the encrypted link, and the PC answers with the 21 points of each
+ * Hand tracking on the PC (the phone stays a thin client): each camera picture (at most [MAX_SIDE] px)
+ * is sent as a JPEG over the encrypted link, and the PC answers with the 21 points of each
  * hand in that picture's own 0..1 coordinates. The phone then treats them exactly like its own results.
  *
  * Never blocks the camera thread: at most [MAX_IN_FLIGHT] pictures are on their way; newer ones are
@@ -135,9 +135,12 @@ class RemoteHands(private val api: PcApi, private val controlPort: () -> Int) {
 
     companion object {
         private const val TAG = "DeskVR-PcHands"
-        /** Longest side of the picture sent to the PC (the hand model works on a 224 px crop of it). */
-        const val MAX_SIDE = 480
-        const val JPEG_QUALITY = 75
+        /**
+         * Longest side of the picture sent to the PC: the camera's own 640 x 480, not shrunk, so the
+         * PC's 224 px hand crop is as sharp as on the phone (about 35 KB a picture, ~1 MB/s at 30 fps).
+         */
+        const val MAX_SIDE = 640
+        const val JPEG_QUALITY = 80
         const val MAX_IN_FLIGHT = 2
         const val CONNECT_GRACE_MS = 3000L
         const val STALL_MS = 1000L

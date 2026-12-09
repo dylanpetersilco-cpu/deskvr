@@ -17,8 +17,10 @@ import androidx.lifecycle.lifecycleScope
 import com.deskvr.camera.CameraController
 import com.deskvr.camera.Passthrough
 import com.deskvr.core.config.DeskVrSettings
+import com.deskvr.core.config.HandCompute
 import com.deskvr.feedback.Feedback
 import com.deskvr.hand.HandTracker
+import com.deskvr.hand.RemoteHands
 import com.deskvr.head.HeadTracker
 import com.deskvr.input.DictationController
 import com.deskvr.net.PcApi
@@ -87,6 +89,9 @@ class VrActivity : ComponentActivity(), SceneHost {
         }
         val feedback = Feedback(this)
         scene = VrScene(this, settings, head, hands, passthrough, feedback, pcApi, this)
+        // Thin client: the hand model runs on the PC when paired; the phone's own model loads only if the PC can't.
+        val handsOnPc = settings.handCompute == HandCompute.PC && pcApi.configured
+        if (handsOnPc) hands.remote = RemoteHands(pcApi) { scene.pcControlPort() }
         if (intent?.getBooleanExtra(EXTRA_CALIBRATE, false) == true) scene.startCalibration()
         dictation = DictationController(this,
             onText = { text -> glView.queueEvent { scene.typeText(text) } },
@@ -115,7 +120,7 @@ class VrActivity : ComponentActivity(), SceneHost {
         })
         setContentView(glView)
         setRefreshRate(settings.effective().refreshHz)
-        hands.start()
+        hands.start(lazy = handsOnPc)
         hands.lastError?.let { Log.e(TAG, it) }
     }
 
@@ -150,10 +155,12 @@ class VrActivity : ComponentActivity(), SceneHost {
         head.start()
         thermal.start()
         glView.onResume()
+        scene.startEventPolling()
     }
 
     override fun onPause() {
         glView.onPause()
+        scene.stopEventPolling()
         head.stop()
         thermal.stop()
         dictation.stop()
@@ -162,6 +169,7 @@ class VrActivity : ComponentActivity(), SceneHost {
 
     override fun onDestroy() {
         camera?.stop()
+        hands.remote?.close()
         hands.close()
         dictation.release()
         glView.queueEvent { scene.release() }

@@ -22,7 +22,10 @@ import com.deskvr.core.hand.HandShapes
 import com.deskvr.core.config.HandLook
 import com.deskvr.core.interact.CalibrationController
 import com.deskvr.core.interact.GrabEvent
+import com.deskvr.core.interact.GazeFocus
 import com.deskvr.core.interact.GrabMode
+import com.deskvr.core.interact.HeadsetCommand
+import com.deskvr.core.interact.ScreenNudge
 import com.deskvr.core.interact.GrabTarget
 import com.deskvr.core.interact.HandInput
 import com.deskvr.core.interact.PassthroughGeometry
@@ -316,6 +319,7 @@ class VrScene(
         val owner = menu.ownerHand?.let { hands[it] }
         if (menu.state == WebMenuController.State.FOLLOWING && owner != null) owner.palmCenter()?.let { menu.follow(it, headYaw, dt) }
         updateGrabs(nowMs, dt)
+        if (!settings.handTrackingEnabled) updateGaze(nowMs)
         for (h in hands.values) interact(h, nowMs)
         for (s in screens) {
             if (hands.values.none { (it.hoverTarget as? Target.ScreenPart)?.entity === s }) s.hoveredButton = null
@@ -347,7 +351,8 @@ class VrScene(
     // ------------------------------------------------------------------ hands
 
     private fun processHandFrame(nowMs: Long) {
-        val frame = handTracker.latest.get()
+        // Keyboard-and-mouse mode: no hand results are used (hands time out below and stop acting).
+        val frame = if (settings.handTrackingEnabled) handTracker.latest.get() else null
         if (frame != null && frame !== lastHandFrame) {
             val firstFrame = lastHandFrame == null
             lastHandFrame = frame
@@ -774,12 +779,141 @@ class VrScene(
         layoutDirty = true
     }
 
+    // ------------------------------------------------------------------ keyboard-and-mouse mode
+
+    private val gazeFocus = GazeFocus()
+    /** Where the centre of view meets a screen or panel (keyboard-and-mouse mode), for the gaze ring. */
+    private var gazePoint: Vec3? = null
+
+    private fun gazeRay() = Ray(Vec3.ZERO, headQ.forward())
+
+    /** Hand tracking off: the screen you look at becomes active, and the PC's mouse pointer can follow it. */
+    private fun updateGaze(nowMs: Long) {
+        val hit = findHit(null, gazeRay(), nowMs)
+        gazePoint = hit?.point
+        val sp = hit?.target as? Target.ScreenPart
+        sp?.entity?.lastHoverMs = nowMs // the looked-at screen shows its controls
+        val id = gazeFocus.update(sp?.entity?.id, nowMs) ?: return
+        val e = screens.firstOrNull { it.id == id } ?: return
+        focus(e)
+        val mon = (e.content as? PcScreenContent)?.monitor ?: 0
+        if (settings.mouseFollowsGaze && mon > 0 && pcApi.configured) {
+            Thread { try { pcApi.pointerTo(mon) } catch (ex: Exception) { Log.w(TAG, "pointer to display $mon: ${ex.message}") } }.start()
+        }
+    }
+
+    /** "Select" from the PC keyboard: acts on whatever is at the centre of view. */
+    private fun gazeSelect(nowMs: Long) {
+        val ray = gazeRay()
+        if (menu.isOpen) {
+            val i = menu.hitTest(ray)
+            if (i >= 0) { selectMenuItem(i, nowMs); return }
+        }
+        val hit = findHit(null, ray, nowMs) ?: return
+        when (val t = hit.target) {
+            is Target.PanelButtonT -> { feedback.click(); onPanelButton(t.panel, t.id, nowMs) }
+            is Target.KeyT -> { feedback.click(); onKeyboardKey(t.key, nowMs) }
+            is Target.ScreenPart -> when (val part = t.part) {
+                is ChromeHit.TopButton -> { feedback.click(); onScreenButton(t.entity, part.id, nowMs) }
+                else -> { feedback.click(); focus(t.entity) }
+            }
+            else -> Unit
+        }
+    }
+
+    /** The screen a keyboard shortcut acts on: the one you look at, else the active one. */
+    private fun commandTarget(nowMs: Long): ScreenEntity? =
+        (findHit(null, gazeRay(), nowMs)?.target as? Target.ScreenPart)?.entity ?: screens.firstOrNull { it.id == focusedId }
+
+    /** A shortcut pressed on the PC keyboard (Ctrl+Alt+Shift + key; see deskvr_headset.py). Works with hands on or off. */
+    fun onHeadsetCommand(wire: String) = post {
+        val nowMs = SystemClock.uptimeMillis()
+        val cmd = HeadsetCommand.of(wire) ?: return@post
+        when (cmd) {
+            HeadsetCommand.TOGGLE_HANDS -> {
+                val on = !settings.handTrackingEnabled
+                updateSettings(settings.copy(handTrackingEnabled = on), persist = true)
+                applyEffectiveSettings()
+                showMessage(if (on) "Hand tracking on" else "Hand tracking off: use the PC's keyboard and mouse", nowMs)
+            }
+            HeadsetCommand.RECENTER -> recenter(nowMs)
+            HeadsetCommand.MENU -> if (menu.isOpen) { menu.close(); feedback.panelClosed() } else {
+                // Opens in front of you, a little low, and stays there (no hand to follow).
+                menu.open(Hand.RIGHT, headQ.rotate(Vec3(0.12f, -0.15f, -0.45f)), headYaw, nowMs)
+                menu.lock(nowMs)
+                feedback.menuOpened()
+            }
+            HeadsetCommand.SELECT -> gazeSelect(nowMs)
+            else -> {
+                val e = commandTarget(nowMs) ?: return@post
+                val next = ScreenNudge.apply(e.state, cmd) ?: return@post
+                val sizeChanged = next.size != e.state.size
+                e.state = next
+                focus(e)
+                if (sizeChanged) applyResolutionAfterResize(e) else layoutDirty = true
+            }
+        }
+    }
+
+    @Volatile private var eventsRunning = false
+
+    /** Listens for PC keyboard shortcuts while the headset is running (a long poll, so it works over USB too). */
+    fun startEventPolling() {
+        if (eventsRunning) return
+        eventsRunning = true
+        Thread({
+            var seq = -1L
+            while (eventsRunning) {
+                if (!pcApi.configured) { Thread.sleep(3000); continue }
+                try {
+                    val (latest, cmds) = pcApi.pollEvents(seq)
+                    if (seq >= 0) cmds.forEach { onHeadsetCommand(it) }
+                    seq = latest
+                } catch (e: Exception) {
+                    // PC asleep, app closed, cable out: wait and ask again (an older PC app has no /events).
+                    try { Thread.sleep(3000) } catch (_: InterruptedException) { }
+                }
+            }
+        }, "deskvr-pc-events").apply { isDaemon = true }.start()
+    }
+
+    fun stopEventPolling() { eventsRunning = false }
+
+    /** Control port of the PC app (hand tracking and input), as the PC reported it. */
+    fun pcControlPort(): Int = pcInfo?.controlPort ?: (settings.pcPort + 1)
+
+    /**
+     * Browser, Claude and YouTube open in the PC's own browser, on a PC screen in the headset, so the
+     * PC does the work (and its network is used). The screen you are using is chosen; with none open,
+     * the first shared display is opened.
+     */
+    private fun openWebOnPc(label: String, url: String, nowMs: Long) {
+        val current = screens.firstOrNull { it.id == focusedId && (it.content as? PcScreenContent)?.monitor ?: 0 > 0 }
+            ?: screens.firstOrNull { (it.content as? PcScreenContent)?.monitor ?: 0 > 0 }
+        val known = (current?.content as? PcScreenContent)?.monitor ?: 0
+        showMessage("Opening $label on the PC…", nowMs, icon = "pcLink")
+        refreshPcInfo { info, err ->
+            val now = SystemClock.uptimeMillis()
+            if (info == null) { showMessage("Couldn't reach the PC ($err). Opening $label on the phone instead.", now); spawnScreen(ScreenKind.BROWSER, url); return@refreshPcInfo }
+            var mon = known
+            if (mon <= 0) {
+                val m = info.monitors.firstOrNull { it.virtual } ?: info.monitors.firstOrNull()
+                if (m == null) { showMessage("The PC shares no display. Tick one in the DeskVR window on the PC.", now); return@refreshPcInfo }
+                mon = m.index
+                openPcSource(info, m.sourceId)
+            }
+            screens.firstOrNull { (it.content as? PcScreenContent)?.monitor == mon }?.let { focus(it) }
+            pcBackground("Opening $label on PC display $mon…", now) { pcApi.openOnPc(url, mon) }
+        }
+    }
+
     // ------------------------------------------------------------------ actions
 
     private fun focus(e: ScreenEntity) {
         if (focusedId != e.id) {
             screens.firstOrNull { it.id == focusedId }?.let { if (it.addressEditing) { it.addressEditing = false } }
             focusedId = e.id
+            gazeFocus.sync(e.id)
             // Keyboard focus on the PC follows: a keyboard plugged into the PC types into this display.
             (e.content as? PcScreenContent)?.focusOnPc()
         }
@@ -789,7 +923,11 @@ class VrScene(
         val item = menu.items.getOrNull(i) ?: return
         feedback.click()
         menu.close()
-        if (item.kind == ScreenKind.PC_MONITOR) spawnPcScreen(nowMs) else spawnScreen(item.kind, item.url)
+        when {
+            item.kind == ScreenKind.PC_MONITOR -> spawnPcScreen(nowMs)
+            settings.appsOnPc && pcApi.configured -> openWebOnPc(item.label, item.url, nowMs)
+            else -> spawnScreen(item.kind, item.url)
+        }
     }
 
     private fun defaultSize(): ScreenSize =
@@ -1293,6 +1431,7 @@ class VrScene(
 
     private fun applyEffectiveSettings() {
         val eff = settings.effective()
+        handTracker.enabled = settings.handTrackingEnabled
         handTracker.targetFps = eff.handTrackingFps
         handTracker.filterMinCutoff = settings.gestures.oneEuroMinCutoff
         handTracker.filterBeta = settings.gestures.oneEuroBeta
@@ -1361,7 +1500,7 @@ class VrScene(
             hud.warning = lastThermal >= ThermalStatus.MODERATE
             hud.lines = listOf(
                 String.format(Locale.US, "%.0f fps  %.1f ms cpu", fps.fps, frameMsAvg),
-                String.format(Locale.US, "hands %.0f/s  %s ms  %s", handTracker.resultFps, f?.inferenceMs ?: "-", handTracker.delegateName),
+                String.format(Locale.US, "hands %.0f/s  %s ms  %s", handTracker.resultFps, f?.inferenceMs ?: "-", handTracker.source),
                 String.format(Locale.US, "head %.0f Hz  thermal %s", head.sampleRateHz, ThermalStatus.name(lastThermal)),
             ) + screens.mapNotNull { (it.content as? PcScreen)?.diagnostics() }
             hud.visible = true
@@ -1542,6 +1681,14 @@ class VrScene(
             g.drawBatch(draw.viewProj, rot, worldEnd, g.batch.vertexCount)
             GLES30.glDepthMask(true)
         }
+        // Keyboard-and-mouse mode: a small ring where you look ("select" acts there).
+        if (RenderLayer.GAZE_DOT in plan) {
+            GLES30.glDisable(GLES30.GL_DEPTH_TEST)
+            val fwd = headQ.forward()
+            val p = gazePoint ?: (fwd * 1.5f)
+            val d = p.length().coerceAtLeast(0.3f)
+            draw.ring(p - fwd * 0.01f, headQ.rotate(Vec3.RIGHT), headQ.rotate(Vec3.UP), 0.006f * d, 0.0018f * d, 1f, GAZE_COLOR)
+        }
         // Recenter progress ring around an open palm.
         for (h in hands.values) {
             if (h.palmProgress <= 0.02f) continue
@@ -1605,6 +1752,7 @@ class VrScene(
         private const val PLAN_INTERVAL_MS = 250L
         private const val TAG = "DeskVR-Scene"
         private val FOCUS_COLOR = Draw.rgba(0x409CFFFFL)
+        private val GAZE_COLOR = Draw.rgba(0xF2F6FFD9L)
         private val LOADING_COLOR = Draw.rgba(0x1C2230FFL)
         private val LETTERBOX_COLOR = Draw.rgba(0x050608FFL)
         private const val HAND_LOST_MS = 200L
