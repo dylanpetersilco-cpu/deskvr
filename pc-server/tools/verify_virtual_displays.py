@@ -32,6 +32,9 @@ COLOURS = ["#ff0000", "#00c000", "#0000ff", "#ffff00", "#ff00ff", "#00ffff"]
 ready = threading.Event()
 
 
+labels = []
+
+
 def painter():
     import tkinter as tk
     root = tk.Tk()
@@ -43,6 +46,18 @@ def painter():
         w.geometry(f"{m['width']}x{m['height']}+{m['left']}+{m['top']}")
         w.configure(bg=COLOURS[k])
         w.attributes("-topmost", True)
+        # A small ticking counter so the display keeps changing (DXGI only sends changed frames).
+        lbl = tk.Label(w, text="0", bg=COLOURS[k], fg="#808080", font=("Arial", 20))
+        lbl.place(x=10, y=10)
+        labels.append(lbl)
+
+    def tick(n=[0]):
+        n[0] += 1
+        for lbl in labels:
+            lbl.configure(text=str(n[0]))
+        root.after(30, tick)
+
+    tick()
     root.after(1500, ready.set)
     root.mainloop()
 
@@ -93,6 +108,19 @@ for k, idx in enumerate(virtual[:3]):
     match = all(abs(mean[c] - want[c]) < 60 for c in range(3))
     ok &= match
     print(f"Display {idx}: stream mean RGB {mean.round(0).tolist()} expected {want} -> {'OK' if match else 'MISMATCH'}; {fps:.1f} fps while 3 streams ran")
-print("Encoder stats:", json.dumps(server.Stats.snapshot()))
+import deskvr_capture  # noqa: E402
+import mss  # noqa: E402
+with mss.mss() as sct:
+    cap, why = deskvr_capture.open_capture(sct, sct.monitors[virtual[0]])
+    print(f"Capture method for virtual displays: {cap.name} {why}")
+    times = []
+    for _ in range(30):
+        t0 = time.perf_counter()
+        cap.grab()
+        times.append((time.perf_counter() - t0) * 1000)
+        time.sleep(0.033)
+    cap.close()
+    times.sort()
+    print(f"Capture 1920x1080 median {times[15]:.1f} ms")
 assert ok, "a stream did not show its own display"
 print("VIRTUAL DISPLAYS OK: 3 independent Windows displays streamed at once")

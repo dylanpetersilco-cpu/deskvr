@@ -192,3 +192,18 @@ def test_adb_output_parsing():
 def test_key_names_cover_navigation_and_function_keys():
     for k in ("enter", "esc", "pageup", "f5", "f12", "home", "space"):
         assert k in c.KEY_NAMES
+
+
+def test_capture_falls_back_to_gdi_off_windows():
+    import deskvr_capture as cap
+
+    class S:
+        def grab(self, mon):
+            class Shot:
+                width, height = 4, 2
+                bgra = bytes(range(32))
+            return Shot()
+
+    c, why = cap.open_capture(S(), {"left": 0, "top": 0, "width": 4, "height": 2})
+    assert c.name == "gdi"
+    assert c.grab().shape == (2, 4, 4)

@@ -42,4 +42,18 @@ with mss.mss() as sct:
     print(f"Capture {mon['width']}x{mon['height']}: median {cap[30]:.1f} ms; "
           f"encode to {w}x{h}: median {encs[30]:.1f} ms; {nbytes / 60 / 1024:.1f} KiB/frame")
     assert nbytes > 0, "encoder produced nothing"
+import deskvr_capture  # noqa: E402
+
+with mss.mss() as sct:
+    cap, why = deskvr_capture.open_capture(sct, sct.monitors[1])
+    print(f"Best capture method: {cap.name} {why}")
+    t = []
+    for _ in range(30):
+        t0 = time.perf_counter()
+        cap.grab()
+        t.append((time.perf_counter() - t0) * 1000)
+        time.sleep(0.02)
+    cap.close()
+    t.sort()
+    print(f"{cap.name} capture median {t[15]:.1f} ms")
 print("SMOKE OK")

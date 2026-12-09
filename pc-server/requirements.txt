@@ -6,3 +6,5 @@ pynput>=1.7,<2
 # H.264 video (FFmpeg inside, includes NVIDIA/Intel/AMD/Media Foundation encoders and x264)
 av>=14,<20
 numpy>=1.26,<3
+# Fast Windows screen capture (DXGI Desktop Duplication); falls back to mss if unavailable
+dxcam>=0.3,<0.4; sys_platform == "win32"

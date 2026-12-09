@@ -33,6 +33,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
+import deskvr_capture as capture
 import deskvr_common as common
 import deskvr_displays as displays
 import deskvr_pairing as pairing
@@ -193,34 +194,55 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(video.stream_header(enc.width, enc.height))
                 print(f"Video: display {index} -> {self.client_address[0]} {enc.width}x{enc.height}@{fps} "
                       f"with {enc.info.name} ({'hardware' if enc.info.hardware else 'software'})")
+                cap, why = capture.open_capture(sct, mon, prefer_dxgi=self.cfg.capture != "gdi")
+                if why:
+                    print(f"  display {index}: {why}; using GDI capture")
                 frame_time = 1.0 / fps
-                n, cap_ms, enc_ms, sent = 0, 0.0, 0.0, 0
+                n, cap_ms, enc_ms, sent, skipped = 0, 0.0, 0.0, 0, 0
                 t_report = time.perf_counter()
-                while True:
-                    t0 = time.perf_counter()
-                    shot = sct.grab(mon)
-                    import numpy as np
-                    bgra = np.frombuffer(shot.bgra, dtype=np.uint8).reshape(shot.height, shot.width, 4)
-                    t1 = time.perf_counter()
-                    packets = enc.encode(bgra)
-                    t2 = time.perf_counter()
-                    pts = video.now_us()
-                    for flags, data in packets:
-                        self.wfile.write(video.frame_bytes(data, flags, pts))
-                        sent += len(data) + 16
-                    self.wfile.flush()
-                    n += 1
-                    cap_ms += (t1 - t0) * 1000
-                    enc_ms += (t2 - t1) * 1000
-                    if t2 - t_report >= 2.0:
-                        secs = t2 - t_report
-                        Stats.update(key, display=index, encoder=enc.info.name, width=enc.width, height=enc.height,
-                                     fps=round(n / secs, 1), capture_ms=round(cap_ms / n, 1),
-                                     encode_ms=round(enc_ms / n, 1), mbit_s=round(sent * 8 / secs / 1e6, 2))
-                        n, cap_ms, enc_ms, sent, t_report = 0, 0.0, 0.0, 0, t2
-                    dt = time.perf_counter() - t0
-                    if dt < frame_time:
-                        time.sleep(frame_time - dt)
+                last_frame, last_sent = None, 0.0
+                try:
+                    while True:
+                        t0 = time.perf_counter()
+                        bgra = cap.grab()
+                        t1 = time.perf_counter()
+                        if bgra is None:
+                            # DXGI: nothing changed on this display. Send nothing, except a repeat
+                            # once a second so the headset knows the link is alive.
+                            if last_frame is None or t1 - last_sent < 1.0:
+                                skipped += 1
+                                bgra = None
+                            else:
+                                bgra = last_frame
+                        if bgra is not None:
+                            last_frame = bgra
+                            packets = enc.encode(bgra)
+                            t2 = time.perf_counter()
+                            pts = video.now_us()
+                            for flags, data in packets:
+                                self.wfile.write(video.frame_bytes(data, flags, pts))
+                                sent += len(data) + 16
+                            self.wfile.flush()
+                            last_sent = t2
+                            n += 1
+                            cap_ms += (t1 - t0) * 1000
+                            enc_ms += (t2 - t1) * 1000
+                        t2 = time.perf_counter()
+                        if t2 - t_report >= 2.0:
+                            secs = t2 - t_report
+                            Stats.update(key, display=index, encoder=enc.info.name, capture=cap.name,
+                                         width=enc.width, height=enc.height, fps=round(n / secs, 1),
+                                         unchanged_frames_skipped=skipped,
+                                         capture_ms=round(cap_ms / max(n, 1), 1),
+                                         encode_ms=round(enc_ms / max(n, 1), 1),
+                                         mbit_s=round(sent * 8 / secs / 1e6, 2))
+                            n, cap_ms, enc_ms, sent, skipped, t_report = 0, 0.0, 0.0, 0, 0, t2
+                        dt = time.perf_counter() - t0
+                        if dt < frame_time:
+                            time.sleep(frame_time - dt)
+                finally:
+                    cap.close()
+                    enc.close()
         except (ConnectionResetError, BrokenPipeError, ConnectionAbortedError):
             print(f"Video viewer {self.client_address[0]} disconnected (display {index})")
         finally:

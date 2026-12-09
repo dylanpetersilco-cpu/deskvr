@@ -25,6 +25,8 @@ class Config:
     max_width: int = 2560
     max_height: int = 1440
     jpeg_quality: int = 75
+    # "auto" uses DXGI Desktop Duplication when it works and GDI otherwise; "gdi" forces GDI.
+    capture: str = "auto"
     token: str = field(default_factory=lambda: secrets.token_urlsafe(9))
 
 
