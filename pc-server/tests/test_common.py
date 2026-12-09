@@ -65,3 +65,23 @@ def test_config_created_with_token(tmp_path):
     assert cfg.allow_control is False
     again = c.load_config(str(p))
     assert again.token == cfg.token
+
+
+def test_every_common_name_used_by_the_pc_app_exists():
+    """DeskVR-PC.exe crashed at start-up on main ('deskvr_common' has no attribute
+    'MAX_VIRTUAL_MONITORS'): the window code used a name that a merge had dropped. CI never opens
+    the window, so check every `common.NAME` the PC app's modules use is really defined."""
+    import ast
+
+    here = os.path.join(os.path.dirname(__file__), "..")
+    missing = []
+    for name in sorted(os.listdir(here)):
+        if not name.endswith(".py"):
+            continue
+        with open(os.path.join(here, name), encoding="utf-8") as f:
+            tree = ast.parse(f.read())
+        for node in ast.walk(tree):
+            if (isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name)
+                    and node.value.id == "common" and not hasattr(c, node.attr)):
+                missing.append(f"{name}:{node.lineno} common.{node.attr}")
+    assert not missing, missing
