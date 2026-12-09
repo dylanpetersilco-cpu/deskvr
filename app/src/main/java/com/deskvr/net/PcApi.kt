@@ -15,7 +15,17 @@ data class PcMonitor(val index: Int, val width: Int, val height: Int, val left: 
     val label get() = "Monitor $index (${width}x$height)"
 }
 
-data class PcInfo(val monitors: List<PcMonitor>, val controlEnabled: Boolean, val controlPort: Int)
+/** A single app window the PC can share (no driver needed). */
+data class PcWindow(val id: String, val title: String, val width: Int, val height: Int)
+
+data class PcInfo(
+    val monitors: List<PcMonitor>,
+    val controlEnabled: Boolean,
+    val controlPort: Int,
+    val windowsSupported: Boolean = false,
+    val h264: Boolean = false,
+    val version: String = "",
+)
 
 /** Client for the DeskVR PC companion (/pc-server). */
 class PcApi(private val host: () -> String, private val port: () -> Int, private val token: () -> String) {
@@ -53,7 +63,10 @@ class PcApi(private val host: () -> String, private val port: () -> Int, private
                 val m = arr.getJSONObject(it)
                 PcMonitor(m.getInt("index"), m.getInt("width"), m.getInt("height"), m.optInt("left"), m.optInt("top"), m.optBoolean("primary"))
             }
-            return PcInfo(list, json.optBoolean("control_enabled", false), json.optInt("control_port", port() + 1))
+            val codecs = json.optJSONArray("codecs")
+            val h264 = codecs != null && (0 until codecs.length()).any { codecs.optString(it) == "h264" }
+            return PcInfo(list, json.optBoolean("control_enabled", false), json.optInt("control_port", port() + 1),
+                json.optBoolean("windows_supported", false), h264, json.optString("version", ""))
         }
     }
 

@@ -16,16 +16,44 @@ android {
         applicationId = "com.deskvr"
         minSdk = 29
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
         // Galaxy S21-S23 are 64-bit ARM; keeping one ABI keeps GeckoView's size down.
         ndk { abiFilters += listOf("arm64-v8a") }
+    }
+
+    // Release signing: a persistent keystore that is never committed. CI passes it through
+    // environment variables (GitHub secrets); locally put it at keystore/deskvr-release.jks and set
+    // DESKVR_KEYSTORE_PASSWORD. Without it, release builds fall back to the debug key (logged).
+    signingConfigs {
+        create("release") {
+            val ks = System.getenv("DESKVR_KEYSTORE")?.takeIf { it.isNotBlank() && File(it).exists() }
+                ?: rootProject.file("keystore/deskvr-release.jks").takeIf { it.exists() }?.path
+            val pw = System.getenv("DESKVR_KEYSTORE_PASSWORD")
+            if (ks != null && !pw.isNullOrBlank()) {
+                storeFile = File(ks)
+                storePassword = pw
+                keyAlias = System.getenv("DESKVR_KEY_ALIAS")?.takeIf { it.isNotBlank() } ?: "deskvr"
+                keyPassword = System.getenv("DESKVR_KEY_PASSWORD")?.takeIf { it.isNotBlank() } ?: pw
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            val rel = signingConfigs.getByName("release")
+            signingConfig = if (rel.storeFile != null) rel else signingConfigs.getByName("debug").also {
+                println("DeskVR: no release keystore found, signing the release APK with the debug key")
+            }
         }
+    }
+
+    lint {
+        abortOnError = true
+        checkReleaseBuilds = true
+        // Reported in the HTML/XML report; only real errors fail the build.
+        warningsAsErrors = false
     }
 
     compileOptions {

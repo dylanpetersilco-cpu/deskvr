@@ -233,7 +233,8 @@ def main() -> None:
     print()
     for i, m in enumerate(monitors, start=1):
         print(f"  Monitor {i}: {m['width']}x{m['height']} at ({m['left']},{m['top']})")
-    print(f"  Mouse/keyboard control from VR: {'ON' if cfg.allow_control else 'OFF (set allow_control to true in config.json)'}")
+    ctl = "ON" if cfg.allow_control else "OFF (set allow_control to true in config.json)"
+    print(f"  Mouse/keyboard control from VR: {ctl}")
     print("=" * 64)
 
     if cfg.allow_control:

@@ -50,6 +50,7 @@ fun SettingsScreen(
     onCalibrate: () -> Unit,
     onOpenDebug: () -> Unit,
     onOpenGallery: () -> Unit,
+    onSelfTest: () -> Unit,
 ) {
     var s by remember { mutableStateOf<DeskVrSettings?>(null) }
     val scope = rememberCoroutineScope()
@@ -71,6 +72,7 @@ fun SettingsScreen(
             Button(onClick = { scope.launch { repo.save(cur); onStartVr() } }, modifier = Modifier.fillMaxWidth().height(64.dp), shape = CircleShape) {
                 Text("Start VR", style = MaterialTheme.typography.titleLarge)
             }
+            OutlinedButton(onClick = onSelfTest, modifier = Modifier.fillMaxWidth(), shape = CircleShape) { Text("Check my setup") }
             Text("Put the phone in the headset after tapping Start. Recenter: hold an open palm toward the camera for 1.5 s, or press volume-down.",
                 style = MaterialTheme.typography.bodySmall)
 

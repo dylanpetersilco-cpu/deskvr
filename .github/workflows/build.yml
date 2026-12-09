@@ -21,12 +21,31 @@ jobs:
         run: ./gradlew assembleDebug --stacktrace
       - name: All unit tests
         run: ./gradlew test --stacktrace
+      - name: Release APK
+        env:
+          DESKVR_KEYSTORE_B64: ${{ secrets.DESKVR_KEYSTORE_B64 }}
+          DESKVR_KEYSTORE_PASSWORD: ${{ secrets.DESKVR_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$DESKVR_KEYSTORE_B64" ]; then
+            echo "$DESKVR_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/deskvr-release.jks"
+            export DESKVR_KEYSTORE="$RUNNER_TEMP/deskvr-release.jks"
+          fi
+          ./gradlew assembleRelease --stacktrace
+      - name: Lint
+        run: ./gradlew lint --stacktrace
       - name: Upload APK
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: deskvr-debug-apk
           path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: ignore
+      - name: Upload release APK
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deskvr-release-apk
+          path: app/build/outputs/apk/release/*.apk
           if-no-files-found: ignore
       - name: Upload test reports
         if: always()
@@ -36,6 +55,7 @@ jobs:
           path: |
             core/build/reports/tests
             app/build/reports/tests
+            app/build/reports/lint-results*
           if-no-files-found: ignore
 
   pc-server:
@@ -47,6 +67,21 @@ jobs:
           python-version: "3.12"
       - name: Test PC companion (logic only; screen capture needs a real desktop)
         run: |
-          python -m pip install pytest
+          python -m pip install pytest ruff
           python -m py_compile pc-server/*.py
+          ruff check pc-server
           python -m pytest -q pc-server/tests
+
+  pc-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install requirements
+        run: python -m pip install -r pc-server/requirements.txt pytest
+      - name: Unit tests on Windows
+        run: python -m pytest -q pc-server/tests
+      - name: Smoke test (start the server, call every endpoint, stop it)
+        run: python pc-server/tests/smoke_test.py

@@ -10,7 +10,14 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import com.deskvr.debug.DebugActivity
+import com.deskvr.diag.CrashHandler
+import com.deskvr.diag.CrashScreen
+import com.deskvr.diag.SelfTestScreen
 import com.deskvr.settings.GlassTheme
 import com.deskvr.settings.SettingsRepository
 import com.deskvr.settings.SettingsScreen
@@ -35,14 +42,20 @@ class MainActivity : ComponentActivity() {
         repo = SettingsRepository(applicationContext)
         setContent {
             GlassTheme {
-                SettingsScreen(
+                var screen by remember { mutableStateOf(if (CrashHandler.pending(this) != null) "crash" else "settings") }
+                when (screen) {
+                    "crash" -> CrashScreen(CrashHandler.pending(this) ?: "", repo) { screen = "settings" }
+                    "selftest" -> SelfTestScreen(repo) { screen = "settings" }
+                    else -> SettingsScreen(
                     repo = repo,
                     deviceModel = "${Build.MANUFACTURER} ${Build.MODEL}",
                     onStartVr = { launchWithPermissions(VrActivity::class.java) },
                     onCalibrate = { launchWithPermissions(VrActivity::class.java) { putExtra(VrActivity.EXTRA_CALIBRATE, true) } },
                     onOpenDebug = { launchWithPermissions(DebugActivity::class.java) },
                     onOpenGallery = { startActivity(Intent(this, com.deskvr.gallery.GalleryActivity::class.java)) },
+                    onSelfTest = { screen = "selftest" },
                 )
+                }
             }
         }
     }
