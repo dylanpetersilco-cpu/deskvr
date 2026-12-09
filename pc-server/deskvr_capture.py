@@ -54,9 +54,14 @@ class DxgiCapture:
             time.sleep(0.05)
         if self.last is None:
             raise RuntimeError("DXGI returned no frame")
+        self._first = True
 
     def grab(self):
-        """Returns a new BGRA frame, or None when the display hasn't changed since the last one."""
+        """Returns a new BGRA frame, or None when the display hasn't changed since the last one.
+        The very first call always returns a frame so a new viewer gets a picture straight away."""
+        if self._first:
+            self._first = False
+            return self.last
         frame = self.cam.grab()
         if frame is None:
             return None

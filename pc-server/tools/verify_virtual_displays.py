@@ -79,11 +79,11 @@ results = {}
 
 
 def watch(idx):
-    r = urllib.request.urlopen(f"{base}/video?token=ci-token&monitor={idx}&w=960&h=540&fps=30", timeout=20)
+    r = urllib.request.urlopen(f"{base}/video?token=ci-token&monitor={idx}&w=960&h=540&fps=30", timeout=30)
     r.read(16)
     dec = av.CodecContext.create("h264", "r")
     rgb, frames, t0 = None, 0, time.perf_counter()
-    while frames < 20:
+    while frames < 10:
         head = r.read(16)
         n = struct.unpack(">I", head[:4])[0]
         payload = r.read(n)

@@ -207,3 +207,39 @@ def test_capture_falls_back_to_gdi_off_windows():
     c, why = cap.open_capture(S(), {"left": 0, "top": 0, "width": 4, "height": 2})
     assert c.name == "gdi"
     assert c.grab().shape == (2, 4, 4)
+
+
+def test_dxgi_capture_returns_first_frame_then_only_changes(monkeypatch):
+    import sys
+    import types
+
+    import numpy as np
+
+    import deskvr_capture as cap
+
+    class Rect:
+        left, top, right, bottom = 0, 0, 4, 2
+
+    class Out:
+        class desc:
+            DesktopCoordinates = Rect
+
+    class Cam:
+        def __init__(self):
+            self.calls = 0
+
+        def grab(self, new_frame_only=True):
+            self.calls += 1
+            return np.zeros((2, 4, 4), np.uint8) if (not new_frame_only or self.calls == 3) else None
+
+        def release(self):
+            pass
+
+    fake = types.ModuleType("dxcam")
+    fake.__dict__["__factory"] = types.SimpleNamespace(outputs=[[Out()]])
+    fake.create = lambda **kw: Cam()
+    monkeypatch.setitem(sys.modules, "dxcam", fake)
+    c = cap.DxgiCapture({"left": 0, "top": 0, "width": 4, "height": 2})
+    assert c.grab() is not None      # first frame for a new viewer
+    assert c.grab() is None          # nothing changed
+    assert c.grab() is not None      # changed
