@@ -34,7 +34,8 @@ object ScreenManipulator {
      * @param lockAspect keep the original aspect ratio (default; the other hand pinching unlocks it).
      */
     fun resizeFromCorner(screen: ScreenState, ray: Ray, lockAspect: Boolean): ScreenSize? {
-        val plane = WorldRect(screen.pose.center, screen.pose.right, screen.pose.up, 1e4f, 1e4f)
+        val r = screen.rect
+        val plane = WorldRect(r.center, r.right, r.up, 1e4f, 1e4f)
         val hit = plane.intersect(ray) ?: return null
         val wM = max(abs(hit.localX) * 2f, 0.01f)
         val hM = max(abs(hit.localY) * 2f, 0.01f)

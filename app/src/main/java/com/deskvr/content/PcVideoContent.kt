@@ -43,6 +43,7 @@ class PcVideoContent(
     override val title = "PC display $monitor"
     override val topRowFirst = false
     override val texture: Int get() = if (hasFrame) copier?.texture ?: 0 else 0
+    override val contentAspect: Float? get() = streamSize.let { (w, h) -> if (w > 0 && h > 0) w.toFloat() / h else null }
 
     private var draw: Draw? = null
     private var oesTex = 0

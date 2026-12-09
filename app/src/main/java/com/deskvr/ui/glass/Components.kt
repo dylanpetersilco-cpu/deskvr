@@ -7,6 +7,7 @@ import com.deskvr.core.input.KeyboardState
 import com.deskvr.core.math.Vec3
 import com.deskvr.core.screens.ScreenPose
 import com.deskvr.core.screens.SnapLayout
+import com.deskvr.core.screens.Workspaces
 import com.deskvr.core.ui.AnimValue
 import com.deskvr.core.ui.DockLayout
 import com.deskvr.core.ui.DockSlot
@@ -198,7 +199,10 @@ class QuickSettingsPanel(private val status: SystemStatus) : GlassPanel(760f, 40
 // Layouts popover
 // =====================================================================================================
 
-class LayoutsPanel : GlassPanel(860f, 140f) {
+class LayoutsPanel : GlassPanel(860f, 300f) {
+    /** One line per workspace slot ("2 PC + 1 web" or "Empty"), set by the scene before opening. */
+    var summaries: List<String> = List(Workspaces.SLOTS) { "Empty" }
+
     private val items = listOf(
         Triple(SnapLayout.ROW_OF_3.name, "Row of 3", "rowOf3"),
         Triple(SnapLayout.GRID_2X2.name, "2 × 2 grid", "grid2x2"),
@@ -212,9 +216,24 @@ class LayoutsPanel : GlassPanel(860f, 140f) {
     override fun content(ctx: UiCtx, f: Frame) {
         glassBackground(ctx, f)
         val pad = S.md
+        val rowH = (heightDp - 2 * pad - S.xs) / 2f
         val w = (widthDp - 2 * pad - (items.size - 1) * S.xs) / items.size
+        // Second row: save / open named workspaces, and bring back minimized screens.
+        val ws = (0 until Workspaces.SLOTS).flatMap { i ->
+            listOf(Triple("ws.save.$i", "Save ${i + 1}", "save"), Triple("ws.load.$i", "Open ${i + 1}: ${summaries.getOrElse(i) { "" }}", "open"))
+        } + Triple("showall", "Show all", "maximize")
+        val w2 = (widthDp - 2 * pad - (ws.size - 1) * S.xs) / ws.size
+        ws.forEachIndexed { i, (id, label, icon) ->
+            val r = Rect2(pad + i * (w2 + S.xs), pad + rowH + S.xs, w2, rowH)
+            button(id, r, label)
+            val s = Controls.state(ctx, this, id)
+            Controls.button(ctx, f, r, s, ControlStyle.GHOST, radius = GlassTokens.Radius.card)
+            val lift = com.deskvr.core.ui.ControlVisual.of(s.hover, s.press, ctx.reduceMotion).liftMm
+            ctx.batch.icon(f, icon, r.cx, r.cy - 14f, GlassTokens.Size.iconLg, C.textPrimary, z = lift + 0.5f)
+            ctx.batch.text(f, label, r.cx, r.cy + 26f, TextStyle.CAPTION, C.textPrimary, Align.CENTER, maxW = r.w - 8f, z = lift + 0.5f)
+        }
         items.forEachIndexed { i, (id, label, icon) ->
-            val r = Rect2(pad + i * (w + S.xs), pad, w, heightDp - 2 * pad)
+            val r = Rect2(pad + i * (w + S.xs), pad, w, rowH)
             button(id, r, label)
             val s = Controls.state(ctx, this, id)
             Controls.button(ctx, f, r, s, ControlStyle.GHOST, radius = GlassTokens.Radius.card)

@@ -41,6 +41,9 @@ class PcControl(private val api: PcApi, private val monitor: Int, private val co
     fun down(u: Float, v: Float, b: PcInput.Button = PcInput.Button.LEFT) = send(PcInput.forWindow(PcInput.down(monitor, u, v, b), window))
     fun up(u: Float, v: Float, b: PcInput.Button = PcInput.Button.LEFT) = send(PcInput.forWindow(PcInput.up(monitor, u, v, b), window))
     fun click(u: Float, v: Float, b: PcInput.Button) { down(u, v, b); up(u, v, b) }
+    /** Cursor onto another Windows display (drag and drop across displays); the held button stays down. */
+    fun moveOn(otherMonitor: Int, u: Float, v: Float) = send(PcInput.move(otherMonitor, u, v))
+    fun upOn(otherMonitor: Int, u: Float, v: Float, b: PcInput.Button = PcInput.Button.LEFT) = send(PcInput.up(otherMonitor, u, v, b))
     fun scroll(u: Float, v: Float, dx: Int, dy: Int) { if (dx != 0 || dy != 0) send(PcInput.forWindow(PcInput.scroll(monitor, u, v, dx, dy), window)) }
     fun text(t: String) { if (t.isNotEmpty()) send(PcInput.text(t)) }
 

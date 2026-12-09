@@ -49,8 +49,8 @@ class ScreenEntity(var state: ScreenState, val content: ScreenContent, val creat
     /** Spawn animation 0..1 (eased by the renderer). */
     fun spawnProgress(nowMs: Long) = if (createdMs == 0L) 1f else ((nowMs - createdMs) / GlassTokens.Motion.slowMs).coerceIn(0f, 1f)
 
-    fun topIds(): List<String> = if (state.isWeb) listOf("back", "reload", "address", "rotate", "size", "curve")
-    else listOf("title", "rotate", "size", "curve")
+    fun topIds(): List<String> = if (state.isWeb) listOf("back", "reload", "address", "rotate", "size", "lock", "curve", "orient", "min", "max")
+    else listOf("title", "rotate", "size", "lock", "curve", "orient", "min", "max")
 
     fun chrome(): ChromeGeometry {
         val r = rect

@@ -141,6 +141,11 @@ class SettingsRepository(private val context: Context) {
     suspend fun saveLayout(text: String) { context.dataStore.edit { it[K.layout] = text } }
     fun loadLayoutBlocking(): String = runBlocking { context.dataStore.data.first()[K.layout] ?: "" }
 
+    /** Named workspaces (Layouts > Save 1-3): whole arrangements in the same text format as the auto-saved layout. */
+    private fun workspaceKey(slot: Int) = stringPreferencesKey("workspace_$slot")
+    suspend fun saveWorkspace(slot: Int, text: String) { context.dataStore.edit { it[workspaceKey(slot)] = text } }
+    fun loadWorkspaceBlocking(slot: Int): String = runBlocking { context.dataStore.data.first()[workspaceKey(slot)] ?: "" }
+
     private fun Preferences.toSettings(): DeskVrSettings {
         val d = DeskVrSettings()
         val g = GestureConfig()

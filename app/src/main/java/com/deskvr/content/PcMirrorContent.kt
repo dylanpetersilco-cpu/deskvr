@@ -38,6 +38,7 @@ class PcMirrorContent(
 
     private var bitmapTex = 0
     private var texW = 0; private var texH = 0
+    override val contentAspect: Float? get() = if (texW > 0 && texH > 0) texW.toFloat() / texH else null
     private val latest = AtomicReference<Bitmap?>(null)
     private val pool = ArrayBlockingQueue<Bitmap>(3)
 

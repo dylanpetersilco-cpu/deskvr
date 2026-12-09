@@ -183,6 +183,12 @@ class VrActivity : ComponentActivity(), SceneHost {
 
     override fun loadLayout(): String = repo.loadLayoutBlocking()
 
+    override fun saveWorkspace(slot: Int, text: String) {
+        lifecycleScope.launch(Dispatchers.IO) { repo.saveWorkspace(slot, text) }
+    }
+
+    override fun loadWorkspace(slot: Int): String = repo.loadWorkspaceBlocking(slot)
+
     override fun exit() = runOnUiThread { finish() }
 
     override fun toggleDictation() = runOnUiThread { dictation.toggle() }

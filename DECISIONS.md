@@ -110,6 +110,30 @@ The brief changed: the Windows PC is the computer, the phone is the display clie
     Keep-alive repeats of an unchanged screen carry the old timestamp and are skipped. Display scan-out
     (one more frame, 8-17 ms) is not included.
 
+## Pass 3: workspace control
+
+61. **Per-screen orientation** (the new *orient* button in each screen's top pill cycles Upright, Facing you,
+    Leaned back 20°, Turned left 25°, Turned right 25°). Screens already turn to face the head left-right;
+    these add tilt about the screen's own horizontal axis and turn about its vertical axis, like a monitor
+    arm. "Facing you" follows the screen when it is moved up or down. A tilted or turned screen is drawn
+    flat (curving uses a vertical cylinder around the head, which doesn't combine with a lean).
+62. **Aspect lock per screen** (lock button, on by default). Unlocked, a corner fist changes width and height
+    independently. A Windows display or window has a fixed picture shape, so on a freeform panel it is
+    **letterboxed, never stretched**, and touches are mapped onto the picture (a pinch on the bars does
+    nothing). Physical size and source resolution stay separate: freeform resizing does not create pixels.
+63. **Maximize / minimize.** Maximize puts the screen straight ahead at 45 in diagonal, 1.1 m away
+    (upright); pressing it again restores the previous place and size (kept in memory, not saved).
+    Minimize hides the screen and counts it as out of view, so the performance manager slows then pauses
+    its PC stream. Home (gather) and Layouts > *Show all* bring minimized screens back.
+64. **Named workspaces**: three save slots in the Layouts popover (*Save 1-3* / *Open 1-3*, each showing
+    what it holds, e.g. "3 PC + 1 web"). A workspace is the full arrangement in the auto-save format;
+    opening one closes the current screens and opens the saved ones. The format is now
+    `deskvr-layout-v2` (adds tilt, turn, aspect lock, minimized); v1 text still loads.
+65. **Drag and drop between Windows displays.** A long-press drag on a PC screen holds the left button; if the
+    hand moves onto *another* PC display's screen, the cursor is sent to that display (button still down)
+    and the release lands there, so Windows itself carries the window, file or text across. Works for
+    whole displays, not single shared app windows.
+
 ## Things deliberately left out
 
 39. **No position tracking (6DoF)**, per the original brief: seated, rotation only. Still true; see 54.
