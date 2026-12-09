@@ -64,3 +64,17 @@ object EyeGeometry {
         return out
     }
 }
+
+object Optics {
+    /**
+     * Scale for the distortion pass's sample position so each eye's picture fills its half of the
+     * screen. The pass samples at centre + d * (1 + k1 r^2 + k2 r^4); at the eye's horizontal edge
+     * (r = 1) that reaches 1 + k1 + k2 times too far, so everything past about 1/that was black.
+     * [viewSize] 1 = fill to the edge; smaller values shrink the picture again (0.5..1).
+     */
+    fun fill(k1: Float, k2: Float, viewSize: Float): Float {
+        val edge = Distortion.factor(1f, k1, k2)
+        val f = if (edge > 1f) 1f / edge else 1f
+        return (f / viewSize.coerceIn(0.5f, 1f)).coerceIn(0.2f, 1f)
+    }
+}

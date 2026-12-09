@@ -2,6 +2,8 @@ package com.deskvr.settings
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,10 +17,12 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,6 +34,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -85,6 +90,12 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.bodySmall)
 
             GlassSection("Lenses and display") {
+                ChoiceRow("Power and volume buttons in the headset", listOf("Facing up" to false, "Facing down" to true), cur.buttonsDown) {
+                    update(cur.copy(buttonsDown = it))
+                }
+                SliderRow("View size (how much of each lens the picture fills)", cur.viewSize * 100f, 50f..100f, "%.0f%%") {
+                    update(cur.copy(viewSize = it / 100f))
+                }
                 SliderRow("IPD (eye distance)", cur.ipdMm, 50f..80f, "%.1f mm") { update(cur.copy(ipdMm = it)) }
                 SliderRow("Field of view per eye", cur.fovDeg, 60f..120f, "%.0f°") { update(cur.copy(fovDeg = it)) }
                 SliderRow("Lens distortion k1", cur.k1, -0.5f..1.5f, "%.3f") { update(cur.copy(k1 = it)) }
@@ -95,6 +106,11 @@ fun SettingsScreen(
             GlassSection("Passthrough camera") {
                 SwitchRow("Show camera passthrough (otherwise dark void)", cur.passthroughEnabled) { update(cur.copy(passthroughEnabled = it)) }
                 SliderRow("Zoom", cur.passthroughZoom, 0.5f..3f, "%.2fx") { update(cur.copy(passthroughZoom = it)) }
+                // Normally not needed: the camera follows the "buttons" choice above. Only for an odd case.
+                ChoiceRow("Turn the camera picture (only if it still looks turned)", listOf("0°" to 0, "90°" to 90, "180°" to 180, "270°" to 270), cur.cameraTurnDeg) {
+                    update(cur.copy(cameraTurnDeg = it))
+                }
+                SwitchRow("Mirror the camera picture (left-right)", cur.cameraMirror) { update(cur.copy(cameraMirror = it)) }
                 SliderRow("Offset X", cur.passthroughOffsetX, -0.5f..0.5f, "%.2f") { update(cur.copy(passthroughOffsetX = it)) }
                 SliderRow("Offset Y", cur.passthroughOffsetY, -0.5f..0.5f, "%.2f") { update(cur.copy(passthroughOffsetY = it)) }
                 SliderRow("Opacity", cur.passthroughOpacity, 0f..1f, "%.2f") { update(cur.copy(passthroughOpacity = it)) }
@@ -191,26 +207,40 @@ fun SettingsScreen(
 @Composable
 private fun SliderRow(label: String, value: Float, range: ClosedFloatingPointRange<Float>, fmt: String, onChange: (Float) -> Unit) {
     Column {
-        Text("$label: ${String.format(Locale.US, fmt, value)}", style = MaterialTheme.typography.bodyMedium)
-        Slider(value = value.coerceIn(range.start, range.endInclusive), onValueChange = onChange, valueRange = range)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+            Text(String.format(Locale.US, fmt, value), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold,
+                color = GlassCompose.textAccent)
+        }
+        // A dim track instead of the bright white one, so the label and value stand out.
+        Slider(value = value.coerceIn(range.start, range.endInclusive), onValueChange = onChange, valueRange = range,
+            colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = GlassCompose.accent,
+                inactiveTrackColor = Color.White.copy(alpha = 0.18f), activeTickColor = Color.Transparent,
+                inactiveTickColor = Color.Transparent))
     }
 }
 
 @Composable
 private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-        Spacer(Modifier.width(8.dp))
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+        Spacer(Modifier.width(12.dp))
         Switch(checked = checked, onCheckedChange = onChange)
     }
 }
 
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 private fun <T> ChoiceRow(label: String, options: List<Pair<String, T>>, selected: T, onSelect: (T) -> Unit) {
     Column {
-        Text(label, style = MaterialTheme.typography.bodyMedium)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            options.forEach { (name, v) -> FilterChip(selected = v == selected, onClick = { onSelect(v) }, label = { Text(name) }) }
+        Text(label, style = MaterialTheme.typography.bodyLarge)
+        // Wraps onto a second line instead of running off the screen when there are many options.
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            options.forEach { (name, v) ->
+                FilterChip(selected = v == selected, onClick = { onSelect(v) },
+                    label = { Text(name, style = MaterialTheme.typography.bodyLarge) },
+                    colors = FilterChipDefaults.filterChipColors(labelColor = GlassCompose.textPrimary))
+            }
         }
     }
 }

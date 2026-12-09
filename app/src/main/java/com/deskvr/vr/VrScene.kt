@@ -50,6 +50,7 @@ import com.deskvr.core.perf.ThermalAction
 import com.deskvr.core.perf.ThermalPolicy
 import com.deskvr.core.perf.ThermalStatus
 import com.deskvr.core.render.EyeGeometry
+import com.deskvr.core.render.Optics
 import com.deskvr.core.screens.ContentSizing
 import com.deskvr.core.screens.LayoutCodec
 import com.deskvr.core.screens.LayoutEngine
@@ -1476,9 +1477,13 @@ class VrScene(
         val (lu, ru) = EyeGeometry.lensCentersU(ipd, host.displayWidthMeters)
         val hOverW = viewH.toFloat() / (viewW / 2f)
         GLES30.glViewport(0, 0, viewW / 2, viewH)
-        draw.distortionPass(le.texture, lu, s.k1, s.k2, hOverW)
+        // Without this the barrel pre-distortion pushed most of each eye's picture off the texture and
+        // left a small picture in a thick black border (seen on a Galaxy S23). View size 1 = the eye's
+        // horizontal edge reaches the edge of the rendered picture.
+        val fill = Optics.fill(s.k1, s.k2, s.viewSize)
+        draw.distortionPass(le.texture, lu, s.k1, s.k2, hOverW, fill)
         GLES30.glViewport(viewW / 2, 0, viewW / 2, viewH)
-        draw.distortionPass(re.texture, ru, s.k1, s.k2, hOverW)
+        draw.distortionPass(re.texture, ru, s.k1, s.k2, hOverW, fill)
     }
 
     private fun renderEye(nowMs: Long) {
