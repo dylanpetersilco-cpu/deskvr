@@ -61,6 +61,29 @@ APP_DIR = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else 
 CONFIG_PATH = os.path.join(APP_DIR, "config.json")
 
 
+LOG_PATH = os.path.join(APP_DIR, "deskvr.log")
+
+
+def ensure_std_streams(log_path: str = LOG_PATH) -> None:
+    """DeskVR-PC.exe is a windowed app (no console), so Python starts with sys.stdout and
+    sys.stderr set to None. Every HTTP request logs through sys.stderr.write, which then raised
+    and dropped the connection: the exe never answered the headset at all (found on a real
+    laptop). Send both streams to deskvr.log next to the exe instead (kept small)."""
+    if sys.stdout is not None and sys.stderr is not None:
+        return
+    stream = None
+    try:
+        if os.path.exists(log_path) and os.path.getsize(log_path) > 2_000_000:
+            os.replace(log_path, log_path + ".old")
+        stream = open(log_path, "a", encoding="utf-8", buffering=1, errors="replace")
+    except OSError:
+        stream = open(os.devnull, "w", encoding="utf-8")
+    if sys.stdout is None:
+        sys.stdout = stream
+    if sys.stderr is None:
+        sys.stderr = stream
+
+
 def enable_dpi_awareness() -> None:
     """Per-monitor DPI awareness so captures are full resolution on scaled (125%/150%) displays."""
     if sys.platform != "win32":
@@ -809,6 +832,7 @@ def main(argv: list[str] | None = None) -> int:
     import argparse
     ap = argparse.ArgumentParser(description="DeskVR PC companion")
     ap.add_argument("--headless", action="store_true", help="console only, no window or tray icon")
+    ensure_std_streams()
     args = ap.parse_args(argv)
     enable_dpi_awareness()
     cfg = common.load_config(CONFIG_PATH)
