@@ -3,8 +3,11 @@ package com.deskvr.vr
 import com.deskvr.content.PointerAction
 import com.deskvr.core.config.GestureConfig
 import com.deskvr.core.hand.Hand
+import com.deskvr.core.hand.HandGate
 import com.deskvr.core.hand.HandLandmarks
 import com.deskvr.core.hand.HoldTimer
+import com.deskvr.core.hand.PalmPredictor
+import com.deskvr.core.hand.PinchFinger
 import com.deskvr.core.hand.LM
 import com.deskvr.core.hand.PinchDetector
 import com.deskvr.core.hand.WebPoseTracker
@@ -39,9 +42,21 @@ sealed class Grab {
     object Press : Grab()
 }
 
+/**
+ * Thumb-to-middle-finger pinch on a PC screen: a tap is a right-click, a drag scrolls the wheel.
+ * [scrolling] turns on once the drag passes a small distance, so a slightly shaky tap still clicks.
+ */
+data class MiddleGrab(val entity: ScreenEntity, val startU: Float, val startV: Float, var u: Float, var v: Float, var scrolling: Boolean = false)
+
 /** Per-hand tracking + interaction state, owned by the GL thread. */
 class HandRuntime(val hand: Hand, cfg: GestureConfig) {
     val pinch = PinchDetector(cfg)
+    val middlePinch = PinchDetector(cfg, PinchFinger.MIDDLE)
+    val gate = HandGate(cfg.steadyResults, cfg.maxNewHandDistanceM)
+    val predictor = PalmPredictor(cfg.predictionGain, cfg.predictionMaxMs)
+    private var rayThroughKnuckle = cfg.rayThroughKnuckle
+    var middleRatio = 1f
+    var middle: MiddleGrab? = null
     val web = WebPoseTracker(cfg)
     val palmHold = HoldTimer(cfg.recenterHoldMs)
 
@@ -71,7 +86,10 @@ class HandRuntime(val hand: Hand, cfg: GestureConfig) {
     private var freezeUntilMs = 0L
 
     fun configure(cfg: GestureConfig) {
-        pinch.config = cfg; web.config = cfg; palmHold.holdMs = cfg.recenterHoldMs
+        pinch.config = cfg; middlePinch.config = cfg; web.config = cfg; palmHold.holdMs = cfg.recenterHoldMs
+        gate.steadyResults = cfg.steadyResults; gate.maxNewDistanceM = cfg.maxNewHandDistanceM
+        predictor.gain = cfg.predictionGain; predictor.maxLeadMs = cfg.predictionMaxMs
+        rayThroughKnuckle = cfg.rayThroughKnuckle
     }
 
     fun pushWorld(points: Array<Vec3>, nowMs: Long) {
@@ -79,12 +97,23 @@ class HandRuntime(val hand: Hand, cfg: GestureConfig) {
         curWorld = points
         prevArriveMs = if (curArriveMs == 0L) nowMs - 33 else curArriveMs
         curArriveMs = nowMs
+        predictor.onResult(palmOf(points), nowMs)
     }
 
-    /** Interpolates between the last two hand results (one result interval of delay, smooth at 120 Hz). */
+    /**
+     * World landmarks for this render frame: the LATEST hand result moved on by the palm's velocity
+     * (CardboardXR-style prediction). The old approach interpolated between the last two results,
+     * which smoothed motion but always drew the hand one result (~33 ms) behind.
+     * With prediction gain 0 this falls back to that interpolation.
+     */
     fun interpolate(nowMs: Long) {
         val a = prevWorld; val b = curWorld
         if (a == null || b == null || !present) { world = null; return }
+        if (predictor.gain > 0f) {
+            val off = predictor.offset(nowMs)
+            world = Array(LM.COUNT) { b[it] + off }
+            return
+        }
         val span = (curArriveMs - prevArriveMs).coerceIn(10L, 200L)
         val t = ((nowMs - curArriveMs).toFloat() / span).coerceIn(0f, 1f)
         world = Array(LM.COUNT) { a[it].lerp(b[it], t) }
@@ -93,16 +122,25 @@ class HandRuntime(val hand: Hand, cfg: GestureConfig) {
     fun clearTracking() {
         prevWorld = null; curWorld = null; world = null; landmarks = null; ray = null; hit = null
         curArriveMs = 0L
+        predictor.reset()
+        middle = null
     }
+
+    private fun palmOf(w: Array<Vec3>): Vec3 =
+        (w[LM.WRIST] + w[LM.INDEX_MCP] + w[LM.MIDDLE_MCP] + w[LM.RING_MCP] + w[LM.PINKY_MCP]) / 5f
 
     fun palmCenter(): Vec3? = world?.let { w ->
         (w[LM.WRIST] + w[LM.INDEX_MCP] + w[LM.MIDDLE_MCP] + w[LM.RING_MCP] + w[LM.PINKY_MCP]) / 5f
     }
 
-    /** Builds the pointer ray from [shoulder] through the index fingertip, stabilised around pinches. */
+    /**
+     * Builds the pointer ray from [shoulder] through the index knuckle (default) or fingertip,
+     * stabilised around pinches. The knuckle barely moves when the fingers pinch, so the ray stays
+     * on target at the moment of a click; the fingertip is kept as an option in GestureConfig.
+     */
     fun updateRay(shoulder: Vec3, nowMs: Long) {
         val w = world ?: run { ray = null; return }
-        val tip = w[LM.INDEX_TIP]
+        val tip = if (rayThroughKnuckle) w[LM.INDEX_MCP] else w[LM.INDEX_TIP]
         val d = tip - shoulder
         if (d.length() < 0.05f) { ray = null; return }
         val dir = d.normalized()

@@ -7,7 +7,8 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
 import com.deskvr.content.GeckoContent
-import com.deskvr.content.PcMirrorContent
+import com.deskvr.content.PcScreen
+import com.deskvr.content.PcScreenContent
 import com.deskvr.content.PointerAction
 import com.deskvr.content.ScreenContent
 import com.deskvr.content.TestPatternContent
@@ -305,19 +306,32 @@ class VrScene(
             if (firstFrame || projector == null || projector!!.intrinsics.width != frame.width) rebuildProjector()
             val proj = projector
             val cfg = settings.gestures
+            // A hand missing from this result breaks its "steady" run.
+            for (h in hands.values) if (frame.hands.none { it.hand == h.hand }) h.gate.onLost()
             for (lm in frame.hands) {
                 val h = hands.getValue(lm.hand)
+                val worldPts = if (proj != null) proj.landmarksInWorld(lm, head.history.at(frame.captureNs) ?: headQ) else null
+                // Ignore stray far-away "hands" and single-frame flickers (CardboardXR's gate).
+                val palmDist = worldPts?.let { (it[LM.WRIST] + it[LM.INDEX_MCP] + it[LM.PINKY_MCP]).div(3f).length() } ?: 0.4f
+                if (!h.gate.onResult(palmDist)) continue
                 h.present = true; h.lastSeenMs = nowMs; h.landmarks = lm
-                if (proj != null) {
-                    val q = head.history.at(frame.captureNs) ?: headQ
-                    h.pushWorld(proj.landmarksInWorld(lm, q), nowMs)
-                }
+                if (worldPts != null) h.pushWorld(worldPts, nowMs)
                 // Pinch
                 h.pinchRatio = HandGeometry.pinchRatio(lm)
                 when (h.pinch.update(h.pinchRatio, nowMs)) {
                     PinchEvent.PRESSED -> { h.freezeRay(nowMs); onPinch(h, true, nowMs) }
                     PinchEvent.RELEASED -> { h.freezeRay(nowMs); onPinch(h, false, nowMs) }
                     PinchEvent.NONE -> Unit
+                }
+                // Thumb + middle finger: right-click (tap) or scroll (drag) on PC screens.
+                // Only while the index finger is clearly open, so a closing fist isn't read as both.
+                h.middleRatio = HandGeometry.middlePinchRatio(lm)
+                if (!h.pinch.isPinched && h.pinchRatio > cfg.pinchOpenRatio || h.middlePinch.isPinched) {
+                    when (h.middlePinch.update(h.middleRatio, nowMs)) {
+                        PinchEvent.PRESSED -> { h.freezeRay(nowMs); onMiddlePinch(h, true) }
+                        PinchEvent.RELEASED -> onMiddlePinch(h, false)
+                        PinchEvent.NONE -> Unit
+                    }
                 }
                 // Web pose
                 val fingers = HandGeometry.fingers(lm, cfg)
@@ -339,6 +353,8 @@ class VrScene(
             if (h.present && nowMs - h.lastSeenMs > 200) {
                 h.present = false
                 if (h.pinch.handLost() == PinchEvent.RELEASED) onPinch(h, false, nowMs)
+                if (h.middlePinch.handLost() == PinchEvent.RELEASED) h.middle?.let { (it.entity.content as? PcScreen)?.endScroll() }
+                h.gate.onLost()
                 cancelGrab(h)
                 if (h.web.handLost(nowMs) == WebPoseEvent.RELEASED && menu.ownerHand == h.hand) menu.lock(nowMs)
                 h.palmProgress = h.palmHold.update(false, nowMs)
@@ -422,6 +438,7 @@ class VrScene(
             else -> null
         }
         if (hoverId != hoverIds[h.hand]) { hoverIds[h.hand] = hoverId; if (hoverId != null && h.grab == null) feedback.hover() }
+        updateMiddleDrag(h, ray)
         // Active grabs
         when (val g = h.grab) {
             is Grab.Content -> {
@@ -477,6 +494,33 @@ class VrScene(
             is Target.KeyT -> if (p === keyboardPanel) t else null
             else -> null
         }
+    }
+
+    private fun onMiddlePinch(h: HandRuntime, pressed: Boolean) {
+        if (pressed) {
+            val t = h.hit?.target as? Target.ScreenPart ?: return
+            val part = t.part as? ChromeHit.Content ?: return
+            if (t.entity.content !is PcScreen) return
+            focus(t.entity)
+            h.middle = MiddleGrab(t.entity, part.hit.u, part.hit.v, part.hit.u, part.hit.v)
+            return
+        }
+        val m = h.middle ?: return
+        h.middle = null
+        val pc = m.entity.content as? PcScreen ?: return
+        if (m.scrolling) pc.endScroll() else { feedback.click(); pc.rightClick(m.startU, m.startV) }
+    }
+
+    /** Follows a middle-finger drag on a PC screen and turns it into wheel notches. */
+    private fun updateMiddleDrag(h: HandRuntime, ray: Ray) {
+        val m = h.middle ?: return
+        val rect = m.entity.rect
+        val r = WorldRect(rect.center, rect.right, rect.up, 1e3f, 1e3f, rect.curveRadius).intersect(ray) ?: return
+        val u = r.localX / (2f * rect.halfWidth) + 0.5f
+        val v = 0.5f - r.localY / (2f * rect.halfHeight)
+        if (!m.scrolling && (abs(u - m.startU) > 0.02f || abs(v - m.startV) > 0.02f)) m.scrolling = true
+        if (m.scrolling) (m.entity.content as? PcScreen)?.scrollDrag(m.startU, m.startV, u - m.u, v - m.v)
+        m.u = u; m.v = v
     }
 
     private fun onPinch(h: HandRuntime, pressed: Boolean, nowMs: Long) {
@@ -606,22 +650,36 @@ class VrScene(
         }
         ScreenKind.PC_MONITOR -> {
             val info = pcInfo
-            PcMirrorContent(pcApi, s.source.toIntOrNull() ?: 1, 30, info?.controlEnabled ?: false, info?.controlPort ?: (settings.pcPort + 1))
+            PcScreenContent(pcApi, s.source.toIntOrNull() ?: 1, settings.pcFps, settings.pcBitrateKbps, settings.pcVideo,
+                info?.controlEnabled ?: false, info?.controlPort ?: (settings.pcPort + 1))
         }
         ScreenKind.TEST_PATTERN -> TestPatternContent()
     }
 
+    /**
+     * Opens every Windows display that isn't open yet (real monitors and virtual displays), one
+     * floating screen each, sized to the display's shape, then lines them up. Pressing it again
+     * when all are open says so.
+     */
     private fun spawnPcScreen(nowMs: Long) {
-        if (!pcApi.configured) { showMessage("Set your PC's address and token in Settings first.", nowMs); return }
-        showMessage("Asking the PC for its monitors…", nowMs)
+        if (!pcApi.configured) { showMessage("Set up your PC in Settings first (Find my PC, then the pairing code).", nowMs); return }
+        showMessage("Asking the PC for its displays…", nowMs)
         refreshPcInfo { info, error ->
             val now = SystemClock.uptimeMillis()
             if (info == null) { showMessage(error ?: "Couldn't reach the PC", now); return@refreshPcInfo }
             val shown = screens.filter { it.state.kind == ScreenKind.PC_MONITOR }.map { it.state.source }.toSet()
-            val m = info.monitors.firstOrNull { it.index.toString() !in shown }
-            if (m == null) { showMessage("All ${info.monitors.size} PC monitors are already open.", now); return@refreshPcInfo }
-            val size = ScreenSize.fromDiagonal(settings.defaultDiagonalIn, m.width.toFloat() / m.height)
-            spawnScreen(ScreenKind.PC_MONITOR, "", size, m.index.toString())
+            val toOpen = info.monitors.filter { it.index.toString() !in shown }
+            if (toOpen.isEmpty()) { showMessage("All ${info.monitors.size} PC displays are already open.", now); return@refreshPcInfo }
+            var opened = 0
+            for (m in toOpen) {
+                val size = ScreenSize.fromDiagonal(settings.defaultDiagonalIn, m.width.toFloat() / m.height)
+                if (spawnScreen(ScreenKind.PC_MONITOR, "", size, m.index.toString(), announce = true) != null) opened++
+            }
+            val pcCount = screens.count { it.state.kind == ScreenKind.PC_MONITOR }
+            if (opened > 1 && pcCount == screens.size && pcCount <= 3) applyLayout(SnapLayout.ROW_OF_3.name)
+            val virt = toOpen.count { it.virtual }
+            val note = if (info.monitors.size < 3) " Add virtual displays on the PC for more (setup_virtual_displays.ps1)." else ""
+            showMessage("Opened $opened PC display(s)" + (if (virt > 0) ", $virt virtual" else "") + (if (info.video) "" else " (MJPEG: update the PC companion for H.264)") + "." + note, now)
         }
     }
 
@@ -937,7 +995,7 @@ class VrScene(
                 String.format(Locale.US, "%.0f fps  %.1f ms cpu", fps.fps, frameMsAvg),
                 String.format(Locale.US, "hands %.0f/s  %s ms  %s", handTracker.resultFps, f?.inferenceMs ?: "-", handTracker.delegateName),
                 String.format(Locale.US, "head %.0f Hz  thermal %s", head.sampleRateHz, ThermalStatus.name(lastThermal)),
-            )
+            ) + screens.mapNotNull { (it.content as? PcScreen)?.diagnostics() }
             hud.visible = true
         } else if (!settings.perfHud) hud.visible = false
         if (!settings.perfHud && lastThermal >= ThermalStatus.SEVERE) {

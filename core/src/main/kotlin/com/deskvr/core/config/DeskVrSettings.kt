@@ -5,6 +5,12 @@ import com.deskvr.core.screens.ResizeMode
 
 enum class CameraLens { MAIN_WIDE, ULTRAWIDE }
 
+/** How the headset reaches the Windows PC. USB uses `adb reverse`, so the PC is 127.0.0.1. */
+enum class PcConnection { WIFI, USB }
+
+/** Video format for PC screens. AUTO = H.264 when the companion offers it, else MJPEG. */
+enum class PcVideoMode { AUTO, H264, MJPEG }
+
 /** How hands are drawn in VR. */
 enum class HandStyle { OFF, FINGERTIPS, SKELETON }
 
@@ -33,6 +39,11 @@ data class DeskVrSettings(
     val pcHost: String = "",
     val pcPort: Int = 8765,
     val pcToken: String = "",
+    val pcConnection: PcConnection = PcConnection.WIFI,
+    val pcVideo: PcVideoMode = PcVideoMode.AUTO,
+    val pcFps: Int = 30,
+    /** 0 = let the companion pick (about 6 Mbit/s per 1080p30 screen). */
+    val pcBitrateKbps: Int = 0,
     // Hand tracking
     val handTrackingFps: Int = 30,
     val shoulderOffsetX: Float = 0.18f,
@@ -64,9 +75,11 @@ data class DeskVrSettings(
         passthroughOffsetX = passthroughOffsetX.coerceIn(-0.5f, 0.5f),
         passthroughOffsetY = passthroughOffsetY.coerceIn(-0.5f, 0.5f),
         passthroughOpacity = passthroughOpacity.coerceIn(0f, 1f),
-        defaultDiagonalIn = defaultDiagonalIn.coerceIn(10f, 57f),
+        defaultDiagonalIn = defaultDiagonalIn.coerceIn(5f, 55f),
         defaultDistanceM = defaultDistanceM.coerceIn(0.5f, 4f),
         pcPort = pcPort.coerceIn(1, 65535),
+        pcFps = pcFps.coerceIn(15, 60),
+        pcBitrateKbps = if (pcBitrateKbps <= 0) 0 else pcBitrateKbps.coerceIn(1000, 40000),
         handTrackingFps = handTrackingFps.coerceIn(5, 60),
         uiScale = uiScale.coerceIn(0.8f, 1.4f),
         uiSoundVolume = uiSoundVolume.coerceIn(0f, 1f),
@@ -79,6 +92,9 @@ data class DeskVrSettings(
         handTrackingFps = minOf(handTrackingFps, 15),
         glassBlur = false,
     )
+
+    /** The address the headset should use for the PC: loopback over USB, the typed address on Wi-Fi. */
+    val pcEffectiveHost: String get() = if (pcConnection == PcConnection.USB) "127.0.0.1" else pcHost.trim()
 
     /** Content resolution multiplier under low power. */
     val contentResolutionScale: Float get() = if (lowPowerMode) 0.75f else 1.0f
