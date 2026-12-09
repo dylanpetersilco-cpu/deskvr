@@ -7,6 +7,10 @@ enum class SnapLayout(val label: String) {
     ROW_OF_3("Row of 3"),
     GRID_2X2("2 x 2"),
     CENTER_PLUS_SIDES("Big centre + 2 sides"),
+    /** Desk preset for many monitors: 2 rows x 3 columns, 24-inch screens. */
+    DESK_GRID_2X3("Desk: 2 x 3 grid"),
+    /** Desk preset for many monitors: one wide arc (two arcs above 6), 24-inch screens, a bit further away. */
+    DESK_ARC("Desk: arc"),
 }
 
 /** Arranges screens. All angles are around the head; screens always face the head. */
@@ -52,8 +56,14 @@ object LayoutEngine {
      */
     fun snap(screens: List<ScreenState>, layout: SnapLayout, headYaw: Float, distance: Float): List<ScreenState> {
         if (screens.isEmpty()) return screens
+        if (layout == SnapLayout.DESK_GRID_2X3 || layout == SnapLayout.DESK_ARC) {
+            val ordered = screens.sortedWith(compareByDescending<ScreenState> { it.pose.pitch > 0.1f }
+                .thenByDescending { wrapAngle(it.pose.yaw - headYaw) })
+            return desk(ordered, layout, headYaw, distance)
+        }
         val ordered = screens.sortedByDescending { wrapAngle(it.pose.yaw - headYaw) }
         return when (layout) {
+            SnapLayout.DESK_GRID_2X3, SnapLayout.DESK_ARC -> desk(ordered, layout, headYaw, distance)
             SnapLayout.ROW_OF_3 -> {
                 val slots = ordered.take(3).map { it.resized(ScreenSize.fromDiagonal(27f, 16f / 9f)) }
                 arc(slots, headYaw, distance) + overflow(ordered.drop(3), headYaw, distance)
@@ -76,6 +86,37 @@ object LayoutEngine {
                     else -> listOf(portrait[0], big, portrait[1])
                 }
                 arc(row, headYaw, distance) + overflow(ordered.filter { it !== center && it !in sides }, headYaw, distance)
+            }
+        }
+    }
+
+    /**
+     * "Desk layout" for many monitors. Keeps each screen's aspect ratio (monitors can be portrait),
+     * sizes them to [diagonalIn] and arranges 2 rows x 3 columns or a wide arc. Order is preserved:
+     * first item = top-left (grid) / leftmost (arc). Extra screens beyond 6 go to a further row.
+     */
+    fun desk(screens: List<ScreenState>, layout: SnapLayout, headYaw: Float, distance: Float, diagonalIn: Float = 24f): List<ScreenState> {
+        if (screens.isEmpty()) return screens
+        val sized = screens.map { s ->
+            val aspect = (s.size.widthM / s.size.heightM).takeIf { it.isFinite() && it > 0f } ?: (16f / 9f)
+            s.resized(ScreenSize.fromDiagonal(diagonalIn, aspect))
+        }
+        return when (layout) {
+            SnapLayout.DESK_GRID_2X3 -> {
+                val first = sized.take(6)
+                val top = first.take(3); val bottom = first.drop(3)
+                val pitch = rowPitchFor(first.maxOf { it.size.heightM }, distance)
+                arc(top, headYaw, distance, pitch) + arc(bottom, headYaw, distance, -pitch) +
+                    arc(sized.drop(6), headYaw, distance + 0.35f, -3f * pitch)
+            }
+            else -> {
+                // Push the arc back a little when it gets wide so the outer screens stay comfortable.
+                val d = distance + 0.08f * (sized.size.coerceAtMost(6) - 3).coerceAtLeast(0)
+                if (sized.size <= 6) arc(sized, headYaw, d)
+                else {
+                    val pitch = rowPitchFor(sized.maxOf { it.size.heightM }, d)
+                    arc(sized.take(6), headYaw, d, pitch) + arc(sized.drop(6), headYaw, d, -pitch)
+                }
             }
         }
     }

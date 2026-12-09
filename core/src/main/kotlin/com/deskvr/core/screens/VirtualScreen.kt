@@ -11,7 +11,7 @@ data class ScreenState(
     val size: ScreenSize,
     val curved: Boolean = false,
     val resolution: ContentResolution = ContentSizing.forSize(size),
-    /** URL for web screens, monitor index (as text) for PC screens. */
+    /** URL for web screens; for PC screens "monitor:N", "window:HWND" or a bare monitor number (old layouts). */
     val source: String = "",
 ) {
     val rect: WorldRect get() = WorldRect.forScreen(pose, size, curved)
@@ -20,7 +20,7 @@ data class ScreenState(
 
 object ScreenLimits {
     const val MAX_WEB_SCREENS = 4
-    const val MAX_PC_SCREENS = 6
+    const val MAX_PC_SCREENS = 10
     const val CAP_MESSAGE = "You already have 4 web screens open. Close one to open another."
 
     fun canAdd(existing: List<ScreenState>, kind: ScreenKind): Boolean = when (kind) {

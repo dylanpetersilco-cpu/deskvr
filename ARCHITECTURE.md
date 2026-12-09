@@ -14,15 +14,17 @@
  │  pc-server/server.py (one process)           │   Wi-Fi or USB  │ PcVideoContent per screen:               │
  │   /video?monitor=N  capture → H.264 encoder  │ ═══════════════▶│  HTTP → VideoStreamParser → MediaCodec   │
  │     (NVENC/QSV/AMF/MF, else x264) per display│  DeskVR video   │  (hardware) → SurfaceTexture → mipmapped │
- │   /stream  MJPEG fallback                    │  stream v1      │  texture (TextureCopier)                 │
+ │   /stream  MJPEG fallback; ?source=window:H  │  stream v1      │  texture (TextureCopier)                 │
  │   /monitors names, virtual flag, VDD status  │                 │  falls back to PcMirrorContent (MJPEG)   │
  │   /pair 6-digit code → token                 │                 │                                          │
  │   /stats capture/encode ms, fps, Mbit/s      │                 │ Hands: CameraX → MediaPipe → HandGate →  │
- │   UDP 47620 "Find my PC"                     │◀═══════════════ │  PinchDetector (index, middle) →         │
- │   ws :8766 input bridge (pynput):            │  JSON input     │  PalmPredictor → knuckle ray → PcControl │
+ │   UDP 47620 "Find my PC"                     │◀═══════════════ │  GestureClassifier → PinchTouch (direct  │
+ │   ws :8766 input bridge (pynput):            │  JSON input     │  touch, no ray) → PcScreenContent → PcControl │
  │     move, left/right/middle, wheel,          │                 │                                          │
  │     keys + Ctrl/Alt/Shift/Win, text          │                 │ Bluetooth keyboard/mouse on the phone →  │
- │   UsbLink: adb reverse tcp:8765/8766         │                 │  PcControl.key / text                    │
+ │   UsbLink: adb reverse tcp:8765/8766         │
+ │   app.py: window + tray, pairing QR, VDD     │
+ │     install/remove (confirmed + UAC)         │                 │  PcControl.key / text                    │
  └──────────────────────────────────────────────┘                 └──────────────────────────────────────────┘
 ```
 
@@ -63,3 +65,17 @@ Each headset screen opens its own `/video?monitor=N` stream. The companion captu
 | Pinch the handle bar / corner | Move / resize the floating screen (never sent to Windows) |
 | Two-hand pinch on a screen | Scale it |
 | Phone's Bluetooth keyboard | Keys and shortcuts (Ctrl/Alt/Shift/Win held) |
+
+## Pass 2 additions
+
+- **App windows without a driver:** `/stream?source=window:HWND` (PrintWindow capture, MJPEG only) and
+  pointer input aimed at that window (`"window": HWND` in the input message; the PC maps it onto the
+  window's current rectangle and brings it to the front on press).
+- **Performance manager** (`core/stream/StreamPlanner.kt`): per-screen stream size from apparent size,
+  slow then pause out of view, total decode budget. `PcScreenContent.applyPlan` forwards it to the H.264
+  player (pause closes the stream so the PC stops encoding) or the MJPEG player.
+- **Hands:** pass 2 replaced the pointer ray with direct touch in image space (see `HAND_REPORT.md`).
+  Only the stray-hand gate and the pinch thresholds were kept from the earlier ray model.
+- **PC app:** `DeskVR-PC.exe` (PyInstaller, one file, window + tray). It shows the pairing QR
+  (`deskvr://pair?host&port&code&name`, never the token), serves the phone app at `/` and `/DeskVR.apk`
+  on the LAN, and installs or removes the Virtual Display Driver only after a confirmation box and UAC.

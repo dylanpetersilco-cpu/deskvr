@@ -39,4 +39,9 @@ write("ui_open", tone([(S["openHz"], S["openHz"], 0.09, 30), (S["openHz"] * 1.5,
 write("ui_close", tone([(S["closeHz"] * 1.5, S["closeHz"] * 1.5, 0.08, 34), (S["closeHz"], S["closeHz"], 0.13, 26)], 0.20))
 write("ui_recenter", tone([(S["openHz"], S["openHz"], 0.08, 28), (S["openHz"] * 1.25, S["openHz"] * 1.25, 0.08, 28), (S["openHz"] * 1.5, S["openHz"] * 1.5, 0.18, 18)], 0.22))
 write("ui_toast", tone([(S["clickHz"] * 0.75, S["clickHz"] * 0.75, 0.12, 30)], 0.14))
+# Grab: a low soft "thock" rising slightly; release: the mirror image, falling.
+write("ui_grab", tone([(S["clickHz"] * 0.55, S["clickHz"] * 0.7, 0.06, 45)], 0.30))
+write("ui_release", tone([(S["clickHz"] * 0.7, S["clickHz"] * 0.5, 0.07, 40)], 0.24))
+# Touch: a very short tick for pinch-down on content.
+write("ui_touch", tone([(S["clickHz"] * 1.2, S["clickHz"] * 1.2, 0.02, 200)], 0.16))
 print("wrote UI sounds to", OUT)

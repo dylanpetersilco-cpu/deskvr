@@ -1,6 +1,6 @@
 # DeskVR
 
-DeskVR turns a Samsung Galaxy S21, S22 or S23 in a plastic phone-VR case into a seated virtual desk **for your Windows PC**. The PC is the computer; the headset shows its displays as floating monitors. With the free Virtual Display Driver, Windows gets 3 (or more) extra monitors that exist only in the headset, each a separate desktop you can drag apps onto, streamed as H.264 over Wi-Fi or a USB cable. You can also open web pages (Browser, Claude, YouTube) as screens. You control them with your hands, which the phone's rear camera tracks, and you type with a Bluetooth keyboard, an in-VR keyboard or voice dictation.
+DeskVR turns a Samsung Galaxy S21, S22 or S23 in a plastic phone-VR case into a seated virtual desk **for your Windows PC**. The PC is the computer; the headset shows its displays as floating monitors. With the free Virtual Display Driver, Windows gets 3 (or more) extra monitors that exist only in the headset, each a separate desktop you can drag apps onto, streamed as H.264 over Wi-Fi or a USB cable. You can also open web pages as screens. You control them with your hands, which the phone's rear camera tracks, and you type with a Bluetooth keyboard, an in-VR keyboard or voice dictation.
 
 > **Honesty note.** The app was written and compiled in the cloud. Its logic has unit tests, and the PC companion's capture and H.264 encoding ran on a GitHub-hosted Windows machine, but **nothing has run on a real phone, headset or your own Windows PC yet.** Expect to tune settings, and expect some bugs on the first run. [BUILD_REPORT.md](BUILD_REPORT.md) lists the most likely problem spots. `tools/check_windows_env.ps1` was also **not run on a real Windows machine**.
 
@@ -16,18 +16,24 @@ What's in this repo:
 | `AUDIT.md` | The projects and tools compared, with licences |
 | `DECISIONS.md` | Every design choice and the reason for it |
 | `BUILD_REPORT.md` | Status of every feature, known risks and shortcuts |
+| `dist/` | `INSTALL.md` (10 steps) and `QUICKSTART.md`; CI adds `DeskVR.apk` and `DeskVR-PC.exe` |
+| `PASS2_DECISIONS.md`, `HAND_REPORT.md`, `FIXES_REPORT.md`, `KNOWN_ISSUES.md` | Pass 2 decisions and reports |
+| `THIRD_PARTY.md` | Every library, its version and licence (read the H.264/GPL note) |
 
 ---
 
-## 1. Quickest route: download the ready-made APK (no build tools needed)
+## 1. Quickest route: the ready-made PC app and phone app (no build tools)
 
-GitHub builds the app automatically every time code is pushed.
+GitHub builds both apps every time code is pushed.
 
 1. Open https://github.com/dylanpetersilco-cpu/deskvr/actions and sign in.
 2. Click the newest run with a green tick.
-3. Scroll to **Artifacts** and click **deskvr-debug-apk**. A zip file downloads.
-4. Unzip it. Inside is `app-debug.apk`.
-5. Install it on your phone with adb (section 3) or by copying it over (section 3, option B).
+3. Scroll to **Artifacts** and click **DeskVR-dist**. A zip downloads with `DeskVR.apk`,
+   `DeskVR-PC.exe`, `INSTALL.md` and `QUICKSTART.md`.
+4. Follow **`INSTALL.md`** (10 steps, written for Samsung phones). You never need Python, adb or
+   Android Studio for this route.
+
+(`deskvr-debug-apk` is still there for developers.)
 
 ## 2. Get the code onto your Windows PC
 
@@ -109,18 +115,28 @@ adb logcat | findstr DeskVR
 3. Back in settings, tap **Start VR**, put the phone in the case (screen facing the lenses, rear camera uncovered), and put the headset on.
 4. Look straight ahead and press **volume down** to recenter. Holding an open palm toward the camera for 1.5 s also recenters.
 
-### Basic controls
+### Gesture guide (no controllers, no pointer)
+
+You touch things where you see your hands. The rear camera sees your hand where it appears in the
+passthrough, so reach toward a screen as if it were in front of you.
 
 | Do this | Result |
 |---|---|
-| Point, then pinch thumb and index finger | Click wherever the ray points |
-| Pinch and hold the bar under a screen, then move | Move the screen (move your hand toward or away from you to change its distance) |
-| Pinch a screen corner and drag | Resize |
-| Pinch with both hands on one screen and spread them | Scale the screen |
-| Pinch and drag on page content | Scroll |
-| "Web" pose: thumb, index and pinky out, middle and ring curled, palm facing you, held ¼ second | Opens the quick menu (Browser, Claude, YouTube, PC Screen) beside that hand. Point and pinch with your **other** hand to pick. |
-| Volume down | Recenter |
-| Bluetooth keyboard | Types into the focused screen (the brighter one; other screens are slightly dimmed) |
+| Open hand near a screen | The screen glows softly and lifts a little: it is the one you'll act on |
+| Pinch thumb + index on something and let go quickly (under 0.3 s) | Click / tap there |
+| Pinch and hold still about half a second | Long press (right-click on a PC screen) |
+| Pinch and drag | Scroll (drag up to scroll down, like a phone) |
+| Long press, then drag | Drag with the button held (select text, move a window on the PC) |
+| Make a **fist** over a screen and move | Move the screen; push your hand forward or pull it back to change its distance |
+| Fist on a **corner** and pull | Resize, shape kept |
+| One fist on each side of a screen, spread or close your hands | Scale it |
+| "Web" pose: thumb, index and little finger out, middle and ring curled, held ¼ s | Opens the quick menu beside that hand; pick with your other hand |
+| Open palm facing the camera, held until the ring fills | Recenter (or press volume-down) |
+| Bluetooth keyboard | Types into the focused screen |
+
+A pinch released "hesitantly" (between 0.3 and 0.55 s) does nothing, so you don't click by accident.
+Hands are drawn as your **real hands** cut out from the camera (Settings > Hands > Hand look:
+Real, Virtual, Both or Off). Settings > Hands > **Calibrate reach** (15 s) tunes touch to your arm.
 
 The **dock** floats below your screens: Home (gather screens), Browser, Claude, YouTube, PC (a dot means it's open), then Layouts, Keyboard, Passthrough, Recenter, and a pill with the clock and battery. Pinch that pill for **quick settings** (volume, passthrough, eye distance, lens sliders, low power, 60/120 Hz, Settings, Exit VR). Dictation is the mic key on the in-VR keyboard.
 
@@ -134,37 +150,44 @@ Your PC does the work; the headset shows its displays as floating screens you ca
 
 ### 5a. One-time setup on the PC
 
-1. You need Python 3.11 or newer. If you don't have it, open PowerShell and run `winget install Python.Python.3.12`.
-2. **Add virtual monitors (recommended, gives you 3 extra screens):** in File Explorer open `deskvr\pc-server`, right-click **setup_virtual_displays.ps1** and choose **Run with PowerShell**. Click **Yes** when Windows asks for administrator rights. It installs the free *Virtual Display Driver* and creates 3 virtual monitors. Check in **Settings > System > Display**: you should see extra numbered displays. Want a different number? Run it from PowerShell as `.\setup_virtual_displays.ps1 -Count 2`.
-3. Double-click **run_server.bat** in the same folder. The first run installs what it needs (a minute or two).
-4. **Windows Firewall prompt** (*"Windows Defender Firewall has blocked some features of Python"*): tick **Private networks**, leave **Public networks** unticked, click **Allow access**. Your Wi-Fi should be set to *Private* in **Settings > Network & internet > Wi-Fi > (your network)**.
-5. The window shows a **PAIRING CODE** (6 digits), the PC address, which displays it found (virtual ones are marked), and which video encoder it will use.
-6. To click and type on the PC from VR: close the window, open `pc-server\config.json` in Notepad, change `"allow_control": false` to `true`, save, and start **run_server.bat** again.
+1. Start **DeskVR-PC.exe** (from the `DeskVR-dist` download, section 1). SmartScreen: **More info**
+   > **Run anyway**. Firewall: tick **Private networks** > **Allow access**.
+   (From source instead: double-click `pc-server\run_server.bat`; build the exe with `pc-server\build_pc.bat`.)
+2. The DeskVR window shows a pairing **QR code**, the 6-digit code, and what the phone may show:
+   each monitor, and optionally **Single app windows (no driver needed)**.
+3. **More monitors (recommended):** set **How many** and click **Add virtual monitors**. A box shows
+   exactly what will be installed (Virtual Display Driver 26.12.3, its source, MIT licence and
+   SHA-256). Click **OK**, then **Yes** at the Windows prompt. **Remove virtual monitors** undoes it
+   (or run `vdd\uninstall_vdd.bat`). Nothing is ever installed without that box and the Windows prompt.
+4. **Mouse and keyboard from VR is off** until you tick **Allow mouse and keyboard control from VR**.
+5. Optional: **Start with Windows**. Closing the window keeps DeskVR in the tray; **Quit DeskVR** stops it.
 
-### 5b. Connect the headset (Wi-Fi)
+### 5b. Pair the headset
 
 1. Phone and PC on the same Wi-Fi.
-2. In DeskVR's settings, under **Windows PC**, leave Connection on **Wi-Fi** and tap **Find my PC**. It fills in the address. (If nothing is found, tap **Advanced** and type the address the PC window shows.)
-3. Type the 6-digit **pairing code** from the PC window and tap **Pair**.
-4. Tap **Test connection**. It should say how many displays it found and "H.264 video".
+2. On the phone: Settings > **Pair with PC (scan QR code)** and point it at the QR code. Or tap
+   **Find my PC**, then type the 6-digit code and tap **Pair**.
+3. **Test connection** says how many displays and windows it found, and whether video is H.264.
 
 ### 5c. Or connect with a USB cable
 
-The cable carries data, not video, so any USB-C cable that transfers data works. The phone can't take video *in* over USB-C; DeskVR doesn't need it to.
+The cable carries data, not video, so any USB-C cable that transfers data works.
 
-1. Turn on USB debugging on the phone (section 3), and install adb on the PC: `winget install Google.PlatformTools`.
-2. Plug the phone into the PC and tap **Allow** on the phone's "Allow USB debugging?" prompt.
-3. Start **run_server.bat**. Its window says `USB link: phone ... -> this PC port 8765` when the cable link is ready.
-4. In DeskVR's settings choose Connection **USB cable**, pair with the code as above, and tap **Test connection**.
+1. Turn on USB debugging on the phone (section 3) and install adb on the PC: `winget install Google.PlatformTools`.
+2. Plug in the phone and tap **Allow** on "Allow USB debugging?".
+3. The PC app sets up the link by itself. In DeskVR's settings choose Connection **USB cable**, pair, and test.
 
 ### 5d. In VR
 
-1. Press the **PC** button in the dock. Every Windows display that isn't open yet appears as a floating screen, three in a row.
-2. On a PC screen: point and **pinch thumb + index** to click; hold the pinch and move to drag. **Pinch thumb + middle finger** and let go for a **right-click**; pinch thumb + middle finger and move your hand to **scroll**.
-3. A Bluetooth keyboard and mouse paired with the phone type and click on the PC screen you last pointed at (shortcuts like Ctrl+C work).
-4. Move a screen by pinching its handle bar; resize by pinching a corner (shape stays locked; hold a pinch with your other hand for free resizing); two-hand pinch to scale. The size button steps through 6 to 50 inches.
-5. Video quality: Settings > **Windows PC** > Video (Auto / H.264 / MJPEG), frame rate and bitrate. Turn on the performance overlay to see each PC screen's fps, bitrate and decode time.
-6. Stop the companion by closing its window or pressing Ctrl+C.
+1. Dock > **PC** opens the PC picker: one tile per monitor and per shared app window, plus
+   **Add all monitors** and the desk layout (arc or 2x3 grid). Up to 10 PC screens.
+2. Each screen is its own stream. Screens you aren't looking at drop to a few frames per second,
+   then pause after about 8 s; sizes follow how big each screen looks; the total stays within the
+   phone's decode budget (lower in Low power mode).
+3. Touch PC screens with the gestures above. Input goes to the display or window you touch.
+4. Video: Settings > **Windows PC** > Video (Auto / H.264 / MJPEG), frame rate and bitrate. App
+   windows always use MJPEG.
+5. Something wrong? Settings > **Check my setup**, then **Copy debug report**.
 
 ## 6. Calibration guide (the lenses in your case are unknown, so tune these)
 

@@ -11,6 +11,8 @@ import com.deskvr.core.net.AnnexB
 import com.deskvr.core.net.VideoStream
 import com.deskvr.core.net.VideoStreamParser
 import com.deskvr.core.screens.ContentResolution
+import com.deskvr.core.stream.StreamPlan
+import com.deskvr.core.stream.StreamState
 import com.deskvr.gl.Draw
 import com.deskvr.gl.GlUtil
 import com.deskvr.gl.TextureCopier
@@ -58,6 +60,8 @@ class PcVideoContent(
     @Volatile private var pendingSize: Pair<Int, Int>? = null
     private var thread: Thread? = null
     @Volatile private var currentResponse: Response? = null
+    @Volatile private var paused = false
+    private val wake = Object()
 
     // Statistics (written by the network thread, read by diagnostics)
     @Volatile var decoderName = ""; private set
@@ -82,6 +86,7 @@ class PcVideoContent(
         var backoffMs = 1000L
         while (running) {
             if (!api.configured) { statusText = "Set the PC address in Settings"; sleep(2000); continue }
+            if (paused) { synchronized(wake) { try { wake.wait(1000) } catch (_: InterruptedException) {} }; continue }
             var codec: MediaCodec? = null
             try {
                 val res = requested
@@ -102,7 +107,7 @@ class PcVideoContent(
                     var configured = false
                     val info = MediaCodec.BufferInfo()
                     var frames = 0; var bytes = 0L; var decodeNs = 0L; var tReport = System.nanoTime()
-                    while (running && !restartRequested) {
+                    while (running && !restartRequested && !paused) {
                         val n = input.read(chunk)
                         if (n < 0) break
                         for (f in parser.feed(chunk, 0, n)) {
@@ -136,6 +141,8 @@ class PcVideoContent(
                 restartRequested = false
             } catch (e: Exception) {
                 if (!running) break
+                if (paused) continue
+                if (restartRequested) { restartRequested = false; continue }
                 Log.w(TAG, "Video stream error: ${e.message}")
                 statusText = "Can't reach PC at ${api.baseUrl("").host}. Retrying… (${e.message?.take(60)})"
                 sleep(backoffMs)
@@ -216,6 +223,23 @@ class PcVideoContent(
         if (resolution == requested) return
         requested = resolution
         restartRequested = true
+        try { currentResponse?.close() } catch (_: Exception) {}
+    }
+
+    /**
+     * Performance manager input. PAUSED closes the stream (the PC stops encoding this display) until
+     * the screen comes back into view; otherwise the stream is resized to what the screen can show.
+     * The decoder keeps every frame while streaming because H.264 frames depend on each other.
+     */
+    fun applyPlan(plan: StreamPlan) {
+        val wasPaused = paused
+        paused = plan.state == StreamState.PAUSED
+        if (paused) {
+            if (!wasPaused) { statusText = "Paused while out of view"; try { currentResponse?.close() } catch (_: Exception) {} }
+            return
+        }
+        setResolution(ContentResolution(plan.width, plan.height))
+        if (wasPaused) { statusText = "Resuming…"; synchronized(wake) { wake.notifyAll() } }
     }
 
     // Input goes through PcScreenContent's PcControl; these are unused here.
@@ -232,6 +256,7 @@ class PcVideoContent(
     override fun releaseGl() {
         running = false
         try { currentResponse?.close() } catch (_: Exception) {}
+        synchronized(wake) { wake.notifyAll() }
         thread?.interrupt()
         try { thread?.join(300) } catch (_: InterruptedException) {}
         thread = null

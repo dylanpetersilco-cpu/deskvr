@@ -1,0 +1,49 @@
+package com.deskvr.core.render
+
+import com.deskvr.core.config.DeskVrSettings
+import com.deskvr.core.config.HandLook
+
+/**
+ * What the VR renderer draws for each eye, in order (back to front). The renderer walks this list,
+ * so tests can check the default experience: no ray, no cursor, nothing mouse-like.
+ */
+enum class RenderLayer {
+    /** Dark "void" behind everything (passthrough off or translucent). */
+    VOID,
+    /** Live camera image, head-locked. */
+    PASSTHROUGH,
+    /** The floating screens. */
+    SCREENS,
+    /** Hover glow and lift on the window a hand is over. */
+    HOVER_GLOW,
+    /** Glass UI: dock, panels, keyboard, menu, toasts. */
+    GLASS_UI,
+    /** Translucent glow hands (soft skeleton + fingertip glows). */
+    VIRTUAL_HANDS,
+    /** Real hands: passthrough pixels inside the hand mask, above the virtual content. */
+    REAL_HANDS_CUTOUT,
+    /** Ripple where a pinch touched (feedback effect, not a cursor). */
+    TOUCH_RIPPLES,
+    /** Recenter progress ring around an open palm. */
+    RECENTER_RING,
+    /** Advanced debug only: a pointer line from the fingertip. Never in the default plan. */
+    DEBUG_POINTER,
+}
+
+object RenderPlan {
+    fun layers(s: DeskVrSettings): List<RenderLayer> = buildList {
+        add(RenderLayer.VOID)
+        add(RenderLayer.PASSTHROUGH)
+        add(RenderLayer.SCREENS)
+        if (s.hoverGlow) add(RenderLayer.HOVER_GLOW)
+        add(RenderLayer.GLASS_UI)
+        if (s.handLook == HandLook.VIRTUAL || s.handLook == HandLook.BOTH) add(RenderLayer.VIRTUAL_HANDS)
+        if (s.handLook == HandLook.REAL || s.handLook == HandLook.BOTH) add(RenderLayer.REAL_HANDS_CUTOUT)
+        add(RenderLayer.TOUCH_RIPPLES)
+        add(RenderLayer.RECENTER_RING)
+        if (s.debugShowPointer) add(RenderLayer.DEBUG_POINTER)
+    }
+
+    /** Layers that would look like a mouse pointer. None of them may be on by default. */
+    val POINTER_LIKE = setOf(RenderLayer.DEBUG_POINTER)
+}

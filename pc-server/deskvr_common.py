@@ -27,6 +27,12 @@ class Config:
     jpeg_quality: int = 75
     # "auto" uses DXGI Desktop Duplication when it works and GDI otherwise; "gdi" forces GDI.
     capture: str = "auto"
+    # Single app windows may be shown in VR (PrintWindow, no driver).
+    share_windows: bool = True
+    # Start DeskVR when you sign in to Windows. OFF by default.
+    start_with_windows: bool = False
+    # How many virtual monitors "Add virtual monitors" asks the driver for.
+    virtual_monitors: int = 3
     token: str = field(default_factory=lambda: secrets.token_urlsafe(9))
 
 
@@ -142,3 +148,32 @@ KEY_NAMES = {
     "insert": "insert", "capslock": "caps_lock", "printscreen": "print_screen",
     **{f"f{i}": f"f{i}" for i in range(1, 13)},
 }
+
+
+# ---------------------------------------------------------------- QR pairing and window sources (pass 2)
+
+def pairing_uri(host: str, port: int, code: str, name: str = "") -> str:
+    """Text of the pairing QR code: the headset scans it, then calls /pair with the code (never the token)."""
+    from urllib.parse import quote
+    q = f"host={quote(host)}&port={int(port)}&code={quote(code)}"
+    if name:
+        q += f"&name={quote(name)}"
+    return f"deskvr://pair?{q}"
+
+
+def parse_pairing_uri(uri: str) -> dict:
+    """Inverse of pairing_uri (the phone has its own Kotlin copy)."""
+    from urllib.parse import parse_qs, urlparse
+    u = urlparse(uri)
+    if u.scheme != "deskvr" or u.netloc != "pair":
+        raise ValueError("not a DeskVR pairing code")
+    q = parse_qs(u.query)
+    return {"host": q["host"][0], "port": int(q["port"][0]), "code": q["code"][0], "name": (q.get("name") or [""])[0]}
+
+
+def parse_window_source(text: str | None) -> int | None:
+    """'window:1234' -> 1234; anything else -> None (a monitor)."""
+    if not text or not text.startswith("window:"):
+        return None
+    num = text.partition(":")[2]
+    return int(num) if num.isdigit() else None

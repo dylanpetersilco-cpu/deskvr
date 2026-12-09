@@ -13,13 +13,57 @@ import java.util.concurrent.TimeUnit
 
 data class PcMonitor(
     val index: Int, val width: Int, val height: Int, val left: Int, val top: Int, val primary: Boolean,
-    val name: String = "", val virtual: Boolean = false,
+    val name: String = "",
+    /** True for a monitor made by the optional virtual display driver. */
+    val virtual: Boolean = false,
 ) {
     val label get() = (if (virtual) "Virtual display $index" else "Display $index") + " (${width}x$height)"
+    val sourceId get() = "monitor:$index"
 }
 
-/** [video] is true when the companion can send H.264 (older companions only send MJPEG). */
-data class PcInfo(val monitors: List<PcMonitor>, val controlEnabled: Boolean, val controlPort: Int, val video: Boolean = false)
+/** A single app window the PC can share (no driver needed, MJPEG only). */
+data class PcWindow(val id: String, val title: String, val width: Int, val height: Int)
+
+/**
+ * What the companion offers. [video] is true when it can send H.264 (older companions only send MJPEG).
+ * [windows] lists single app windows when [windowsSupported].
+ */
+data class PcInfo(
+    val monitors: List<PcMonitor>,
+    val controlEnabled: Boolean,
+    val controlPort: Int,
+    val video: Boolean = false,
+    val windowsSupported: Boolean = false,
+    val windows: List<PcWindow> = emptyList(),
+) {
+    /** Aspect ratio of a source id ("monitor:N", "window:H" or a bare monitor number), 16:9 if unknown. */
+    fun aspectOf(source: String): Float {
+        val id = normalizeSource(source)
+        val m = monitors.firstOrNull { it.sourceId == id }
+        if (m != null && m.height > 0) return m.width.toFloat() / m.height
+        val w = windows.firstOrNull { it.id == id }
+        if (w != null && w.height > 0) return w.width.toFloat() / w.height
+        return 16f / 9f
+    }
+
+    /** Human title for a source id, used as the screen title. */
+    fun titleOf(source: String): String {
+        val id = normalizeSource(source)
+        monitors.firstOrNull { it.sourceId == id }?.let { return if (it.virtual) "PC virtual display ${it.index}" else "PC display ${it.index}" }
+        windows.firstOrNull { it.id == id }?.let { return it.title }
+        return if (id.startsWith("window:")) "PC window" else "PC display ${id.substringAfter(':')}"
+    }
+
+    companion object {
+        /** Old layouts stored a bare monitor number. */
+        fun normalizeSource(source: String): String =
+            if (source.isBlank()) "monitor:1" else if (source.all { it.isDigit() }) "monitor:$source" else source
+
+        /** Monitor number of a "monitor:N" source, or null for a window. */
+        fun monitorOf(source: String): Int? = normalizeSource(source).takeIf { it.startsWith("monitor:") }
+            ?.substringAfter(':')?.toIntOrNull()
+    }
+}
 
 /** A companion that answered "Find my PC". */
 data class FoundPc(val address: String, val port: Int, val pairingOpen: Boolean, val name: String)
@@ -41,6 +85,7 @@ class PcApi(private val host: () -> String, private val port: () -> Int, private
         .addQueryParameter("token", token().trim())
         .build()
 
+    /** H.264 stream of one Windows display (`/video`). Windows (app windows) have no H.264 path. */
     fun videoUrl(monitor: Int, width: Int, height: Int, fps: Int, kbps: Int): HttpUrl = baseUrl("video").newBuilder()
         .addQueryParameter("monitor", monitor.toString())
         .addQueryParameter("w", width.toString())
@@ -49,8 +94,13 @@ class PcApi(private val host: () -> String, private val port: () -> Int, private
         .apply { if (kbps > 0) addQueryParameter("kbps", kbps.toString()) }
         .build()
 
-    fun streamUrl(monitor: Int, width: Int, height: Int, fps: Int): HttpUrl = baseUrl("stream").newBuilder()
-        .addQueryParameter("monitor", monitor.toString())
+    /** MJPEG stream of a source id: "monitor:N" (or a bare number) or "window:HWND". */
+    fun streamUrl(source: String, width: Int, height: Int, fps: Int): HttpUrl = baseUrl("stream").newBuilder()
+        .apply {
+            val mon = PcInfo.monitorOf(source)
+            if (mon != null) addQueryParameter("monitor", mon.toString())
+            else addQueryParameter("source", PcInfo.normalizeSource(source))
+        }
         .addQueryParameter("w", width.toString())
         .addQueryParameter("h", height.toString())
         .addQueryParameter("fps", fps.toString())
@@ -69,7 +119,13 @@ class PcApi(private val host: () -> String, private val port: () -> Int, private
                 PcMonitor(m.getInt("index"), m.getInt("width"), m.getInt("height"), m.optInt("left"), m.optInt("top"),
                     m.optBoolean("primary"), m.optString("name", ""), m.optBoolean("virtual", false))
             }
-            return PcInfo(list, json.optBoolean("control_enabled", false), json.optInt("control_port", port() + 1), json.optBoolean("video", false))
+            val winArr = json.optJSONArray("windows")
+            val windows = if (winArr == null) emptyList() else (0 until winArr.length()).map {
+                val w = winArr.getJSONObject(it)
+                PcWindow(w.getString("id"), w.optString("title", "Window"), w.optInt("width"), w.optInt("height"))
+            }
+            return PcInfo(list, json.optBoolean("control_enabled", false), json.optInt("control_port", port() + 1),
+                json.optBoolean("video", false), json.optBoolean("windows_supported", false), windows)
         }
     }
 
@@ -82,7 +138,7 @@ class PcApi(private val host: () -> String, private val port: () -> Int, private
         val url = HttpUrl.Builder().scheme("http").host(host().trim()).port(port()).addPathSegment("pair")
             .addQueryParameter("code", code.trim()).addQueryParameter("device", device.take(40)).build()
         client.newCall(Request.Builder().url(url).build()).execute().use { r ->
-            if (r.code == 403) throw IllegalStateException("Wrong or expired code. Restart the PC companion for a new one.")
+            if (r.code == 403) throw IllegalStateException("Wrong or expired code. Press \"New pairing code\" on the PC and try again.")
             if (!r.isSuccessful) throw IllegalStateException("PC companion answered ${r.code}")
             return JSONObject(r.body.string()).getString("token")
         }

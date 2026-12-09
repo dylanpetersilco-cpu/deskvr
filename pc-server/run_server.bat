@@ -19,5 +19,5 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-".venv\Scripts\python.exe" server.py
+".venv\Scripts\python.exe" server.py %*
 pause

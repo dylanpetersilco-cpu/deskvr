@@ -11,3 +11,11 @@ __pycache__/
 *.pyc
 pc-server/config.json
 pc-server/.venv/
+dist/*.apk
+dist/*.exe
+dist/config.json
+keystore/
+*.jks
+pc-server/build/
+pc-server/.venv-build/
+pc-server/vdd/*.zip

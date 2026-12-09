@@ -1,10 +1,13 @@
-# DeskVR PC companion (Python 3.11+ on Windows 10/11)
-mss>=9,<11
-Pillow>=10,<14
-websockets>=13,<18
-pynput>=1.7,<2
-# H.264 video (FFmpeg inside, includes NVIDIA/Intel/AMD/Media Foundation encoders and x264)
-av>=14,<20
-numpy>=1.26,<3
+# DeskVR PC companion (Python 3.12 on Windows 10/11). Exact versions; licenses in THIRD_PARTY.md.
+mss==10.2.0
+Pillow==13.0.0
+websockets==17.4
+pynput==1.8.2
+# H.264 video (FFmpeg inside: NVIDIA/Intel/AMD/Media Foundation encoders and x264)
+av==19.0.2
+numpy==2.5.5
 # Fast Windows screen capture (DXGI Desktop Duplication); falls back to mss if unavailable
-dxcam>=0.3,<0.4; sys_platform == "win32"
+dxcam==0.3.0; sys_platform == "win32"
+# Window, tray icon and pairing QR code
+qrcode==8.2
+pystray==0.19.5

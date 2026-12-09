@@ -21,12 +21,32 @@ jobs:
         run: ./gradlew assembleDebug --stacktrace
       - name: All unit tests
         run: ./gradlew test --stacktrace
+      - name: Release APK
+        env:
+          DESKVR_KEYSTORE_B64: ${{ secrets.DESKVR_KEYSTORE_B64 }}
+          DESKVR_KEYSTORE_PASSWORD: ${{ secrets.DESKVR_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$DESKVR_KEYSTORE_B64" ]; then
+            echo "$DESKVR_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/deskvr-release.jks"
+            export DESKVR_KEYSTORE="$RUNNER_TEMP/deskvr-release.jks"
+          fi
+          ./gradlew assembleRelease --stacktrace
+      - name: Lint
+        run: |
+          ./gradlew lint || { find app/build -name 'lint-results*.txt' -exec cat {} \; ; exit 1; }
       - name: Upload APK
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: deskvr-debug-apk
           path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: ignore
+      - name: Upload release APK
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deskvr-release-apk
+          path: app/build/outputs/apk/release/*.apk
           if-no-files-found: ignore
       - name: Upload test reports
         if: always()
@@ -36,6 +56,7 @@ jobs:
           path: |
             core/build/reports/tests
             app/build/reports/tests
+            app/build/reports/lint-results*
           if-no-files-found: ignore
 
   pc-server:
@@ -47,8 +68,9 @@ jobs:
           python-version: "3.12"
       - name: Test PC companion (protocol, pairing, H.264 encode/decode, 3 streams over HTTP with a fake screen)
         run: |
-          python -m pip install pytest -r pc-server/requirements.txt
+          python -m pip install pytest ruff -r pc-server/requirements.txt
           python -m py_compile pc-server/*.py
+          ruff check pc-server
           python -m pytest -q -s pc-server/tests
 
   pc-server-windows:
@@ -84,3 +106,61 @@ jobs:
         run: |
           python -m pip install -r pc-server/requirements.txt
           python pc-server/tools/verify_virtual_displays.py
+
+  # Builds DeskVR-PC.exe and assembles the dist folder: DeskVR.apk, DeskVR-PC.exe, INSTALL.md, QUICKSTART.md.
+  # Download it from the run's "DeskVR-dist" artifact.
+  dist:
+    needs: [android, pc-server-windows]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build DeskVR-PC.exe
+        shell: pwsh
+        run: |
+          python -m pip install -r pc-server/requirements.txt pyinstaller==6.22.3
+          cd pc-server
+          python vdd.py --fetch vdd
+          python -m PyInstaller --noconfirm --clean --distpath ..\dist --workpath build DeskVR-PC.spec
+      - name: Check the exe starts (headless, 10 s)
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath dist\DeskVR-PC.exe -ArgumentList "--headless" -PassThru
+          Start-Sleep -Seconds 10
+          if ($p.HasExited) { Write-Error "DeskVR-PC.exe exited early with code $($p.ExitCode)"; exit 1 }
+          Stop-Process -Id $p.Id -Force
+          Write-Output "DeskVR-PC.exe ran for 10 s"
+      - uses: actions/download-artifact@v4
+        with:
+          name: deskvr-release-apk
+          path: apk
+      - uses: actions/download-artifact@v4
+        with:
+          name: deskvr-debug-apk
+          path: apk-debug
+      - name: Assemble dist
+        shell: pwsh
+        run: |
+          # dist holds exactly DeskVR.apk, DeskVR-PC.exe, INSTALL.md, QUICKSTART.md.
+          # An unsigned APK can't be installed, so without the signing secrets the debug-signed
+          # build is shipped instead (installs fine; updates may need an uninstall first).
+          $apk = Get-ChildItem apk -Filter *.apk | Where-Object { $_.Name -notlike "*unsigned*" } | Select-Object -First 1
+          if ($apk) { Copy-Item $apk.FullName dist\DeskVR.apk; Write-Output "DeskVR.apk = release build signed with the DeskVR key" }
+          else {
+            $dbg = Get-ChildItem apk-debug -Filter *.apk | Select-Object -First 1
+            Copy-Item $dbg.FullName dist\DeskVR.apk
+            Write-Output "::warning::No signing secrets: DeskVR.apk is the debug-signed build. Add DESKVR_KEYSTORE_B64 and DESKVR_KEYSTORE_PASSWORD for a release-signed APK."
+          }
+          Remove-Item dist\config.json -ErrorAction SilentlyContinue
+          Get-ChildItem dist | Format-Table Name, Length
+          Get-FileHash dist\* -Algorithm SHA256 | Format-Table Hash, Path
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DeskVR-dist
+          path: |
+            dist/DeskVR.apk
+            dist/DeskVR-PC.exe
+            dist/INSTALL.md
+            dist/QUICKSTART.md

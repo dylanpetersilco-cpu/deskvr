@@ -6,7 +6,6 @@ import com.deskvr.core.hand.HandProjector
 import com.deskvr.core.hand.Handedness
 import com.deskvr.core.hand.ImageMapping
 import com.deskvr.core.hand.Intrinsics
-import com.deskvr.core.hand.PointerRay
 import com.deskvr.core.math.Quat
 import com.deskvr.core.math.Vec3
 import org.junit.Assert.assertEquals
@@ -93,15 +92,5 @@ class ProjectionTest {
         // Head turned 90 degrees left: hand ends up on the left (-X).
         val turned = proj.landmarksInWorld(h, Quat.fromYaw((PI / 2).toFloat()))
         assertTrue(turned[0].x < -0.1f)
-    }
-
-    @Test fun pointerRayGoesFromShoulderThroughFingertip() {
-        val s = PointerRay.shoulderPoint(Hand.RIGHT, 0f, 0.18f, -0.3f)
-        assertEquals(0.18f, s.x, 1e-6f)
-        val tip = Vec3(0.2f, -0.1f, -0.5f)
-        val ray = PointerRay.build(s, tip)!!
-        assertEquals(tip, ray.origin)
-        assertTrue(ray.direction.z < 0f && ray.direction.y > 0f)
-        assertEquals(1f, ray.direction.length(), 1e-5f)
     }
 }

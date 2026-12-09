@@ -18,6 +18,12 @@ object PcInput {
     /** Wheel notches: positive dy scrolls up (Windows convention), positive dx scrolls right. */
     fun scroll(monitor: Int, u: Float, v: Float, dx: Int, dy: Int) =
         mapOf("type" to "scroll", "monitor" to monitor, "x" to clamp01(u), "y" to clamp01(v), "dx" to dx, "dy" to dy)
+    /**
+     * Aims a pointer message at one shared app window instead of a display: the PC maps x/y onto that
+     * window's current rectangle and brings it to the front on press. [window] is the HWND from "window:HWND".
+     */
+    fun forWindow(msg: Map<String, Any>, window: Long?): Map<String, Any> =
+        if (window == null) msg else msg + ("window" to window)
     fun text(text: String) = mapOf("type" to "text", "text" to text.take(500))
     /** A key with modifiers, e.g. combo("c", ctrl = true). Names follow pc-server's KEY_NAMES. */
     fun key(name: String, ctrl: Boolean = false, alt: Boolean = false, shift: Boolean = false, win: Boolean = false) =

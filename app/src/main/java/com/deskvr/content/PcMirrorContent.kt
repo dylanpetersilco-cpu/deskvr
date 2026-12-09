@@ -4,94 +4,99 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.opengl.GLES30
 import android.opengl.GLUtils
-import android.util.Log
 import android.view.KeyEvent
 import com.deskvr.core.net.MjpegParser
 import com.deskvr.core.screens.ContentResolution
+import com.deskvr.core.stream.StreamPlan
+import com.deskvr.core.stream.StreamState
 import com.deskvr.gl.Draw
 import com.deskvr.gl.GlUtil
 import com.deskvr.net.PcApi
+import com.deskvr.net.PcInfo
 import okhttp3.Request
 import okhttp3.Response
-import okhttp3.WebSocket
-import okhttp3.WebSocketListener
-import org.json.JSONObject
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * Mirrors one PC monitor: MJPEG over HTTP from the PC companion, decoded on a background thread
- * (bitmap reuse, only the newest frame is kept) and uploaded as a mipmapped texture on the GL thread.
- * Auto-reconnects with back-off. Optional mouse/keyboard control over a WebSocket.
+ * MJPEG picture of one PC display or one shared app window ([source] = "monitor:N" / "window:HWND").
+ * The compatible path: used when H.264 is off or failed, and always for app windows.
+ *
+ * Picture only. Mouse and keyboard go through [PcScreenContent]'s [com.deskvr.net.PcControl].
+ * The performance manager drives it with [applyPlan]: stream size, or pause when long out of view.
  */
 class PcMirrorContent(
     private val api: PcApi,
-    private val monitor: Int,
+    source: String,
     private val fps: Int,
-    controlEnabled: Boolean,
-    private val controlPort: Int,
+    override val title: String = "PC display",
 ) : ScreenContent {
-    override val title = "PC monitor $monitor"
+    val source: String = PcInfo.normalizeSource(source)
     override val topRowFirst = true
-    override var texture = 0
-        private set
-    override val acceptsText get() = controlSocket != null
+    override val texture: Int get() = bitmapTex
+    override val acceptsText = false
 
+    private var bitmapTex = 0
     private var texW = 0; private var texH = 0
     private val latest = AtomicReference<Bitmap?>(null)
     private val pool = ArrayBlockingQueue<Bitmap>(3)
+
     @Volatile private var running = false
     @Volatile private var inView = true
+    @Volatile private var paused = false
     @Volatile private var statusText: String? = "Connecting to PC…"
     @Volatile private var requested = ContentResolution(1280, 720)
     @Volatile private var restartRequested = false
+    @Volatile private var currentResponse: Response? = null
     private var thread: Thread? = null
-    private var currentResponse: Response? = null
-    @Volatile private var controlSocket: WebSocket? = null
-    private val wantControl = controlEnabled
     private var lastDecodeMs = 0L
+    private val wake = Object()
 
     override fun initGl(draw: Draw, resolution: ContentResolution) {
         requested = resolution
         running = true
-        thread = Thread({ streamLoop() }, "deskvr-pc-$monitor").also { it.start() }
-        if (wantControl) openControl()
+        thread = Thread({ streamLoop() }, "deskvr-mjpeg-$source").also { it.start() }
     }
 
-    private fun openControl() {
-        try {
-            controlSocket = api.openControl(controlPort, object : WebSocketListener() {
-                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    Log.w(TAG, "Control socket failed: ${t.message}")
-                    controlSocket = null
-                }
-                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { controlSocket = null }
-            })
-        } catch (e: Exception) { Log.w(TAG, "Control unavailable: ${e.message}") }
+    /** Performance manager input: new stream size, or pause (disconnect) when long out of view. */
+    fun applyPlan(plan: StreamPlan) {
+        val wasPaused = paused
+        paused = plan.state == StreamState.PAUSED
+        if (paused) {
+            if (!wasPaused) { statusText = "Paused while out of view"; closeResponse() }
+            return
+        }
+        val res = ContentResolution(plan.width, plan.height)
+        // SLOW streams keep their connection; decodes are throttled locally (see decode).
+        if (res != requested) { requested = res; restartRequested = true; closeResponse() }
+        if (wasPaused) { statusText = "Resuming…"; synchronized(wake) { wake.notifyAll() } }
     }
 
     private fun streamLoop() {
         var backoffMs = 1000L
         while (running) {
             if (!api.configured) { statusText = "Set the PC address in Settings"; sleep(2000); continue }
+            if (paused) { synchronized(wake) { try { wake.wait(1000) } catch (_: InterruptedException) {} }; continue }
             try {
                 val res = requested
-                val url = api.streamUrl(monitor, res.width, res.height, fps)
-                statusText = "Connecting to PC…"
+                val url = api.streamUrl(source, res.width, res.height, fps)
+                if (statusText == null || statusText!!.startsWith("Can't")) statusText = "Connecting to PC…"
                 val call = api.client.newBuilder().readTimeout(java.time.Duration.ofSeconds(8)).build()
                     .newCall(Request.Builder().url(url).build())
                 call.execute().use { r ->
                     currentResponse = r
                     when {
-                        r.code == 401 || r.code == 403 -> { statusText = "PC rejected the token (check Settings)"; sleep(5000); return@use }
+                        r.code == 401 -> { statusText = "The PC doesn't know this headset. Pair again in Settings."; sleep(5000); return@use }
+                        r.code == 403 -> { statusText = "Window sharing is off on the PC"; sleep(5000); return@use }
+                        r.code == 404 && source.startsWith("window:") -> { statusText = "That window was closed on the PC"; sleep(5000); return@use }
                         !r.isSuccessful -> { statusText = "PC error ${r.code}. Retrying…"; sleep(backoffMs); return@use }
                     }
-                    statusText = null
                     backoffMs = 1000L
+                    statusText = null
                     val parser = MjpegParser()
                     val input = r.body.byteStream()
                     val chunk = ByteArray(64 * 1024)
-                    while (running && !restartRequested) {
+                    while (running && !restartRequested && !paused) {
                         val n = input.read(chunk)
                         if (n < 0) break
                         val frames = parser.feed(chunk, 0, n)
@@ -101,16 +106,22 @@ class PcMirrorContent(
                 restartRequested = false
             } catch (e: Exception) {
                 if (!running) break
+                if (paused) continue
+                if (restartRequested) { restartRequested = false; continue }
                 statusText = "Can't reach PC at ${api.baseUrl("").host}. Retrying… (${e.message?.take(60)})"
                 sleep(backoffMs)
                 backoffMs = (backoffMs * 2).coerceAtMost(8000L)
+            } finally {
+                currentResponse = null
             }
         }
     }
 
+    private fun closeResponse() { try { currentResponse?.close() } catch (_: Exception) {} }
+
     private fun decode(jpeg: ByteArray) {
         val now = System.currentTimeMillis()
-        if (!inView && now - lastDecodeMs < 100) return // ~10 fps when out of view
+        if (!inView && now - lastDecodeMs < 100) return // about 10 fps when out of view
         lastDecodeMs = now
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, bounds)
@@ -120,7 +131,7 @@ class PcMirrorContent(
             inPreferredConfig = Bitmap.Config.ARGB_8888
             inBitmap = reuse
         }
-        val bmp = try { BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, opts) } catch (e: IllegalArgumentException) {
+        val bmp = try { BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, opts) } catch (_: IllegalArgumentException) {
             BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, BitmapFactory.Options().apply { inMutable = true })
         } ?: return
         latest.getAndSet(bmp)?.let { if (!pool.offer(it)) it.recycle() }
@@ -129,67 +140,39 @@ class PcMirrorContent(
     override fun updateGl(nowMs: Long, inView: Boolean) {
         this.inView = inView
         val bmp = latest.getAndSet(null) ?: return
-        if (texture == 0 || bmp.width != texW || bmp.height != texH) {
-            GlUtil.deleteTexture(texture)
-            texture = GlUtil.genTexture()
+        if (bitmapTex == 0 || bmp.width != texW || bmp.height != texH) {
+            GlUtil.deleteTexture(bitmapTex)
+            bitmapTex = GlUtil.genTexture()
             texW = bmp.width; texH = bmp.height
-            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texture)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, bitmapTex)
             GLES30.glTexStorage2D(GLES30.GL_TEXTURE_2D, GlUtil.mipLevels(texW, texH), GLES30.GL_RGBA8, texW, texH)
             GlUtil.setSharpParams()
         }
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texture)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, bitmapTex)
         GLUtils.texSubImage2D(GLES30.GL_TEXTURE_2D, 0, 0, 0, bmp)
         GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
         if (!pool.offer(bmp)) bmp.recycle()
     }
 
+    /** Hand resizes are handled by the performance manager through [applyPlan]. */
     override fun setResolution(resolution: ContentResolution) {
-        if (resolution == requested) return
-        requested = resolution
-        restartRequested = true
+        if (resolution != requested) { requested = resolution; restartRequested = true; closeResponse() }
     }
 
-    override fun pointer(action: PointerAction, u: Float, v: Float) {
-        val ws = controlSocket ?: return
-        val type = when (action) {
-            PointerAction.DOWN -> "down"; PointerAction.MOVE -> "move"; PointerAction.UP -> "up"; PointerAction.CANCEL -> "up"
-        }
-        ws.send(JSONObject().put("type", type).put("monitor", monitor).put("x", u.toDouble()).put("y", v.toDouble()).toString())
-    }
-
-    override fun key(event: KeyEvent) {
-        val ws = controlSocket ?: return
-        if (event.action != KeyEvent.ACTION_DOWN) return
-        val name = when (event.keyCode) {
-            KeyEvent.KEYCODE_ENTER -> "enter"; KeyEvent.KEYCODE_DEL -> "backspace"; KeyEvent.KEYCODE_TAB -> "tab"
-            KeyEvent.KEYCODE_ESCAPE -> "esc"; KeyEvent.KEYCODE_DPAD_LEFT -> "left"; KeyEvent.KEYCODE_DPAD_RIGHT -> "right"
-            KeyEvent.KEYCODE_DPAD_UP -> "up"; KeyEvent.KEYCODE_DPAD_DOWN -> "down"; KeyEvent.KEYCODE_FORWARD_DEL -> "delete"
-            else -> null
-        }
-        if (name != null) ws.send(JSONObject().put("type", "key").put("key", name).toString())
-        else {
-            val c = event.unicodeChar
-            if (c != 0) text(String(Character.toChars(c)))
-        }
-    }
-
-    override fun text(text: String) {
-        controlSocket?.send(JSONObject().put("type", "text").put("text", text).toString())
-    }
-
+    override fun pointer(action: PointerAction, u: Float, v: Float) = Unit
+    override fun key(event: KeyEvent) = Unit
+    override fun text(text: String) = Unit
     override fun status(): String? = statusText
 
     override fun releaseGl() {
         running = false
-        try { currentResponse?.close() } catch (_: Exception) {}
+        closeResponse()
         thread?.interrupt()
-        controlSocket?.close(1000, "bye"); controlSocket = null
-        GlUtil.deleteTexture(texture); texture = 0
+        synchronized(wake) { wake.notifyAll() }
+        GlUtil.deleteTexture(bitmapTex); bitmapTex = 0
         latest.getAndSet(null)?.recycle()
         while (true) { (pool.poll() ?: break).recycle() }
     }
 
     private fun sleep(ms: Long) { try { Thread.sleep(ms) } catch (_: InterruptedException) {} }
-
-    companion object { private const val TAG = "DeskVR-PcMirror" }
 }

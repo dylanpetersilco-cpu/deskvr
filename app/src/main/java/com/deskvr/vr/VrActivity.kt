@@ -74,6 +74,7 @@ class VrActivity : ComponentActivity(), SceneHost {
         val pcApi = PcApi({ settings.pcEffectiveHost }, { settings.pcPort }, { settings.pcToken })
         val feedback = Feedback(this)
         scene = VrScene(this, settings, head, hands, passthrough, feedback, pcApi, this)
+        if (intent?.getBooleanExtra(EXTRA_CALIBRATE, false) == true) scene.startCalibration()
         dictation = DictationController(this,
             onText = { text -> glView.queueEvent { scene.typeText(text) } },
             onState = { listening, msg -> glView.queueEvent { scene.setListening(listening, msg) } },
@@ -144,7 +145,13 @@ class VrActivity : ComponentActivity(), SceneHost {
         if (hasFocus) WindowInsetsControllerCompat(window, window.decorView).hide(WindowInsetsCompat.Type.systemBars())
     }
 
-    /** Volume-down recenters; other keys (Bluetooth keyboard) go to the focused screen. */
+    /**
+     * Volume-down recenters; other keys (Bluetooth keyboard) go to the focused screen. A system Back
+     * (virtual device) still goes to the framework / OnBackPressedDispatcher (predictive back); only a
+     * physical keyboard's Back key is routed to the screen.
+     */
+    // RestrictedApi: known lint false positive for super.dispatchKeyEvent in androidx ComponentActivity.
+    @android.annotation.SuppressLint("GestureBackNavigation", "RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         when (event.keyCode) {
             KeyEvent.KEYCODE_VOLUME_DOWN -> {
@@ -206,7 +213,11 @@ class VrActivity : ComponentActivity(), SceneHost {
 
     override val displayWidthMeters: Float get() = widthMeters
 
-    companion object { private const val TAG = "DeskVR" }
+    companion object {
+        private const val TAG = "DeskVR"
+        /** Intent extra: start the reach calibration as soon as VR opens. */
+        const val EXTRA_CALIBRATE = "com.deskvr.CALIBRATE"
+    }
 
     // Battery and volume come from sticky system state; safe to read from the GL thread.
     override fun battery(): Pair<Int, Boolean> {

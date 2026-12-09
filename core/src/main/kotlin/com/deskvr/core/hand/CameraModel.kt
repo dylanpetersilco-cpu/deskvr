@@ -1,7 +1,6 @@
 package com.deskvr.core.hand
 
 import com.deskvr.core.math.Quat
-import com.deskvr.core.math.Ray
 import com.deskvr.core.math.Vec3
 import kotlin.math.atan
 import kotlin.math.tan
@@ -127,20 +126,5 @@ class HandProjector(
     fun landmarksInWorld(h: HandLandmarks, head: Quat): Array<Vec3> {
         val depth = palmDepth(h)
         return Array(LM.COUNT) { head.rotate(landmarkInHead(h, it, depth)) }
-    }
-}
-
-/** Builds the pointing ray: from a shoulder point (head-yaw frame) through the index fingertip. */
-object PointerRay {
-    fun shoulderPoint(hand: Hand, headYaw: Float, offsetX: Float, offsetY: Float): Vec3 {
-        val side = if (hand == Hand.RIGHT) 1f else -1f
-        val local = Vec3(side * offsetX, offsetY, 0f)
-        return Quat.fromYaw(headYaw).rotate(local)
-    }
-
-    fun build(shoulder: Vec3, indexTipWorld: Vec3): Ray? {
-        val d = indexTipWorld - shoulder
-        if (d.length() < 0.05f) return null
-        return Ray(indexTipWorld, d.normalized())
     }
 }

@@ -51,7 +51,8 @@ def test_multipart_part_has_length():
 
 
 def test_monitors_json():
-    data = json.loads(c.monitors_json([{"left": 0, "top": 0, "width": 2560, "height": 1440}], c.Config(allow_control=True)))
+    mons = [{"left": 0, "top": 0, "width": 2560, "height": 1440}]
+    data = json.loads(c.monitors_json(mons, c.Config(allow_control=True)))
     assert data["monitors"][0]["index"] == 1
     assert data["monitors"][0]["primary"] is True
     assert data["control_enabled"] is True

@@ -51,7 +51,7 @@ def painter():
         lbl.place(x=10, y=10)
         labels.append(lbl)
 
-    def tick(n=[0]):
+    def tick(n=[0]):  # noqa: B006 - deliberate persistent counter
         n[0] += 1
         for lbl in labels:
             lbl.configure(text=str(n[0]))

@@ -79,4 +79,8 @@ tasks.named("compileKotlin") { dependsOn(generateGlassTokens) }
 tasks.matching { it.name.contains("sourcesJar", ignoreCase = true) }.configureEach { dependsOn(generateGlassTokens) }
 
 // Unit tests read design/tokens.json to check the generated object matches it.
-tasks.withType<Test>().configureEach { systemProperty("deskvr.tokens", tokensJson.asFile.absolutePath) }
+tasks.withType<Test>().configureEach {
+    systemProperty("deskvr.tokens", tokensJson.asFile.absolutePath)
+    // The render-path test scans the app's VR sources for pointer/cursor drawing.
+    systemProperty("deskvr.appSrc", rootProject.layout.projectDirectory.dir("app/src/main/java").asFile.absolutePath)
+}

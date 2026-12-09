@@ -8,7 +8,9 @@ H.264 video, so every floating screen in VR is an independent Windows desktop.
 WARNING: this shares what is on your screen with devices that have the token.
 Only run it on a network you trust, and stop it (Ctrl+C) when you're done.
 
-Endpoints (all need ?token=... except /pair and /health):
+Endpoints (all need ?token=... except /pair, /health, / and /DeskVR.apk):
+  GET /  and /DeskVR.apk -> "Get the phone app" page with a QR code, and the APK next to the exe
+  GET /stream?source=window:HWND -> MJPEG of one app window (no driver needed)
   GET /pair?code=123456&device=S23 -> {"token": ...} once, with the 6-digit code shown on the PC
   GET /monitors   -> JSON list of displays (name, virtual, size)
   GET /video?monitor=1&w=1920&h=1080&fps=30&kbps=8000 -> DeskVR video stream v1 (H.264)
@@ -23,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import ctypes
+import html
 import io
 import json
 import os
@@ -33,15 +36,19 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
+import deskvr_apppage as apppage
 import deskvr_capture as capture
 import deskvr_common as common
 import deskvr_displays as displays
 import deskvr_pairing as pairing
 import deskvr_usb as usb
 import deskvr_video as video
+import deskvr_windows as capture_windows
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-CONFIG_PATH = os.path.join(HERE, "config.json")
+# config.json lives next to DeskVR-PC.exe when frozen (not in the temporary unpack folder).
+APP_DIR = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else HERE
+CONFIG_PATH = os.path.join(APP_DIR, "config.json")
 
 
 def enable_dpi_awareness() -> None:
@@ -125,6 +132,11 @@ class Handler(BaseHTTPRequestHandler):
         q = parse_qs(url.query)
         if url.path == "/health":
             return self._deny(200, "ok")
+        # "Get the phone app" page and the APK: no screen content, LAN only, no token.
+        if url.path in ("/", "/app"):
+            return self._app_page()
+        if url.path == "/DeskVR.apk":
+            return self._apk()
         if url.path == "/pair":
             code = (q.get("code") or [None])[0]
             device = (q.get("device") or ["headset"])[0]
@@ -143,6 +155,11 @@ class Handler(BaseHTTPRequestHandler):
                 entry["virtual"] = bool(m.get("virtual", False))
             data["video"] = True
             data["vdd"] = displays.vdd_status()
+            # Single app windows (PrintWindow, no driver). MJPEG only for now.
+            data["windows_supported"] = capture_windows.windows_supported() and self.cfg.share_windows
+            data["windows"] = ([{"id": f"window:{w['hwnd']}", "title": w["title"][:120], "width": w["width"],
+                                 "height": w["height"]} for w in capture_windows.list_windows()]
+                               if data["windows_supported"] else [])
             return self._json(data)
         if url.path == "/stats":
             return self._json({"streams": Stats.snapshot()})
@@ -260,6 +277,9 @@ class Handler(BaseHTTPRequestHandler):
                 return None
 
         w, h, fps = common.clamp_request(self.cfg, qi("w"), qi("h"), qi("fps"))
+        hwnd = common.parse_window_source((q.get("source") or [None])[0])
+        if hwnd is not None:
+            return self._stream_window(hwnd, w, h, fps)
         index = qi("monitor") or 1
         self.send_response(200)
         self.send_header("Content-Type", f"multipart/x-mixed-replace; boundary={common.BOUNDARY}")
@@ -290,6 +310,78 @@ class Handler(BaseHTTPRequestHandler):
                         time.sleep(frame_time - dt)
         except (ConnectionResetError, BrokenPipeError, ConnectionAbortedError):
             print(f"Viewer {self.client_address[0]} disconnected")
+
+
+    def _stream_window(self, hwnd: int, w: int, h: int, fps: int) -> None:
+        """MJPEG of one app window (no virtual display driver needed)."""
+        if not self.cfg.share_windows or not capture_windows.windows_supported():
+            return self._deny(403, "window sharing is off")
+        if not capture_windows.is_shareable(hwnd):
+            return self._deny(404, "window closed")  # also: not a window DeskVR offers
+        try:
+            grabber = capture_windows.WindowGrabber(hwnd)
+            grabber.grab()
+        except LookupError:
+            return self._deny(404, "window closed")
+        self.send_response(200)
+        self.send_header("Content-Type", f"multipart/x-mixed-replace; boundary={common.BOUNDARY}")
+        self.send_header("Cache-Control", "no-cache, no-store")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        frame_time = 1.0 / fps
+        try:
+            while True:
+                t0 = time.perf_counter()
+                try:
+                    img = grabber.grab()
+                except LookupError:
+                    break
+                tw, th = common.fit_size(img.width, img.height, w, h)
+                if (tw, th) != img.size:
+                    img = img.resize((tw, th), 1)
+                buf = io.BytesIO()
+                img.save(buf, format="JPEG", quality=self.cfg.jpeg_quality, optimize=False)
+                self.wfile.write(common.multipart_part(buf.getvalue()))
+                self.wfile.flush()
+                dt = time.perf_counter() - t0
+                if dt < frame_time:
+                    time.sleep(frame_time - dt)
+        except (ConnectionResetError, BrokenPipeError, ConnectionAbortedError):
+            pass
+
+    # ------------------------------------------------------------ "Get the phone app" page
+
+    def _apk_path(self) -> str | None:
+        base = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else HERE
+        for d in (base, os.path.join(base, "dist"), os.path.dirname(base), os.path.join(os.path.dirname(base), "dist")):
+            p = os.path.join(d, "DeskVR.apk")
+            if os.path.isfile(p):
+                return p
+        return None
+
+    def _app_page(self) -> None:
+        host = self.headers.get("Host") or f"{lan_ip()}:{self.cfg.port}"
+        link = f"http://{host}/DeskVR.apk"
+        body = apppage.PAGE.format(link=html.escape(link), qr=apppage.qr_svg(link),
+                                   missing="" if self._apk_path() else apppage.MISSING).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _apk(self) -> None:
+        p = self._apk_path()
+        if not p:
+            return self._deny(404, "DeskVR.apk not found next to DeskVR-PC.exe")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/vnd.android.package-archive")
+        self.send_header("Content-Disposition", 'attachment; filename="DeskVR.apk"')
+        self.send_header("Content-Length", str(os.path.getsize(p)))
+        self.end_headers()
+        with open(p, "rb") as f:
+            while chunk := f.read(1 << 16):
+                self.wfile.write(chunk)
 
 
 # ---------------------------------------------------------------- optional control
@@ -328,9 +420,23 @@ def run_control_server(cfg: common.Config, host: str) -> None:
                 msg = json.loads(raw)
                 t = msg.get("type")
                 if t in ("move", "down", "up"):
-                    mons = monitors()
-                    idx = int(msg.get("monitor", 1))
-                    mon = mons[idx - 1] if 1 <= idx <= len(mons) else mons[0]
+                    win = msg.get("window")
+                    ok = bool(win) and cfg.share_windows and capture_windows.is_shareable(int(win))
+                    rect = capture_windows.window_rect(int(win)) if ok else None
+                    if win and not rect:
+                        # Aimed at a window that is gone or not shared: never click elsewhere, but do
+                        # let go of a held button so a drag can't leave it stuck down.
+                        if t == "up":
+                            mouse.release(buttons.get(str(msg.get("button", "left")), Button.left))
+                        continue
+                    if rect:  # input for a shared app window: map onto that window, wherever it is now
+                        mon = {"left": rect[0], "top": rect[1], "width": rect[2], "height": rect[3]}
+                        if t == "down":
+                            capture_windows.focus(int(win))
+                    else:
+                        mons = monitors()
+                        idx = int(msg.get("monitor", 1))
+                        mon = mons[idx - 1] if 1 <= idx <= len(mons) else mons[0]
                     if "x" in msg and "y" in msg:
                         mouse.position = common.normalized_to_absolute(mon, msg["x"], msg["y"])
                     button = buttons.get(str(msg.get("button", "left")), Button.left)
@@ -406,18 +512,66 @@ def run_discovery(cfg: common.Config, stop: threading.Event) -> None:
             sock.sendto(common.discovery_answer(cfg.port, open_, name), addr)
 
 
-def main() -> None:
-    enable_dpi_awareness()
-    cfg = common.load_config(CONFIG_PATH)
-    hosts = bind_hosts(cfg)
-    Handler.cfg = cfg
-    Handler.pair = pairing.Pairing()
+class Services:
+    """Everything the companion runs: HTTP servers (Wi-Fi + USB loopback), Find my PC, USB link, control."""
+
+    def __init__(self, cfg: common.Config):
+        self.cfg = cfg
+        self.hosts = bind_hosts(cfg)
+        self.stop_event = threading.Event()
+        self.servers: list[ThreadingHTTPServer] = []
+        self.error: str | None = None
+        Handler.cfg = cfg
+        Handler.pair = pairing.Pairing()
+
+    @property
+    def pair(self) -> pairing.Pairing:
+        return Handler.pair  # type: ignore[return-value]
+
+    def new_pairing_code(self) -> str:
+        self.pair.reopen()
+        return self.pair.code
+
+    def save(self) -> None:
+        common.save_config(CONFIG_PATH, self.cfg)
+
+    def pairing_uri(self) -> str:
+        return common.pairing_uri(self.hosts[0], self.cfg.port, self.pair.code, socket.gethostname())
+
+    def start(self) -> bool:
+        cfg = self.cfg
+        threading.Thread(target=run_discovery, args=(cfg, self.stop_event), daemon=True).start()
+        usb.UsbLink([cfg.port, cfg.control_port]).start()
+        if cfg.allow_control:
+            threading.Thread(target=run_control_server, args=(cfg, self.hosts), daemon=True).start()
+        for h in self.hosts:
+            try:
+                srv = ThreadingHTTPServer((h, cfg.port), Handler)
+                srv.daemon_threads = True
+                self.servers.append(srv)
+            except OSError as e:
+                print(f"Could not listen on {h}:{cfg.port}: {e}")
+        if not self.servers:
+            self.error = f"Port {cfg.port} is busy. Is DeskVR already running?"
+            return False
+        for srv in self.servers:
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+        return True
+
+    def stop(self) -> None:
+        self.stop_event.set()
+        for srv in self.servers:
+            srv.shutdown()
+            srv.server_close()
+
+
+def print_banner(svc: Services) -> None:
+    cfg, hosts = svc.cfg, svc.hosts
     try:
         monitors = list_monitors()
     except Exception as e:
         print("Could not read monitors:", e)
         monitors = []
-
     print("=" * 64)
     print(" DeskVR PC companion  (Windows = computer, headset = screens)")
     print("=" * 64)
@@ -425,10 +579,11 @@ def main() -> None:
     print("          Use it only on a network you trust. Press Ctrl+C to stop.")
     print(" Note: DRM-protected video (Netflix etc.) often shows black in screen capture.")
     print()
-    print(f"  PAIRING CODE:  {Handler.pair.code}   (type it in the headset, valid 10 minutes)")
+    print(f"  PAIRING CODE:  {svc.pair.code}   (type it in the headset, valid 10 minutes)")
     print()
     print(f"  Wi-Fi:  PC address {hosts[0]}  port {cfg.port}")
-    print(f"  USB:    plug the phone in with USB debugging on; choose 'USB cable' in the headset")
+    print(f"  Phone app download page:  http://{hosts[0]}:{cfg.port}/")
+    print("  USB:    plug the phone in with USB debugging on; choose 'USB cable' in the headset")
     print(f"  Manual token (if you don't use the code): {cfg.token}")
     print()
     for i, m in enumerate(monitors, start=1):
@@ -436,41 +591,46 @@ def main() -> None:
         print(f"  Display {i}: {m['width']}x{m['height']} at ({m['left']},{m['top']}) {m.get('name', '')}{tag}")
     vdd = displays.vdd_status()
     if not vdd["installed"]:
-        print("  Virtual Display Driver not found: run setup_virtual_displays.ps1 to add 3 extra screens.")
+        print("  Virtual Display Driver not found: use 'Add virtual monitors' in the DeskVR window.")
     try:
         enc = video.H264Encoder(1280, 720, 30)
         print(f"  H.264 encoder: {enc.info.name} ({'hardware' if enc.info.hardware else 'software'})")
         enc.close()
     except Exception as e:
         print("  H.264 encoder unavailable, headset will use the slower MJPEG mode:", e)
-    print(f"  Mouse/keyboard control from VR: {'ON' if cfg.allow_control else 'OFF (set allow_control to true in config.json)'}")
+    ctl = "ON" if cfg.allow_control else "OFF (turn on in the DeskVR window or config.json)"
+    print(f"  Mouse/keyboard control from VR: {ctl}")
     print("=" * 64)
 
-    stop = threading.Event()
-    threading.Thread(target=run_discovery, args=(cfg, stop), daemon=True).start()
-    usb.UsbLink([cfg.port, cfg.control_port]).start()
-    if cfg.allow_control:
-        threading.Thread(target=run_control_server, args=(cfg, hosts), daemon=True).start()
 
-    servers = []
-    for h in hosts:
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+    ap = argparse.ArgumentParser(description="DeskVR PC companion")
+    ap.add_argument("--headless", action="store_true", help="console only, no window or tray icon")
+    args = ap.parse_args(argv)
+    enable_dpi_awareness()
+    cfg = common.load_config(CONFIG_PATH)
+    svc = Services(cfg)
+    if not args.headless and os.environ.get("DESKVR_HEADLESS") != "1":
         try:
-            srv = ThreadingHTTPServer((h, cfg.port), Handler)
-            srv.daemon_threads = True
-            servers.append(srv)
-        except OSError as e:
-            print(f"Could not listen on {h}:{cfg.port}: {e}")
-    if not servers:
-        print("Nothing to listen on; is another copy already running?")
-        return
-    for srv in servers[1:]:
-        threading.Thread(target=srv.serve_forever, daemon=True).start()
+            import app
+        except ImportError as e:
+            print("Window unavailable, running in the console:", e)
+        else:
+            return app.run(svc)
+    if not svc.start():
+        print(svc.error)
+        return 2
+    print_banner(svc)
     try:
-        servers[0].serve_forever()
+        while True:
+            time.sleep(1)
     except KeyboardInterrupt:
-        stop.set()
         print("Stopped.")
+    finally:
+        svc.stop()
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

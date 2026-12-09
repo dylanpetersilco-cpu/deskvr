@@ -8,10 +8,12 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 
 /**
- * Mouse and keyboard to one Windows display through the companion's input bridge (a WebSocket).
+ * Mouse and keyboard to one Windows display, or to one shared app window when [window] is set
+ * (the PC maps the pointer onto that window and brings it to the front), through the companion's
+ * input bridge (a WebSocket). OFF unless "Allow mouse and keyboard" is turned on in the PC app.
  * Shared by the H.264 and MJPEG screen types. Reconnects on demand, never blocks the GL thread.
  */
-class PcControl(private val api: PcApi, private val monitor: Int, private val controlPort: Int) {
+class PcControl(private val api: PcApi, private val monitor: Int, private val controlPort: Int, private val window: Long? = null) {
     @Volatile private var socket: WebSocket? = null
     @Volatile private var lastAttemptMs = 0L
     val connected get() = socket != null
@@ -35,11 +37,11 @@ class PcControl(private val api: PcApi, private val monitor: Int, private val co
         ws.send(PcInput.toJson(m))
     }
 
-    fun move(u: Float, v: Float) = send(PcInput.move(monitor, u, v))
-    fun down(u: Float, v: Float, b: PcInput.Button = PcInput.Button.LEFT) = send(PcInput.down(monitor, u, v, b))
-    fun up(u: Float, v: Float, b: PcInput.Button = PcInput.Button.LEFT) = send(PcInput.up(monitor, u, v, b))
+    fun move(u: Float, v: Float) = send(PcInput.forWindow(PcInput.move(monitor, u, v), window))
+    fun down(u: Float, v: Float, b: PcInput.Button = PcInput.Button.LEFT) = send(PcInput.forWindow(PcInput.down(monitor, u, v, b), window))
+    fun up(u: Float, v: Float, b: PcInput.Button = PcInput.Button.LEFT) = send(PcInput.forWindow(PcInput.up(monitor, u, v, b), window))
     fun click(u: Float, v: Float, b: PcInput.Button) { down(u, v, b); up(u, v, b) }
-    fun scroll(u: Float, v: Float, dx: Int, dy: Int) { if (dx != 0 || dy != 0) send(PcInput.scroll(monitor, u, v, dx, dy)) }
+    fun scroll(u: Float, v: Float, dx: Int, dy: Int) { if (dx != 0 || dy != 0) send(PcInput.forWindow(PcInput.scroll(monitor, u, v, dx, dy), window)) }
     fun text(t: String) { if (t.isNotEmpty()) send(PcInput.text(t)) }
 
     /** A key from a Bluetooth/USB keyboard on the phone, with Ctrl/Alt/Shift/Win held as pressed. */

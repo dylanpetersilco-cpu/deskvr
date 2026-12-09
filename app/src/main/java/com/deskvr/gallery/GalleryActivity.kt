@@ -34,7 +34,8 @@ import com.deskvr.ui.glass.GlassRenderer
 import com.deskvr.ui.glass.KeyboardPanel
 import com.deskvr.ui.glass.LayoutsPanel
 import com.deskvr.ui.glass.MenuGlass
-import com.deskvr.ui.glass.PointerGlass
+import com.deskvr.ui.glass.HandsGlass
+import com.deskvr.ui.glass.Ripple
 import com.deskvr.ui.glass.QuickSettingsPanel
 import com.deskvr.ui.glass.SystemStatus
 import com.deskvr.ui.glass.TextStyle
@@ -183,17 +184,16 @@ class GalleryActivity : ComponentActivity() {
 
             val b = ctx.batch
             b.clear()
-            screen?.let { WindowChrome.compose(ctx, it, now, true, false, false) }
+            screen?.let { it.glowAnim.snap(0.6f); WindowChrome.compose(ctx, it, now, true, false, false) }
             for (p in listOf(sheet, dialog, layouts, keyboard, quick, dockHover, dock)) p.compose(ctx)
             MenuGlass.compose(ctx, menu)
-            val world = b.vertexCount
-            // Pointer states: hovering (ring) and pinched (filled dot).
-            val c1 = dock.placement.center + Vec3.UP * 0.12f
-            val c2 = quick.placement.center
-            PointerGlass.composePointers(ctx, listOf(
-                PointerGlass.HandView(null, Vec3(0.2f, -0.35f, -0.1f), c1, true, false, 1f, true),
-                PointerGlass.HandView(null, Vec3(0.25f, -0.35f, -0.1f), c2, true, true, 0.1f, true),
+            // Touch feedback: a looping ripple on the dock and the quick-settings panel (no pointer anywhere).
+            val loop = (now % 900L)
+            HandsGlass.composeRipples(ctx, listOf(
+                Ripple(dock.placement.center + Vec3.UP * 0.12f, (-dock.placement.center).normalized(), now - loop, strong = false),
+                Ripple(quick.placement.center, (-quick.placement.center).normalized(), now - (loop + 300) % 900L, strong = true),
             ))
+            val world = b.vertexCount
             toasts.compose(ctx, yaw, pitch, dt / 1000f)
             b.upload()
 

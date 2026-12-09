@@ -9,6 +9,20 @@ Status key:
 - **Unit-tested**: the logic behind it has automated tests that pass.
 - **Needs hardware**: it can only be confirmed on a phone, headset or PC. Every feature here needs this.
 
+## Pass 2 status (9 December 2026)
+
+**CI run 48329127847 on branch `pass2` is green** (all 5 jobs): Android debug + release build, Android
+unit tests and lint (`abortOnError`), PC tests + ruff on Linux, PC capture/encode smoke test on a
+Windows VM, Virtual Display Driver install with 3 virtual monitors on a Windows VM, and the `dist`
+job, which built `DeskVR-PC.exe` (60.6 MB), checked it runs for 10 s, and packed the **DeskVR-dist**
+artifact with exactly `DeskVR.apk`, `DeskVR-PC.exe`, `INSTALL.md`, `QUICKSTART.md`.
+
+Locally in the cloud sandbox: 143 core tests pass, 40 PC tests pass, ruff clean.
+
+Still true: **nothing ran on a Galaxy phone, in a headset, or on your PC.** `DeskVR.apk` in that run
+is the debug-signed build because the signing secrets are not set yet (see KNOWN_ISSUES.md).
+Pass 2 details: PASS2_DECISIONS.md, HAND_REPORT.md, FIXES_REPORT.md, KNOWN_ISSUES.md.
+
 ## Windows-first rebuild: status (December 2026)
 
 **What is verified and how.** "CI" means GitHub Actions on this branch: the Android app compiles and its tests pass on Linux; the companion's tests pass on Linux and on a GitHub-hosted **Windows Server VM with no GPU**; a separate job installs Virtual Display Driver on that Windows VM and streams its virtual monitors. **Nothing below has run on a Galaxy S23, in a headset, or on your PC.** Earlier "pass 2" work mentioned in planning was not in git; this rebuild started from the last committed state (1a1b95f).
