@@ -207,6 +207,51 @@ class GrabTest {
         assertTrue(w.s.size.heightIn >= ScreenSize.MIN_SIDE_IN - 1e-3f && w.s.size.diagonalIn >= ScreenSize.MIN_DIAGONAL_IN - 1e-3f)
     }
 
+    /** Direction from the head to a point on the window's plane (window straight ahead at 1.2 m). */
+    private fun dirTo(xM: Float, yM: Float) = Vec3(xM, yM, -1.2f).normalized()
+
+    @Test fun cornerResizeDoesNotJumpWhenTheGrabStartsNearTheCorner() {
+        // The hover target is forgiving, so the fist often closes a few cm inside the corner. The old
+        // maths sized the window to the hand at once (a visible jump). Now nothing changes until the hand moves.
+        val c = WindowGrabController(noSmoothing())
+        val w = Windows(window())
+        val start = w.s.size
+        val hx = w.s.size.widthM / 2f * 0.85f; val hy = w.s.size.heightM / 2f * 0.85f
+        var t = grabWith(c, w, Hand.RIGHT, dirTo(hx, hy), 0.5f, 0, WindowPart.Corner(1))
+        c.update(mapOf(Hand.RIGHT to HandInput(true, HandGesture.FIST, null, dirTo(hx, hy), 0.5f)), w, 0.033f, t); t += 33
+        assertEquals(start.widthIn, w.s.size.widthIn, 0.05f)
+        assertEquals(start.heightIn, w.s.size.heightIn, 0.05f)
+        // Moving the hand 20% further out makes it 20% bigger.
+        c.update(mapOf(Hand.RIGHT to HandInput(true, HandGesture.FIST, null, dirTo(hx * 1.2f, hy * 1.2f), 0.5f)), w, 0.033f, t)
+        assertEquals(start.widthIn * 1.2f, w.s.size.widthIn, 0.3f)
+    }
+
+    @Test fun aspectLockedCornerShrinksWithASidewaysMoveToo() {
+        // Old maths took the larger of the two axis changes, so moving the hand only sideways inward could never shrink.
+        val c = WindowGrabController(noSmoothing())
+        val w = Windows(window())
+        val start = w.s.size
+        val hx = w.s.size.widthM / 2f; val hy = w.s.size.heightM / 2f
+        var t = grabWith(c, w, Hand.RIGHT, dirTo(hx, hy), 0.5f, 0, WindowPart.Corner(1))
+        c.update(mapOf(Hand.RIGHT to HandInput(true, HandGesture.FIST, null, dirTo(hx * 0.6f, hy), 0.5f)), w, 0.033f, t); t += 33
+        assertTrue("width ${w.s.size.widthIn} vs ${start.widthIn}", w.s.size.widthIn < start.widthIn * 0.9f)
+        assertEquals(start.aspect, w.s.size.aspect, 0.01f)
+        // And only upward makes it bigger.
+        c.update(mapOf(Hand.RIGHT to HandInput(true, HandGesture.FIST, null, dirTo(hx, hy * 1.5f), 0.5f)), w, 0.033f, t)
+        assertTrue(w.s.size.widthIn > start.widthIn * 1.05f)
+    }
+
+    @Test fun freeCornerResizeChangesWidthAndHeightSeparately() {
+        val c = WindowGrabController(noSmoothing())
+        val w = Windows(window().copy(aspectLocked = false))
+        val start = w.s.size
+        val hx = w.s.size.widthM / 2f; val hy = w.s.size.heightM / 2f
+        val t = grabWith(c, w, Hand.RIGHT, dirTo(-hx, -hy), 0.5f, 0, WindowPart.Corner(3))
+        c.update(mapOf(Hand.RIGHT to HandInput(true, HandGesture.FIST, null, dirTo(-hx * 1.25f, -hy), 0.5f)), w, 0.033f, t)
+        assertEquals(start.widthIn * 1.25f, w.s.size.widthIn, 0.3f)
+        assertEquals(start.heightIn, w.s.size.heightIn, 0.2f)
+    }
+
     @Test fun deadZoneAndSmoothingStopJitter() {
         val f = GrabFilter(cfg)
         val p = ScreenPose(0f, 0f, 1.2f)

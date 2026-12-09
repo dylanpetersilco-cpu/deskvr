@@ -84,6 +84,11 @@ jobs:
         shell: pwsh
         run: |
           python -m pip install pytest -r pc-server/requirements.txt
+          # Real hand tracking on the PC: the free model and a test photo of a hand (both Google, Apache-2.0).
+          Invoke-WebRequest https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/latest/hand_landmarker.task -OutFile $env:RUNNER_TEMP\hand_landmarker.task
+          Invoke-WebRequest https://storage.googleapis.com/mediapipe-assets/thumb_up.jpg -OutFile $env:RUNNER_TEMP\thumb_up.jpg
+          $env:DESKVR_HAND_MODEL = "$env:RUNNER_TEMP\hand_landmarker.task"
+          $env:DESKVR_HAND_PHOTO = "$env:RUNNER_TEMP\thumb_up.jpg"
           python -m pytest -q -s pc-server/tests
           python pc-server/tools/smoke_windows.py
           python pc-server/tools/smoke_app_window.py
@@ -124,17 +129,22 @@ jobs:
           python -m pip install -r pc-server/requirements.txt pyinstaller==6.22.3
           cd pc-server
           python vdd.py --fetch vdd
+          Invoke-WebRequest https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/latest/hand_landmarker.task -OutFile hand_landmarker.task
           python -m PyInstaller --noconfirm --clean --distpath ..\dist --workpath build DeskVR-PC.spec
       - name: Check the exe starts (headless, 10 s)
         shell: pwsh
         run: |
           $p = Start-Process -FilePath dist\DeskVR-PC.exe -ArgumentList "--headless" -PassThru
-          Start-Sleep -Seconds 10
+          Start-Sleep -Seconds 15
           if ($p.HasExited) { Write-Error "DeskVR-PC.exe exited early with code $($p.ExitCode)"; exit 1 }
           # Running is not enough: the exe once listened but dropped every connection (no console).
           $r = Invoke-WebRequest http://127.0.0.1:8765/health -UseBasicParsing -TimeoutSec 10
           if ($r.StatusCode -ne 200) { Write-Error "DeskVR-PC.exe /health answered $($r.StatusCode)"; exit 1 }
           Write-Output "DeskVR-PC.exe answered /health: $($r.Content)"
+          # Hand tracking inside the exe: send a real hand photo to /hands and expect a hand back.
+          Invoke-WebRequest https://storage.googleapis.com/mediapipe-assets/thumb_up.jpg -OutFile $env:RUNNER_TEMP\thumb_up.jpg
+          python -m pip install websockets==17.4 Pillow==13.0.0
+          python pc-server\tools\smoke_hands.py dist\config.json $env:RUNNER_TEMP\thumb_up.jpg
           # A one-file exe runs as two processes (launcher + app): stop both so no file stays locked.
           Get-Process DeskVR-PC -ErrorAction SilentlyContinue | Stop-Process -Force
           Start-Sleep -Seconds 2

@@ -81,7 +81,8 @@ class WindowGrabController(config: GestureConfig = GestureConfig()) {
                 }
                 GrabMode.RESIZE -> {
                     val ray = Ray(Vec3.ZERO, m.lastHandDir)
-                    ScreenManipulator.resizeFromCorner(s, ray, lockAspect = s.aspectLocked)?.let { windows.setSize(id, it) }
+                    val anchor = resizeAnchors[h] ?: ScreenManipulator.resizeAnchor(s, ray)?.also { resizeAnchors[h] = it }
+                    if (anchor != null) ScreenManipulator.resizeRelative(s, ray, lockAspect = s.aspectLocked, anchor)?.let { windows.setSize(id, it) }
                 }
                 GrabMode.SCALE -> if (h == Hand.LEFT) {
                     val other = machine(Hand.RIGHT)
@@ -94,13 +95,19 @@ class WindowGrabController(config: GestureConfig = GestureConfig()) {
         }
     }
 
+    /** Per hand: where a corner resize started (see [ScreenManipulator.ResizeAnchor]). */
+    private val resizeAnchors = HashMap<Hand, ScreenManipulator.ResizeAnchor>()
+
     private fun anchor(h: Hand, inputs: Map<Hand, HandInput>, windows: WindowAccess) {
         val m = machine(h)
         val id = m.target?.windowId ?: return
         val s = windows.state(id) ?: return
         val inp = inputs[h] ?: return
-        m.anchor(s.pose, s.size, inp.handDir ?: m.lastHandDir, inp.reach)
+        val dir = inp.handDir ?: m.lastHandDir
+        m.anchor(s.pose, s.size, dir, inp.reach)
         filters.getValue(h).reset(s.pose)
+        resizeAnchors.remove(h)
+        if (m.mode == GrabMode.RESIZE) ScreenManipulator.resizeAnchor(s, Ray(Vec3.ZERO, dir))?.let { resizeAnchors[h] = it }
     }
 
     private fun onEvent(h: Hand, ev: GrabEvent, inputs: Map<Hand, HandInput>, windows: WindowAccess) {
@@ -119,6 +126,7 @@ class WindowGrabController(config: GestureConfig = GestureConfig()) {
                 }
             }
             is GrabEvent.Ended -> {
+                resizeAnchors.remove(h)
                 val other = machine(h.other())
                 if (other.isHolding && other.mode == GrabMode.SCALE) {
                     // Back to a one-hand move with the remaining hand, re-anchored where it is.
