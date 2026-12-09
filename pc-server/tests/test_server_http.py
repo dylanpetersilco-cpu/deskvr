@@ -161,3 +161,26 @@ def test_unshared_display_is_hidden_and_refused(running):
         assert e.value.code == 403
     finally:
         server.Handler.cfg.disabled_monitors = []
+
+
+def test_windowed_exe_without_console_still_answers(tmp_path, monkeypatch):
+    """DeskVR-PC.exe has no console, so sys.stdout/sys.stderr start as None. Request logging used
+    sys.stderr.write and dropped every connection; the exe answered nothing. Reproduce that start-up
+    state, apply the fix, and check a real request is answered and logged to the file."""
+    monkeypatch.setattr(sys, "stdout", None)
+    monkeypatch.setattr(sys, "stderr", None)
+    log = tmp_path / "deskvr.log"
+    server.ensure_std_streams(str(log))
+    assert sys.stdout is not None and sys.stderr is not None
+    server.Handler.cfg = c.Config(token="tok123")
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+    srv.daemon_threads = True
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        r = urllib.request.urlopen(f"http://127.0.0.1:{srv.server_address[1]}/health", timeout=10)
+        assert r.status == 200
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        sys.stderr.flush()
+    assert "/health" in log.read_text(encoding="utf-8")

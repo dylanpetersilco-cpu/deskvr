@@ -131,7 +131,13 @@ jobs:
           $p = Start-Process -FilePath dist\DeskVR-PC.exe -ArgumentList "--headless" -PassThru
           Start-Sleep -Seconds 10
           if ($p.HasExited) { Write-Error "DeskVR-PC.exe exited early with code $($p.ExitCode)"; exit 1 }
-          Stop-Process -Id $p.Id -Force
+          # Running is not enough: the exe once listened but dropped every connection (no console).
+          $r = Invoke-WebRequest http://127.0.0.1:8765/health -UseBasicParsing -TimeoutSec 10
+          if ($r.StatusCode -ne 200) { Write-Error "DeskVR-PC.exe /health answered $($r.StatusCode)"; exit 1 }
+          Write-Output "DeskVR-PC.exe answered /health: $($r.Content)"
+          # A one-file exe runs as two processes (launcher + app): stop both so no file stays locked.
+          Get-Process DeskVR-PC -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep -Seconds 2
           Write-Output "DeskVR-PC.exe ran for 10 s"
       - uses: actions/download-artifact@v4
         with:
@@ -154,7 +160,8 @@ jobs:
             Copy-Item $dbg.FullName dist\DeskVR.apk
             Write-Output "::warning::No signing secrets: DeskVR.apk is the debug-signed build. Add DESKVR_KEYSTORE_B64 and DESKVR_KEYSTORE_PASSWORD for a release-signed APK."
           }
-          Remove-Item dist\config.json -ErrorAction SilentlyContinue
+          # Leftovers from the start-up check: this run's config, TLS identity and log never ship.
+          Remove-Item dist\config.json, dist\deskvr-cert.pem, dist\deskvr-key.pem, dist\deskvr.log, dist\deskvr.log.old -ErrorAction SilentlyContinue
           Get-ChildItem dist | Format-Table Name, Length
           Get-FileHash dist\* -Algorithm SHA256 | Format-Table Hash, Path
       - uses: actions/upload-artifact@v4

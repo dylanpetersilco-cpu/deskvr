@@ -49,6 +49,12 @@ def parse_reverse_list(output: str) -> set[tuple[str, int]]:
     return found
 
 
+def reverse_ports(output: str) -> set[int]:
+    """Phone ports already forwarded, from `adb -s SERIAL reverse --list`. The first column is not
+    always the serial (a Galaxy S23 over USB reports 'UsbFfs'), so it is ignored here."""
+    return {port for _, port in parse_reverse_list(output)}
+
+
 class UsbLink(threading.Thread):
     """Keeps `adb reverse` set up for every connected phone, re-adding it after replugging."""
 
@@ -73,16 +79,16 @@ class UsbLink(threading.Thread):
                 if devs != self.devices:
                     self.log("USB link: phones connected: " + (", ".join(devs) if devs else "none"))
                     self.devices = devs
-                if devs:
-                    have = parse_reverse_list(subprocess.run([self.adb, "reverse", "--list"], capture_output=True,
-                                                             text=True, timeout=10, creationflags=flags).stdout)
-                    for serial in devs:
-                        for port in self.ports:
-                            if (serial, port) not in have:
-                                r = subprocess.run([self.adb, "-s", serial, "reverse", f"tcp:{port}", f"tcp:{port}"],
-                                                   capture_output=True, text=True, timeout=10, creationflags=flags)
-                                if r.returncode == 0:
-                                    self.log(f"USB link: phone {serial} -> this PC port {port}")
+                for serial in devs:
+                    have = reverse_ports(subprocess.run([self.adb, "-s", serial, "reverse", "--list"],
+                                                        capture_output=True, text=True, timeout=10,
+                                                        creationflags=flags).stdout)
+                    for port in self.ports:
+                        if port not in have:
+                            r = subprocess.run([self.adb, "-s", serial, "reverse", f"tcp:{port}", f"tcp:{port}"],
+                                               capture_output=True, text=True, timeout=10, creationflags=flags)
+                            if r.returncode == 0:
+                                self.log(f"USB link: phone {serial} -> this PC port {port}")
             except Exception as e:  # adb hiccups must never stop the companion
                 self.log(f"USB link: {e}")
             time.sleep(self.interval)
