@@ -7,7 +7,8 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
 import com.deskvr.content.GeckoContent
-import com.deskvr.content.PcMirrorContent
+import com.deskvr.content.PcScreen
+import com.deskvr.content.PcScreenContent
 import com.deskvr.content.ScreenContent
 import com.deskvr.content.TestPatternContent
 import com.deskvr.camera.CameraDescription
@@ -59,7 +60,6 @@ import com.deskvr.core.screens.ScreenSize
 import com.deskvr.core.screens.ScreenState
 import com.deskvr.core.screens.SizePresets
 import com.deskvr.core.screens.SnapLayout
-import com.deskvr.core.net.CodecChoice
 import com.deskvr.core.stream.LowPowerAdvisor
 import com.deskvr.core.stream.StreamDemand
 import com.deskvr.core.stream.StreamPlanner
@@ -170,7 +170,6 @@ class VrScene(
     private val outOfViewSince = HashMap<Int, Long>()
     private var lastPlanMs = 0L
     /** Sources whose H.264 failed this session: they reopen as MJPEG. */
-    private val h264Failed = HashSet<String>()
     private val keyboardPanel = KeyboardPanel()
     private val dialog = DialogPanel()
     private val toasts = ToastStack()
@@ -344,8 +343,12 @@ class VrScene(
             val proj = projector
             val cfg = settings.gestures
             val captureMs = frame.captureNs / 1_000_000L
+            // A hand missing from this result breaks its "steady" run.
+            for (h in hands.values) if (frame.hands.none { it.hand == h.hand }) h.gate.onLost()
             for (lm in frame.hands) {
                 val h = hands.getValue(lm.hand)
+                // Ignore stray far-away "hands" and single-result flickers (CardboardXR's gate).
+                if (!h.gate.onResult(proj?.palmDepth(lm) ?: 0.4f)) continue
                 h.present = true; h.lastSeenMs = nowMs
                 h.pushLandmarks(lm, captureMs)
                 if (proj != null) h.depth.update(proj.palmDepth(lm), frame.captureNs / 1e9)
@@ -372,6 +375,7 @@ class VrScene(
             if (h.present && nowMs - h.lastSeenMs > HAND_LOST_MS) {
                 h.present = false
                 endTouch(h, nowMs, cancelled = true)
+                h.gate.onLost()
                 if (h.web.handLost(nowMs) == WebPoseEvent.RELEASED && menu.ownerHand == h.hand) menu.lock(nowMs)
                 h.palmProgress = h.palmHold.update(false, nowMs)
                 h.clearTracking()
@@ -776,10 +780,9 @@ class VrScene(
         ScreenKind.PC_MONITOR -> {
             val info = pcInfo
             val src = PcInfo.normalizeSource(s.source)
-            val codec = CodecChoice.choose(info?.codecs ?: listOf("mjpeg"), PcMirrorContent.hasAvcDecoder,
-                settings.streamCodec, src in h264Failed)
-            PcMirrorContent(pcApi, src, 30, info?.controlEnabled ?: false, info?.controlPort ?: (settings.pcPort + 1),
-                codec, info?.titleOf(src) ?: "PC monitor")
+            PcScreenContent(pcApi, src, settings.pcFps, settings.pcBitrateKbps, settings.pcVideo,
+                info?.controlEnabled ?: false, info?.controlPort ?: (settings.pcPort + 1),
+                info?.titleOf(src) ?: PcInfo(emptyList(), false, 0).titleOf(src))
         }
         ScreenKind.TEST_PATTERN -> TestPatternContent()
     }
@@ -811,7 +814,8 @@ class VrScene(
         pcPicker.message = when {
             info.windowsSupported && info.windows.isEmpty() -> "No app windows open on the PC."
             !info.windowsSupported -> "Window sharing needs the new DeskVR-PC app."
-            else -> if (info.h264) "Video: H.264 (sharp, light on Wi-Fi)" else "Video: MJPEG (compatible mode)"
+            info.monitors.size < 3 -> "Only ${info.monitors.size} display(s): add virtual monitors in the PC app for more."
+            else -> if (info.video) "Video: H.264 (sharp, light on Wi-Fi)" else "Video: MJPEG (update the PC app for H.264)"
         }
     }
 
@@ -876,9 +880,7 @@ class VrScene(
         }
         for (plan in streamPlanner.plan(demands)) {
             val e = pcs.firstOrNull { it.id == plan.id } ?: continue
-            val c = e.content as? PcMirrorContent ?: continue
-            c.applyPlan(plan)
-            if (c.h264Failed) h264Failed += c.source
+            (e.content as? PcScreenContent)?.applyPlan(plan)
         }
         outOfViewSince.keys.retainAll(pcs.map { it.id }.toSet())
         if (lowPowerAdvisor.onFrame(nowMs, frameMsAvg, eff.refreshHz, settings.lowPowerMode) && pcs.size >= 3) {
@@ -1213,7 +1215,7 @@ class VrScene(
                 String.format(Locale.US, "%.0f fps  %.1f ms cpu", fps.fps, frameMsAvg),
                 String.format(Locale.US, "hands %.0f/s  %s ms  %s", handTracker.resultFps, f?.inferenceMs ?: "-", handTracker.delegateName),
                 String.format(Locale.US, "head %.0f Hz  thermal %s", head.sampleRateHz, ThermalStatus.name(lastThermal)),
-            )
+            ) + screens.mapNotNull { (it.content as? PcScreen)?.diagnostics() }
             hud.visible = true
         } else if (!settings.perfHud) hud.visible = false
         if (!settings.perfHud && lastThermal >= ThermalStatus.SEVERE) {

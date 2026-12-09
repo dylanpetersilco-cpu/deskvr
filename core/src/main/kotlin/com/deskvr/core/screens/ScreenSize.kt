@@ -15,7 +15,13 @@ enum class AspectPreset(val label: String, val ratio: Float?) {
 
 enum class ResizeMode { REFLOW, ZOOM }
 
-/** Physical screen size in inches. Rectangles only; each side is kept within 10..50 in. */
+/**
+ * Physical screen size in inches: a real-world size in the 3D scene (1 in = 2.54 cm at its distance),
+ * NOT a resolution. A bigger virtual screen is the same source pixels spread wider; see [ContentSizing].
+ *
+ * Limits: from a phone (about 5 in diagonal) to about a 50 in TV, each side 2..50 in. Within that a
+ * 6 in phone, 11 in tablet, 14 in laptop, 24/27/32 in monitor and 45 in ultrawide are all reachable.
+ */
 data class ScreenSize(val widthIn: Float, val heightIn: Float) {
     val diagonalIn: Float get() = sqrt(widthIn * widthIn + heightIn * heightIn)
     val aspect: Float get() = widthIn / heightIn
@@ -28,9 +34,12 @@ data class ScreenSize(val widthIn: Float, val heightIn: Float) {
 
     companion object {
         const val INCH = 0.0254f
-        const val MIN_SIDE_IN = 10f
+        const val MIN_SIDE_IN = 2f
         const val MAX_SIDE_IN = 50f
-        val DIAGONAL_PRESETS = floatArrayOf(10f, 15f, 24f, 32f, 43f, 50f)
+        const val MIN_DIAGONAL_IN = 5f
+        const val MAX_DIAGONAL_IN = 55f
+        /** Phone, tablet, laptop, desktop, large desktop, 32 in, 45 in ultrawide-class, 50 in. */
+        val DIAGONAL_PRESETS = floatArrayOf(6f, 11f, 14f, 24f, 27f, 32f, 45f, 50f)
 
         /** Size from a diagonal and aspect (width/height), then clamped keeping the aspect when possible. */
         fun fromDiagonal(diagonalIn: Float, aspect: Float): ScreenSize {
@@ -39,19 +48,29 @@ data class ScreenSize(val widthIn: Float, val heightIn: Float) {
         }
 
         /**
-         * Clamps each side to 10..50 in. With [lockAspect], scales uniformly when that can satisfy
-         * both limits; otherwise (impossible aspect, e.g. 10x60) each side is clamped independently.
+         * Keeps each side in 2..50 in and the diagonal in 5..55 in. With [lockAspect], scales uniformly
+         * when that can satisfy every limit; otherwise (an impossible aspect such as 60x2) each side
+         * is clamped independently, then the diagonal.
          */
         fun clamp(s: ScreenSize, lockAspect: Boolean): ScreenSize {
-            if (!lockAspect) return ScreenSize(
-                s.widthIn.coerceIn(MIN_SIDE_IN, MAX_SIDE_IN), s.heightIn.coerceIn(MIN_SIDE_IN, MAX_SIDE_IN))
             val w = max(s.widthIn, 1e-3f); val h = max(s.heightIn, 1e-3f)
-            val sMin = max(MIN_SIDE_IN / w, MIN_SIDE_IN / h)
-            val sMax = min(MAX_SIDE_IN / w, MAX_SIDE_IN / h)
-            return if (sMin <= sMax) {
-                val k = 1f.coerceIn(sMin, sMax)
-                ScreenSize(w * k, h * k)
-            } else clamp(s, lockAspect = false)
+            if (lockAspect) {
+                val d = sqrt(w * w + h * h)
+                val sMin = maxOf(MIN_SIDE_IN / w, MIN_SIDE_IN / h, MIN_DIAGONAL_IN / d)
+                val sMax = minOf(MAX_SIDE_IN / w, MAX_SIDE_IN / h, MAX_DIAGONAL_IN / d)
+                if (sMin <= sMax) {
+                    val k = 1f.coerceIn(sMin, sMax)
+                    return ScreenSize(w * k, h * k)
+                }
+            }
+            var cw = w.coerceIn(MIN_SIDE_IN, MAX_SIDE_IN)
+            var ch = h.coerceIn(MIN_SIDE_IN, MAX_SIDE_IN)
+            val d = sqrt(cw * cw + ch * ch)
+            if (d < MIN_DIAGONAL_IN || d > MAX_DIAGONAL_IN) {
+                val k = d.coerceIn(MIN_DIAGONAL_IN, MAX_DIAGONAL_IN) / d
+                cw = (cw * k).coerceIn(MIN_SIDE_IN, MAX_SIDE_IN); ch = (ch * k).coerceIn(MIN_SIDE_IN, MAX_SIDE_IN)
+            }
+            return ScreenSize(cw, ch)
         }
 
         fun fromMeters(wM: Float, hM: Float) = ScreenSize(wM / INCH, hM / INCH)
@@ -66,6 +85,8 @@ object ContentSizing {
     val PX_PER_INCH: Float = 1920f / (32f * 16f / sqrt(16f * 16f + 9f * 9f))
     const val MAX_LONG = 2560
     const val MAX_SHORT = 1440
+    /** Small (phone/tablet-sized) screens still get a usable page: at least this many pixels on the short side. */
+    const val MIN_SHORT = 720
 
     fun forSize(size: ScreenSize, scale: Float = 1f): ContentResolution {
         var w = size.widthIn * PX_PER_INCH * scale
@@ -73,6 +94,8 @@ object ContentSizing {
         val long = max(w, h); val short = min(w, h)
         val k = min(1f, min(MAX_LONG / long, MAX_SHORT / short))
         w *= k; h *= k
+        val up = min(MIN_SHORT / min(w, h), MAX_LONG / max(w, h))
+        if (up > 1f) { w *= up; h *= up }
         return ContentResolution(even(w), even(h))
     }
 

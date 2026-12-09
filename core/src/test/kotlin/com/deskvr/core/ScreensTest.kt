@@ -79,7 +79,7 @@ class ScreensTest {
         assertTrue((r.pointAt(0.3f, 0f) - r.center).dot(r.right) > 0f)
     }
 
-    // ---- size clamping 10..50 in ----
+    // ---- size clamping: phone (5 in diagonal) to 50 in ----
     @Test fun requiredSizesAreSupported() {
         val strip = ScreenSize.clamp(ScreenSize(10f, 30f), lockAspect = true)
         assertEquals(10f, strip.widthIn, 1e-4f); assertEquals(30f, strip.heightIn, 1e-4f)
@@ -91,23 +91,36 @@ class ScreensTest {
         assertEquals(20f, portrait.widthIn, 1e-4f); assertEquals(35f, portrait.heightIn, 1e-4f)
     }
 
-    @Test fun sidesAreClampedTo10Through50() {
+    @Test fun sizesRunFromPhoneTo50Inches() {
+        // A 6 in phone-sized panel and a 45 in monitor are both reachable with the aspect kept.
+        val phone = ScreenSize.fromDiagonal(6f, 9f / 19.5f)
+        assertEquals(6f, phone.diagonalIn, 1e-3f)
+        val big45 = ScreenSize.fromDiagonal(45f, 21f / 9f)
+        assertEquals(45f, big45.diagonalIn, 1e-3f)
+        // Too big: scaled down uniformly, aspect kept.
         val big = ScreenSize.clamp(ScreenSize(80f, 45f), lockAspect = true)
-        assertTrue(big.widthIn <= 50f + 1e-4f && big.heightIn >= 10f)
+        assertTrue(big.widthIn <= 50f + 1e-4f && big.diagonalIn <= 55f + 1e-3f)
         assertEquals(80f / 45f, big.aspect, 1e-3f)
-        val tiny = ScreenSize.clamp(ScreenSize(5f, 3f), lockAspect = true)
-        assertTrue(tiny.widthIn >= 10f - 1e-4f && tiny.heightIn >= 10f - 1e-4f)
-        // Impossible aspect (10:1) falls back to per-side clamping.
-        val odd = ScreenSize.clamp(ScreenSize(100f, 10f), lockAspect = true)
-        assertEquals(50f, odd.widthIn, 1e-4f); assertEquals(10f, odd.heightIn, 1e-4f)
-        val free = ScreenSize.clamp(ScreenSize(60f, 4f), lockAspect = false)
-        assertEquals(50f, free.widthIn, 1e-4f); assertEquals(10f, free.heightIn, 1e-4f)
+        // Too small: grown to the 5 in diagonal, aspect kept.
+        val tiny = ScreenSize.clamp(ScreenSize(2.4f, 1.8f), lockAspect = true)
+        assertEquals(5f, tiny.diagonalIn, 1e-3f); assertEquals(2.4f / 1.8f, tiny.aspect, 1e-3f)
+        // Impossible aspect (50:1) falls back to per-side clamping.
+        val odd = ScreenSize.clamp(ScreenSize(100f, 2f), lockAspect = true)
+        assertEquals(50f, odd.widthIn, 1e-4f); assertEquals(2f, odd.heightIn, 1e-4f)
+        val free = ScreenSize.clamp(ScreenSize(30f, 0.5f), lockAspect = false)
+        assertEquals(30f, free.widthIn, 1e-4f); assertEquals(2f, free.heightIn, 1e-4f)
+    }
+
+    @Test fun smallScreensKeepAUsableResolution() {
+        val r = ContentSizing.forSize(ScreenSize.fromDiagonal(6f, 16f / 9f))
+        assertTrue(minOf(r.width, r.height) >= 718)
     }
 
     @Test fun presetsRotateAndCycle() {
         val s = ScreenSize.fromDiagonal(32f, 16f / 9f)
         assertTrue(s.rotated().isPortrait)
-        assertEquals(43f, SizePresets.next(s).diagonalIn, 0.5f)
+        assertEquals(45f, SizePresets.next(s).diagonalIn, 0.5f)
+        assertEquals(6f, SizePresets.next(ScreenSize.fromDiagonal(50f, 16f / 9f)).diagonalIn, 0.5f)
         val wide = SizePresets.withAspect(s, AspectPreset.R21_9)
         assertEquals(21f / 9f, wide.aspect, 1e-3f)
         assertEquals(s, SizePresets.withAspect(s, AspectPreset.FREE))
@@ -199,7 +212,7 @@ class ScreensTest {
         assertEquals(s.size.aspect, locked.aspect, 1e-3f)
         val free = ScreenManipulator.resizeFromCorner(s, ray, lockAspect = false)!!
         assertEquals(0.8f / 0.0254f, free.widthIn, 0.05f)
-        assertEquals(10f, free.heightIn, 1e-4f) // 0.2 m = 7.9 in, clamped up to 10
+        assertEquals(0.2f / 0.0254f, free.heightIn, 0.05f) // 0.2 m = 7.9 in: freeform, any height down to 2 in
     }
 
     @Test fun twoHandScale() {

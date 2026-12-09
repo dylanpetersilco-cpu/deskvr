@@ -1,9 +1,9 @@
 """
-Screen capture for DeskVR: whole monitors (mss) and single windows (Win32 PrintWindow, no driver).
+Single app windows for DeskVR (Win32 PrintWindow, no driver needed).
 
-Window sharing works on any Windows 10/11 PC without installing anything. It uses PrintWindow with
-PW_RENDERFULLCONTENT, which also captures most hardware-accelerated apps (browsers, Office). Some
-apps (DRM video, a few games) render black; that is a Windows limitation, not a DeskVR bug.
+Works on any Windows 10/11 PC without installing anything. PrintWindow with PW_RENDERFULLCONTENT also
+captures most hardware-accelerated apps (browsers, Office). DRM video and some games render black;
+that is a Windows limitation.
 """
 from __future__ import annotations
 
@@ -13,43 +13,6 @@ import threading
 
 IS_WINDOWS = sys.platform == "win32"
 PW_RENDERFULLCONTENT = 0x00000002
-
-
-def list_monitors() -> list[dict]:
-    """Physical and virtual monitors, in mss order (index 1 = first monitor)."""
-    import mss
-    with mss.mss() as sct:
-        mons = [dict(m) for m in sct.monitors[1:]]
-    names = _monitor_device_strings() if IS_WINDOWS else []
-    for i, m in enumerate(mons):
-        if i < len(names):
-            m["virtual"] = "virtual" in names[i].lower() or "mttvdd" in names[i].lower()
-    return mons
-
-
-def _monitor_device_strings() -> list[str]:
-    """Adapter description of each attached display (to tell virtual monitors apart)."""
-    try:
-        from ctypes import wintypes
-
-        class DISPLAY_DEVICEW(ctypes.Structure):  # noqa: N801 (Win32 name)
-            _fields_ = [("cb", wintypes.DWORD), ("DeviceName", wintypes.WCHAR * 32),
-                        ("DeviceString", wintypes.WCHAR * 128), ("StateFlags", wintypes.DWORD),
-                        ("DeviceID", wintypes.WCHAR * 128), ("DeviceKey", wintypes.WCHAR * 128)]
-
-        out = []
-        i = 0
-        while True:
-            dd = DISPLAY_DEVICEW()
-            dd.cb = ctypes.sizeof(dd)
-            if not ctypes.windll.user32.EnumDisplayDevicesW(None, i, ctypes.byref(dd), 0):
-                break
-            if dd.StateFlags & 0x1:  # DISPLAY_DEVICE_ATTACHED_TO_DESKTOP
-                out.append(dd.DeviceString)
-            i += 1
-        return out
-    except Exception:  # noqa: BLE001 - purely informational
-        return []
 
 
 # ---------------------------------------------------------------- windows
@@ -112,6 +75,18 @@ def window_rect(hwnd: int) -> tuple[int, int, int, int] | None:
     return (r.left, r.top, r.right - r.left, r.bottom - r.top)
 
 
+def focus(hwnd: int) -> bool:
+    """Brings a shared window to the front so clicks and keys from the headset go to it."""
+    if not IS_WINDOWS:
+        return False
+    user32 = ctypes.windll.user32
+    if not user32.IsWindow(hwnd):
+        return False
+    if user32.IsIconic(hwnd):
+        user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+    return bool(user32.SetForegroundWindow(hwnd))
+
+
 class WindowGrabber:
     """Captures one window into a PIL image with PrintWindow. Reuses GDI objects between frames."""
 
@@ -158,33 +133,3 @@ class WindowGrabber:
                 gdi32.DeleteObject(bmp)
                 gdi32.DeleteDC(hdc)
                 user32.ReleaseDC(self.hwnd, hdc_win)
-
-
-class MonitorGrabber:
-    """Captures one monitor with mss (one mss instance per thread, as mss requires)."""
-
-    def __init__(self, index: int):
-        import mss
-        self._sct = mss.mss()
-        mons = self._sct.monitors
-        self.index = index if 1 <= index < len(mons) else 1
-        self.monitor = mons[self.index]
-
-    def grab(self):
-        from PIL import Image
-        shot = self._sct.grab(self.monitor)
-        return Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
-
-    def close(self) -> None:
-        self._sct.close()
-
-
-def grabber_for(kind: str, value: int):
-    """A grabber for a parsed source ('monitor', n) or ('window', hwnd)."""
-    if kind == "window":
-        if not IS_WINDOWS:
-            raise LookupError("window sharing needs Windows")
-        if window_rect(value) is None:
-            raise LookupError("window closed")
-        return WindowGrabber(value)
-    return MonitorGrabber(value)

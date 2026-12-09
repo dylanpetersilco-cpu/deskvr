@@ -1,8 +1,8 @@
 # DeskVR
 
-DeskVR turns a Samsung Galaxy S21, S22 or S23 in a plastic phone-VR case into a seated virtual desk. You get several floating screens: web pages (Browser, Claude, YouTube), live mirrors of your Windows PC monitors, and a test pattern. You control them with your hands, which the phone's rear camera tracks, and you type with a Bluetooth keyboard, an in-VR keyboard or voice dictation.
+DeskVR turns a Samsung Galaxy S21, S22 or S23 in a plastic phone-VR case into a seated virtual desk **for your Windows PC**. The PC is the computer; the headset shows its displays as floating monitors. With the free Virtual Display Driver, Windows gets 3 (or more) extra monitors that exist only in the headset, each a separate desktop you can drag apps onto, streamed as H.264 over Wi-Fi or a USB cable. You can also open web pages (Browser, Claude, YouTube) as screens. You control them with your hands, which the phone's rear camera tracks, and you type with a Bluetooth keyboard, an in-VR keyboard or voice dictation.
 
-> **Honesty note.** The app was written and compiled in the cloud. Its logic has unit tests, but **nothing has run on a real phone, headset or Windows PC yet.** Expect to tune settings, and expect some bugs on the first run. [BUILD_REPORT.md](BUILD_REPORT.md) lists the most likely problem spots. `tools/check_windows_env.ps1` was also **not run on a real Windows machine**.
+> **Honesty note.** The app was written and compiled in the cloud. Its logic has unit tests, and the PC companion's capture and H.264 encoding ran on a GitHub-hosted Windows machine, but **nothing has run on a real phone, headset or your own Windows PC yet.** Expect to tune settings, and expect some bugs on the first run. [BUILD_REPORT.md](BUILD_REPORT.md) lists the most likely problem spots. `tools/check_windows_env.ps1` was also **not run on a real Windows machine**.
 
 What's in this repo:
 
@@ -10,8 +10,10 @@ What's in this repo:
 |---|---|
 | `app/` | The Android app (Kotlin, OpenGL ES 3, CameraX, MediaPipe, GeckoView) |
 | `core/` | Pure logic (math, gestures, screen layout) with unit tests |
-| `pc-server/` | The Windows PC companion that streams your monitors to the phone (Python) |
+| `pc-server/` | The Windows companion: virtual monitors, one H.264 stream per display, pairing, USB link, mouse/keyboard bridge (Python) |
 | `tools/check_windows_env.ps1` | Checks your PC for the tools needed to build, and can install them |
+| `ARCHITECTURE.md` | How the PC, companion and headset fit together |
+| `AUDIT.md` | The projects and tools compared, with licences |
 | `DECISIONS.md` | Every design choice and the reason for it |
 | `BUILD_REPORT.md` | Status of every feature, known risks and shortcuts |
 
@@ -124,19 +126,45 @@ The **dock** floats below your screens: Home (gather screens), Browser, Claude, 
 
 To preview the whole interface without a headset, tap **UI gallery** at the bottom of the settings screen. Drag to look around; tap to cycle normal, high contrast, reduce motion and no blur. The look is described in `DESIGN_SYSTEM.md`.
 
-## 5. PC companion (mirror your Windows monitors)
+## 5. Use your Windows PC as the computer (3 or more floating monitors)
 
-**Warning:** while it runs, anyone on your network who knows the token can see your screen. Only use it on your home network, and close it when you're done. DRM-protected video (Netflix and similar) often shows black. That is deliberate on their side, and DeskVR doesn't try to get around it.
+Your PC does the work; the headset shows its displays as floating screens you can place and resize. Each floating screen is its own Windows display, so you can put different apps on each one.
 
-1. You need Python 3.11 or newer (the check script installs 3.12).
-2. In File Explorer, open `deskvr\pc-server` and double-click **run_server.bat**. The first run sets itself up, which takes a minute.
-3. **The Windows Firewall prompt:** a window titled *"Windows Security Alert – Windows Defender Firewall has blocked some features of Python"* appears. Tick **Private networks**, leave **Public networks** unticked, and click **Allow access**. If you clicked Cancel by mistake, open *Windows Security > Firewall & network protection > Allow an app through firewall*, find **Python**, and tick **Private**.
-4. The window shows **PC address**, **Port** (8765) and **Token**. In DeskVR's settings, type these into the *PC companion* fields.
-5. In VR, open **Add Screen > PC Screen**. Each monitor can be its own floating screen.
-6. Controlling the PC mouse and keyboard from VR is **off** by default. To turn it on, close the server, open `pc-server\config.json` in Notepad, change `"allow_control": false` to `true`, save, and start it again. Port 8766 is used for this.
-7. Stop the server by closing its window or pressing Ctrl+C.
+**Warning:** while the companion runs, devices with its token can see your screens. Only use it on your home network, and close it when you're done. DRM-protected video (Netflix and similar) often shows black; DeskVR doesn't try to get around that.
 
-Your Wi-Fi network in Windows should be set to *Private*: **Settings > Network & internet > Wi-Fi > (your network) > Private network**.
+### 5a. One-time setup on the PC
+
+1. You need Python 3.11 or newer. If you don't have it, open PowerShell and run `winget install Python.Python.3.12`.
+2. **Add virtual monitors (recommended, gives you 3 extra screens):** in File Explorer open `deskvr\pc-server`, right-click **setup_virtual_displays.ps1** and choose **Run with PowerShell**. Click **Yes** when Windows asks for administrator rights. It installs the free *Virtual Display Driver* and creates 3 virtual monitors. Check in **Settings > System > Display**: you should see extra numbered displays. Want a different number? Run it from PowerShell as `.\setup_virtual_displays.ps1 -Count 2`.
+3. Double-click **run_server.bat** in the same folder. The first run installs what it needs (a minute or two).
+4. **Windows Firewall prompt** (*"Windows Defender Firewall has blocked some features of Python"*): tick **Private networks**, leave **Public networks** unticked, click **Allow access**. Your Wi-Fi should be set to *Private* in **Settings > Network & internet > Wi-Fi > (your network)**.
+5. The window shows a **PAIRING CODE** (6 digits), the PC address, which displays it found (virtual ones are marked), and which video encoder it will use.
+6. To click and type on the PC from VR: close the window, open `pc-server\config.json` in Notepad, change `"allow_control": false` to `true`, save, and start **run_server.bat** again.
+
+### 5b. Connect the headset (Wi-Fi)
+
+1. Phone and PC on the same Wi-Fi.
+2. In DeskVR's settings, under **Windows PC**, leave Connection on **Wi-Fi** and tap **Find my PC**. It fills in the address. (If nothing is found, tap **Advanced** and type the address the PC window shows.)
+3. Type the 6-digit **pairing code** from the PC window and tap **Pair**.
+4. Tap **Test connection**. It should say how many displays it found and "H.264 video".
+
+### 5c. Or connect with a USB cable
+
+The cable carries data, not video, so any USB-C cable that transfers data works. The phone can't take video *in* over USB-C; DeskVR doesn't need it to.
+
+1. Turn on USB debugging on the phone (section 3), and install adb on the PC: `winget install Google.PlatformTools`.
+2. Plug the phone into the PC and tap **Allow** on the phone's "Allow USB debugging?" prompt.
+3. Start **run_server.bat**. Its window says `USB link: phone ... -> this PC port 8765` when the cable link is ready.
+4. In DeskVR's settings choose Connection **USB cable**, pair with the code as above, and tap **Test connection**.
+
+### 5d. In VR
+
+1. Press the **PC** button in the dock. Every Windows display that isn't open yet appears as a floating screen, three in a row.
+2. On a PC screen: point and **pinch thumb + index** to click; hold the pinch and move to drag. **Pinch thumb + middle finger** and let go for a **right-click**; pinch thumb + middle finger and move your hand to **scroll**.
+3. A Bluetooth keyboard and mouse paired with the phone type and click on the PC screen you last pointed at (shortcuts like Ctrl+C work).
+4. Move a screen by pinching its handle bar; resize by pinching a corner (shape stays locked; hold a pinch with your other hand for free resizing); two-hand pinch to scale. The size button steps through 6 to 50 inches.
+5. Video quality: Settings > **Windows PC** > Video (Auto / H.264 / MJPEG), frame rate and bitrate. Turn on the performance overlay to see each PC screen's fps, bitrate and decode time.
+6. Stop the companion by closing its window or pressing Ctrl+C.
 
 ## 6. Calibration guide (the lenses in your case are unknown, so tune these)
 

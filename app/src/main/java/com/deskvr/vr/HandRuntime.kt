@@ -4,11 +4,14 @@ import com.deskvr.core.config.GestureConfig
 import com.deskvr.core.hand.DepthEstimator
 import com.deskvr.core.hand.GestureClassifier
 import com.deskvr.core.hand.Hand
+import com.deskvr.core.hand.HandGate
 import com.deskvr.core.hand.HandGesture
 import com.deskvr.core.hand.HandLandmarks
 import com.deskvr.core.hand.HandMaskShape
 import com.deskvr.core.hand.HandShape
 import com.deskvr.core.hand.HoldTimer
+import com.deskvr.core.hand.PalmPredictor
+import com.deskvr.core.hand.PinchFinger
 import com.deskvr.core.hand.LM
 import com.deskvr.core.hand.LandmarkPredictor
 import com.deskvr.core.hand.WebPoseTracker
@@ -64,6 +67,8 @@ class HandRuntime(val hand: Hand, cfg: GestureConfig) {
     val depth = DepthEstimator(cfg)
     val predictor = LandmarkPredictor(maxAheadMs = 60)
     val touch = PinchTouch(cfg)
+    /** Ignores stray far-away "hands" and one-result flickers (from CardboardXR's study, DECISIONS D-B3). */
+    val gate = HandGate(cfg.steadyResults, cfg.maxNewHandDistanceM)
     val hover = HoverResolver<Target>(cfg.hoverSnapDeg, cfg.hoverEnlargeDeg, cfg.hoverSwitchMs)
     val grabHover = HoverResolver<GrabTarget>(cfg.hoverSnapDeg, cfg.hoverEnlargeDeg, cfg.hoverSwitchMs)
     val web = WebPoseTracker(cfg)
@@ -99,6 +104,7 @@ class HandRuntime(val hand: Hand, cfg: GestureConfig) {
     fun configure(cfg: GestureConfig) {
         classifier.config = cfg; depth.config = cfg; touch.config = cfg; web.config = cfg
         palmHold.holdMs = cfg.recenterHoldMs
+        gate.steadyResults = cfg.steadyResults; gate.maxNewDistanceM = cfg.maxNewHandDistanceM
         for (r in listOf(hover, grabHover)) { r.snapDeg = cfg.hoverSnapDeg; r.enlargeDeg = cfg.hoverEnlargeDeg; r.switchMs = cfg.hoverSwitchMs }
     }
 
@@ -123,6 +129,9 @@ class HandRuntime(val hand: Hand, cfg: GestureConfig) {
         predictor.reset(); depth.reset(); classifier.reset(); hover.reset(); grabHover.reset()
         gesture = HandGesture.NONE; wasPinching = false; reach = 0f
     }
+
+    private fun palmOf(w: Array<Vec3>): Vec3 =
+        (w[LM.WRIST] + w[LM.INDEX_MCP] + w[LM.MIDDLE_MCP] + w[LM.RING_MCP] + w[LM.PINKY_MCP]) / 5f
 
     fun palmCenter(): Vec3? = world?.let { w ->
         (w[LM.WRIST] + w[LM.INDEX_MCP] + w[LM.MIDDLE_MCP] + w[LM.RING_MCP] + w[LM.PINKY_MCP]) / 5f

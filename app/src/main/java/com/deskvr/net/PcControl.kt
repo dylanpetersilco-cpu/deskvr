@@ -1,0 +1,81 @@
+package com.deskvr.net
+
+import android.util.Log
+import android.view.KeyEvent
+import com.deskvr.core.input.PcInput
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+
+/**
+ * Mouse and keyboard to one Windows display, or to one shared app window when [window] is set
+ * (the PC maps the pointer onto that window and brings it to the front), through the companion's
+ * input bridge (a WebSocket). OFF unless "Allow mouse and keyboard" is turned on in the PC app.
+ * Shared by the H.264 and MJPEG screen types. Reconnects on demand, never blocks the GL thread.
+ */
+class PcControl(private val api: PcApi, private val monitor: Int, private val controlPort: Int, private val window: Long? = null) {
+    @Volatile private var socket: WebSocket? = null
+    @Volatile private var lastAttemptMs = 0L
+    val connected get() = socket != null
+
+    fun open() {
+        val now = System.currentTimeMillis()
+        if (socket != null || now - lastAttemptMs < 3000) return
+        lastAttemptMs = now
+        try {
+            socket = api.openControl(controlPort, object : WebSocketListener() {
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    Log.w(TAG, "Control socket failed: ${t.message}"); socket = null
+                }
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { socket = null }
+            })
+        } catch (e: Exception) { Log.w(TAG, "Control unavailable: ${e.message}") }
+    }
+
+    private fun send(m: Map<String, Any>) {
+        val ws = socket ?: run { open(); return }
+        ws.send(PcInput.toJson(m))
+    }
+
+    fun move(u: Float, v: Float) = send(PcInput.forWindow(PcInput.move(monitor, u, v), window))
+    fun down(u: Float, v: Float, b: PcInput.Button = PcInput.Button.LEFT) = send(PcInput.forWindow(PcInput.down(monitor, u, v, b), window))
+    fun up(u: Float, v: Float, b: PcInput.Button = PcInput.Button.LEFT) = send(PcInput.forWindow(PcInput.up(monitor, u, v, b), window))
+    fun click(u: Float, v: Float, b: PcInput.Button) { down(u, v, b); up(u, v, b) }
+    fun scroll(u: Float, v: Float, dx: Int, dy: Int) { if (dx != 0 || dy != 0) send(PcInput.forWindow(PcInput.scroll(monitor, u, v, dx, dy), window)) }
+    fun text(t: String) { if (t.isNotEmpty()) send(PcInput.text(t)) }
+
+    /** A key from a Bluetooth/USB keyboard on the phone, with Ctrl/Alt/Shift/Win held as pressed. */
+    fun key(event: KeyEvent) {
+        if (event.action != KeyEvent.ACTION_DOWN) return
+        val name = keyName(event.keyCode)
+        val ctrl = event.isCtrlPressed; val alt = event.isAltPressed; val win = event.isMetaPressed
+        when {
+            name != null -> send(PcInput.key(name, ctrl, alt, event.isShiftPressed, win))
+            ctrl || alt || win -> {
+                // Shortcuts such as Ctrl+C: send the plain letter with the modifiers.
+                val c = event.getUnicodeChar(0)
+                if (c != 0) send(PcInput.key(String(Character.toChars(c)).lowercase(), ctrl, alt, event.isShiftPressed, win))
+            }
+            else -> { val c = event.unicodeChar; if (c != 0) text(String(Character.toChars(c))) }
+        }
+    }
+
+    fun close() { socket?.close(1000, "bye"); socket = null }
+
+    companion object {
+        private const val TAG = "DeskVR-PcControl"
+
+        fun keyName(code: Int): String? = when (code) {
+            KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> "enter"
+            KeyEvent.KEYCODE_DEL -> "backspace"; KeyEvent.KEYCODE_FORWARD_DEL -> "delete"
+            KeyEvent.KEYCODE_TAB -> "tab"; KeyEvent.KEYCODE_ESCAPE -> "esc"; KeyEvent.KEYCODE_SPACE -> null
+            KeyEvent.KEYCODE_DPAD_LEFT -> "left"; KeyEvent.KEYCODE_DPAD_RIGHT -> "right"
+            KeyEvent.KEYCODE_DPAD_UP -> "up"; KeyEvent.KEYCODE_DPAD_DOWN -> "down"
+            KeyEvent.KEYCODE_MOVE_HOME -> "home"; KeyEvent.KEYCODE_MOVE_END -> "end"
+            KeyEvent.KEYCODE_PAGE_UP -> "pageup"; KeyEvent.KEYCODE_PAGE_DOWN -> "pagedown"
+            KeyEvent.KEYCODE_INSERT -> "insert"; KeyEvent.KEYCODE_SYSRQ -> "printscreen"
+            in KeyEvent.KEYCODE_F1..KeyEvent.KEYCODE_F12 -> "f${code - KeyEvent.KEYCODE_F1 + 1}"
+            else -> null
+        }
+    }
+}

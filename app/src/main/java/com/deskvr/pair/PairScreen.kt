@@ -27,6 +27,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -38,17 +39,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
+import com.deskvr.core.config.PcConnection
 import com.deskvr.core.net.PairingCode
+import com.deskvr.net.FoundPc
 import com.deskvr.net.PcApi
 import com.deskvr.settings.GlassSection
 import com.deskvr.settings.SettingsRepository
 import com.deskvr.settings.VoidBackground
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -56,7 +61,7 @@ import java.util.concurrent.Executors
 
 /**
  * "Pair with PC": scan the QR code shown by DeskVR-PC (or pick a PC found on the Wi-Fi and type
- * the code). Saves address, port and pairing code, then checks the connection.
+ * its 6-digit code). Trades the code for the PC's token with /pair, saves the connection, then checks it.
  */
 @Composable
 fun PairScreen(
@@ -76,20 +81,22 @@ fun PairScreen(
     var chosen by remember { mutableStateOf<FoundPc?>(null) }
     var code by remember { mutableStateOf("") }
 
-    fun save(host: String, port: Int, token: String, name: String) {
+    /** Trades the 6-digit [code] for the PC's token (GET /pair), saves the connection, then checks it. */
+    fun pair(host: String, port: Int, code: String, name: String) {
         scope.launch {
-            val cur = repo.settings.first()
-            val next = cur.copy(pcHost = host, pcPort = port, pcToken = token)
-            repo.save(next)
-            status = "Checking ${name.ifBlank { host }}…"
+            val label = name.ifBlank { host }
+            status = "Pairing with $label…"
             val msg = withContext(Dispatchers.IO) {
                 try {
+                    val token = PcApi({ host }, { port }, { "" }).pair(code, android.os.Build.MODEL ?: "headset")
+                    val cur = repo.settings.first()
+                    repo.save(cur.copy(pcHost = host, pcPort = port, pcToken = token, pcConnection = PcConnection.WIFI))
                     val info = PcApi({ host }, { port }, { token }).fetchInfo()
                     paired = true
-                    "Paired with ${name.ifBlank { host }}: ${info.monitors.size} monitor(s)" +
+                    "Paired with $label: ${info.monitors.size} display(s)" +
                         (if (info.windows.isNotEmpty()) " and ${info.windows.size} window(s)" else "") + "."
                 } catch (e: Exception) {
-                    "Saved, but the PC didn't answer: ${e.message}. Is DeskVR running on the PC, and are both on the same Wi-Fi?"
+                    "Couldn't pair with $label: ${e.message}. Is DeskVR running on the PC, and are both on the same Wi-Fi?"
                 }
             }
             status = msg
@@ -97,10 +104,13 @@ fun PairScreen(
     }
 
     LaunchedEffect(Unit) { if (!hasCam) askCam.launch(Manifest.permission.CAMERA) }
-    DisposableEffect(Unit) {
-        val d = PcDiscovery(ctx) { pc -> scope.launch { if (found.none { it.host == pc.host && it.port == pc.port }) found += pc } }
-        d.start()
-        onDispose { d.stop() }
+    // "Find my PC": a UDP broadcast every few seconds while this screen is open (no address needed).
+    LaunchedEffect(Unit) {
+        while (true) {
+            val list = try { withContext(Dispatchers.IO) { PcApi.discover() } } catch (_: Exception) { emptyList() }
+            for (pc in list) if (found.none { it.address == pc.address && it.port == pc.port }) found += pc
+            delay(4000)
+        }
     }
 
     VoidBackground {
@@ -114,7 +124,7 @@ fun PairScreen(
                 QrPreview(lifecycleOwner, Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(24.dp))) { text ->
                     val p = PairingCode.parse(text)
                     if (p == null) { status = "That QR code isn't from DeskVR-PC."; false }
-                    else { save(p.host, p.port, p.token, p.name); true }
+                    else { pair(p.host, p.port, p.code, p.name); true }
                 }
             } else if (!hasCam) {
                 OutlinedButton(onClick = { askCam.launch(Manifest.permission.CAMERA) }, shape = CircleShape) { Text("Allow the camera to scan") }
@@ -123,13 +133,14 @@ fun PairScreen(
                 if (found.isEmpty()) Text("Looking… (DeskVR must be running on the PC)", style = MaterialTheme.typography.bodyMedium)
                 for (pc in found) {
                     OutlinedButton(onClick = { chosen = pc }, shape = CircleShape, modifier = Modifier.fillMaxWidth()) {
-                        Text("${pc.name}  (${pc.host})")
+                        Text("${pc.name}  (${pc.address})")
                     }
                 }
                 chosen?.let { pc ->
-                    Text("Type the pairing code shown under the QR code on ${pc.name}:", style = MaterialTheme.typography.bodyMedium)
-                    OutlinedTextField(value = code, onValueChange = { code = it.trim() }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    Button(onClick = { if (code.isNotBlank()) save(pc.host, pc.port, code, pc.name) }, shape = CircleShape) { Text("Pair") }
+                    Text("Type the 6-digit code shown under the QR code on ${pc.name}:", style = MaterialTheme.typography.bodyMedium)
+                    OutlinedTextField(value = code, onValueChange = { code = it.filter(Char::isDigit).take(6) }, singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
+                    Button(enabled = code.length == 6, onClick = { pair(pc.address, pc.port, code, pc.name) }, shape = CircleShape) { Text("Pair") }
                 }
             }
             Spacer(Modifier.height(4.dp))

@@ -1,0 +1,157 @@
+package com.deskvr.content
+
+import android.view.KeyEvent
+import com.deskvr.core.config.PcVideoMode
+import com.deskvr.core.input.PcInput
+import com.deskvr.core.interact.TouchEvent
+import com.deskvr.core.screens.ContentResolution
+import com.deskvr.core.stream.StreamPlan
+import com.deskvr.gl.Draw
+import com.deskvr.net.PcApi
+import com.deskvr.net.PcControl
+import com.deskvr.net.PcInfo
+
+/**
+ * A floating screen showing ONE Windows display (a real monitor or a Virtual Display Driver
+ * monitor) or ONE shared app window. Each instance has its own stream, so three of them are three
+ * independent Windows desktops, not one desktop mirrored or split.
+ *
+ * Video: H.264 ([PcVideoContent]) for displays when the companion offers it, falling back to MJPEG
+ * ([PcMirrorContent]) automatically. App windows ("window:HWND") are MJPEG only.
+ * Input: [PcControl] (click, right-click, drag, wheel, keys), aimed at this display or window.
+ * Input only works when "Allow mouse and keyboard" is on in the PC app (off by default).
+ */
+class PcScreenContent(
+    private val api: PcApi,
+    source: String,
+    private val fps: Int,
+    private val kbps: Int,
+    mode: PcVideoMode,
+    controlEnabled: Boolean,
+    controlPort: Int,
+    override val title: String = PcInfo(emptyList(), false, 0).titleOf(source),
+) : ScreenContent, PcScreen {
+    /** "monitor:N" or "window:HWND". */
+    val source: String = PcInfo.normalizeSource(source)
+    private val windowHandle: Long? = this.source.takeIf { it.startsWith("window:") }?.substringAfter(':')?.toLongOrNull()
+    override val monitor: Int = PcInfo.monitorOf(this.source) ?: 0
+    private val control: PcControl? = if (controlEnabled) PcControl(api, monitor.coerceAtLeast(1), controlPort, windowHandle) else null
+    @Volatile private var fallbackRequested = false
+    private var useVideo = mode != PcVideoMode.MJPEG && windowHandle == null
+    private var active: ScreenContent = makeActive()
+    private var draw: Draw? = null
+    private var resolution = ContentResolution(1920, 1080)
+    private var lastPlan: StreamPlan? = null
+    private val scroll = PcInput.ScrollAccumulator()
+
+    /** True while the H.264 path is live (false: MJPEG, by choice, for a window, or after a fallback). */
+    val isVideo get() = active is PcVideoContent
+
+    private fun makeActive(): ScreenContent =
+        if (useVideo) PcVideoContent(api, monitor, fps, kbps) { fallbackRequested = true }
+        else PcMirrorContent(api, source, fps, title)
+
+    override val texture get() = active.texture
+    override val topRowFirst get() = active.topRowFirst
+    override val acceptsText get() = control != null
+
+    override fun initGl(draw: Draw, resolution: ContentResolution) {
+        this.draw = draw; this.resolution = resolution
+        active.initGl(draw, resolution)
+        control?.open()
+    }
+
+    override fun updateGl(nowMs: Long, inView: Boolean) {
+        if (fallbackRequested) {
+            fallbackRequested = false
+            active.releaseGl()
+            useVideo = false
+            active = makeActive()
+            draw?.let { active.initGl(it, resolution) }
+            lastPlan?.let { applyPlan(it) }
+        }
+        active.updateGl(nowMs, inView)
+    }
+
+    override fun setResolution(resolution: ContentResolution) {
+        this.resolution = resolution
+        active.setResolution(resolution)
+    }
+
+    /** Performance manager: stream size for this screen, or pause while it is long out of view. */
+    fun applyPlan(plan: StreamPlan) {
+        lastPlan = plan
+        when (val a = active) {
+            is PcVideoContent -> a.applyPlan(plan)
+            is PcMirrorContent -> a.applyPlan(plan)
+        }
+    }
+
+    override fun pointer(action: PointerAction, u: Float, v: Float) {
+        val c = control ?: return
+        when (action) {
+            PointerAction.DOWN -> c.down(u, v)
+            PointerAction.MOVE -> c.move(u, v)
+            PointerAction.UP, PointerAction.CANCEL -> c.up(u, v)
+        }
+    }
+
+    /** 0 = none, 1 = scrolling (plain drag), 2 = mouse drag (drag after a long press). */
+    private var dragMode = 0
+    private var lastU = 0f; private var lastV = 0f
+
+    /**
+     * Pinches on a PC screen act like a laptop touchpad user expects: pinch-and-release = left click,
+     * hold = right click, drag = scroll wheel (drag up to scroll down, like a touchscreen), hold then
+     * drag = left-button drag (select text, move windows). A hesitant release cancels a drag.
+     */
+    override fun touch(ev: TouchEvent) {
+        val c = control ?: return
+        when (ev) {
+            is TouchEvent.Down -> c.move(ev.at.u, ev.at.v)
+            is TouchEvent.Click -> c.click(ev.at.u, ev.at.v, PcInput.Button.LEFT)
+            is TouchEvent.LongPress -> c.click(ev.at.u, ev.at.v, PcInput.Button.RIGHT)
+            is TouchEvent.DragStart -> if (ev.afterLongPress) { dragMode = 2; c.down(ev.from.u, ev.from.v) } else { dragMode = 1; scroll.reset(); lastU = ev.from.u; lastV = ev.from.v }
+            is TouchEvent.DragMove -> when (dragMode) {
+                2 -> c.move(ev.at.u, ev.at.v)
+                1 -> { scrollDrag(ev.at.u, ev.at.v, ev.at.u - lastU, ev.at.v - lastV); lastU = ev.at.u; lastV = ev.at.v }
+                else -> Unit
+            }
+            is TouchEvent.DragEnd -> { if (dragMode == 2) c.up(ev.at.u, ev.at.v); dragMode = 0; endScroll() }
+            TouchEvent.Cancel -> { if (dragMode == 2) c.up(0.5f, 0.5f); dragMode = 0; endScroll() }
+            is TouchEvent.LongPressEnd -> Unit
+        }
+    }
+
+    override fun rightClick(u: Float, v: Float) { control?.click(u, v, PcInput.Button.RIGHT) }
+
+    override fun scrollDrag(u: Float, v: Float, du: Float, dv: Float) {
+        val c = control ?: return
+        val (dx, dy) = scroll.add(du, dv)
+        c.scroll(u, v, dx, dy)
+    }
+
+    override fun endScroll() = scroll.reset()
+
+    override fun key(event: KeyEvent) { control?.key(event) }
+    override fun text(text: String) { control?.text(text) }
+
+    override fun status(): String? = active.status()
+
+    override fun diagnostics(): String {
+        val video = (active as? PcVideoContent)?.diagnostics()
+            ?: if (windowHandle != null) "MJPEG (app window)" else "MJPEG (H.264 unavailable or off)"
+        val input = when {
+            control == null -> "input off (turn on \"Allow mouse and keyboard\" in the PC app)"
+            control.connected -> "input on"
+            else -> "input connecting"
+        }
+        val what = if (windowHandle != null) "Window \"$title\"" else "Display $monitor"
+        return "$what · $video · $input"
+    }
+
+    override fun releaseGl() {
+        active.releaseGl()
+        control?.close()
+    }
+}

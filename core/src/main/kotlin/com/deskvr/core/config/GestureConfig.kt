@@ -6,9 +6,11 @@ package com.deskvr.core.config
  * apparent palm size, so they work at any distance from the camera.
  */
 data class GestureConfig(
-    // Pinch (click/scroll content): thumb tip to index tip, in palm widths.
-    val pinchCloseRatio: Float = 0.25f,
-    val pinchOpenRatio: Float = 0.40f,
+    // Pinch (click/scroll content): thumb tip to index tip, in palm widths (2D image).
+    // CardboardXR's pinch study (same measure, MediaPipe hand model) read about 0.23 while pinched
+    // and 1.8-2.1 open, and settled on 0.4 / 0.8 (adopted from the Windows-first branch, DECISIONS D-B3).
+    val pinchCloseRatio: Float = 0.40f,
+    val pinchOpenRatio: Float = 0.80f,
     val pinchCloseDebounceMs: Long = 35,
     val pinchOpenDebounceMs: Long = 60,
     /** A pinch only counts while the index fingertip is at least this far from the palm (so a fist is never a pinch). */
@@ -83,11 +85,34 @@ data class GestureConfig(
     val windowFarM: Float = 4.0f,
     /** One Euro min cutoff for the depth estimate (lower = smoother). */
     val depthMinCutoff: Float = 0.6f,
+
+    // Thumb-to-middle-finger pinch (a right-click on PC screens). Same measure and thresholds idea.
+    val middlePinchCloseRatio: Float = 0.40f,
+    val middlePinchOpenRatio: Float = 0.80f,
+
+    // A hand must appear in this many hand-tracking results in a row before its pinches count,
+    // so a hand sweeping through view doesn't click (CardboardXR k_SteadyResults).
+    val steadyResults: Int = 2,
+    // A hand FIRST seen farther than this from the camera (metres) is ignored: the palm detector
+    // finds stray "hands" 0.9-1.7 m away. A hand already followed may go farther (CardboardXR k_MaxReach).
+    val maxNewHandDistanceM: Float = 0.8f,
+
+    // Latency hiding: landmarks are moved on by the palm's speed times the time since the result
+    // arrived, times this gain, for at most predictionMaxMs (CardboardXR: 0.8, 150 ms). 0 turns it off.
+    val predictionGain: Float = 0.8f,
+    val predictionMaxMs: Long = 150,
+
+    // The pointer ray aims through the index knuckle (steady while pinching) instead of the
+    // fingertip, which jumps as the fingertips hide each other in a pinch.
+    val rayThroughKnuckle: Boolean = true,
+
+    // Drag gain when pushing/pulling a screen by moving the hand toward/away.
+    val depthDragGain: Float = 3.0f,
 ) {
     /** Keeps every value in a range where the gesture logic still behaves. */
     fun clamped(): GestureConfig = copy(
-        pinchCloseRatio = pinchCloseRatio.coerceIn(0.1f, 0.45f),
-        pinchOpenRatio = pinchOpenRatio.coerceIn(pinchCloseRatio.coerceIn(0.1f, 0.45f) + 0.05f, 0.8f),
+        pinchCloseRatio = pinchCloseRatio.coerceIn(0.1f, 0.7f),
+        pinchOpenRatio = pinchOpenRatio.coerceIn(pinchCloseRatio.coerceIn(0.1f, 0.7f) + 0.05f, 1.4f),
         fistCurlBelow = fistCurlBelow.coerceIn(0.7f, 1.3f),
         fistReleaseAbove = fistReleaseAbove.coerceIn(fistCurlBelow.coerceIn(0.7f, 1.3f) + 0.1f, 1.8f),
         clickMaxMs = clickMaxMs.coerceIn(150L, 800L),

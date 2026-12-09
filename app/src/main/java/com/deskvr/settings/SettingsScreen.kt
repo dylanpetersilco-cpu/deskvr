@@ -96,7 +96,7 @@ fun SettingsScreen(
                 }
             }
             GlassSection("Screens") {
-                SliderRow("Default size (diagonal)", cur.defaultDiagonalIn, 10f..57f, "%.0f in") { update(cur.copy(defaultDiagonalIn = it)) }
+                SliderRow("Default size (diagonal)", cur.defaultDiagonalIn, 5f..55f, "%.0f in") { update(cur.copy(defaultDiagonalIn = it)) }
                 ChoiceRow("Default aspect", AspectPreset.entries.filter { it.ratio != null }.map { it.label to it }, cur.defaultAspect) {
                     update(cur.copy(defaultAspect = it))
                 }
@@ -105,12 +105,10 @@ fun SettingsScreen(
                     update(cur.copy(resizeMode = it))
                 }
             }
-            GlassSection("PC companion") {
+            GlassSection("Windows PC") {
                 Button(onClick = onPair, shape = CircleShape, modifier = Modifier.fillMaxWidth()) { Text("Pair with PC (scan QR code)") }
-                Text("Or type what DeskVR-PC shows:", style = MaterialTheme.typography.bodyMedium)
-                TextRow("PC address (e.g. 192.168.1.20)", cur.pcHost) { update(cur.copy(pcHost = it)) }
-                TextRow("Port", cur.pcPort.toString(), number = true) { v -> v.toIntOrNull()?.let { update(cur.copy(pcPort = it)) } }
-                TextRow("Pairing code", cur.pcToken) { update(cur.copy(pcToken = it)) }
+                Text("Or find it on Wi-Fi and type the 6-digit code it shows:", style = MaterialTheme.typography.bodyMedium)
+                PcSetup(cur, deviceModel) { update(it) }
             }
             GlassSection("Hands") {
                 Text("Make a fist over a window to grab it. Pinch to click, scroll and type. No pointer needed.",
@@ -142,7 +140,8 @@ fun SettingsScreen(
             }
             GlassSection("Hand tracking (advanced)") {
                 SliderRow("Hand tracking rate", cur.handTrackingFps.toFloat(), 10f..60f, "%.0f fps") { update(cur.copy(handTrackingFps = it.toInt())) }
-                SliderRow("Pinch open above", g.pinchOpenRatio, 0.2f..0.7f, "%.2f") { update(cur.copy(gestures = g.copy(pinchOpenRatio = it))) }
+                SliderRow("Pinch close below", g.pinchCloseRatio, 0.1f..0.7f, "%.2f") { update(cur.copy(gestures = g.copy(pinchCloseRatio = it))) }
+                SliderRow("Pinch open above", g.pinchOpenRatio, 0.3f..1.4f, "%.2f") { update(cur.copy(gestures = g.copy(pinchOpenRatio = it))) }
                 SliderRow("Finger extended ratio", g.fingerExtendRatio, 1.0f..1.4f, "%.2f") { update(cur.copy(gestures = g.copy(fingerExtendRatio = it))) }
                 SliderRow("Thumb extended (x palm width)", g.thumbExtendPalmRatio, 0.3f..1.0f, "%.2f") { update(cur.copy(gestures = g.copy(thumbExtendPalmRatio = it))) }
                 SliderRow("Web pose hold", g.webPoseHoldMs.toFloat(), 100f..800f, "%.0f ms") { update(cur.copy(gestures = g.copy(webPoseHoldMs = it.toLong()))) }
@@ -171,7 +170,7 @@ fun SettingsScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedButton(onClick = onOpenDebug, shape = CircleShape) { Text("Debug view") }
                 OutlinedButton(onClick = onOpenGallery, shape = CircleShape) { Text("UI gallery") }
-                OutlinedButton(shape = CircleShape, onClick = { update(DeskVrSettings().copy(pcHost = cur.pcHost, pcPort = cur.pcPort, pcToken = cur.pcToken)) }) {
+                OutlinedButton(shape = CircleShape, onClick = { update(DeskVrSettings().copy(pcHost = cur.pcHost, pcPort = cur.pcPort, pcToken = cur.pcToken, pcConnection = cur.pcConnection)) }) {
                     Text("Reset to defaults")
                 }
             }
@@ -220,4 +219,94 @@ private fun TextRow(label: String, value: String, number: Boolean = false, onCha
         keyboardOptions = if (number) KeyboardOptions(keyboardType = KeyboardType.Number) else KeyboardOptions.Default,
         modifier = Modifier.fillMaxWidth(),
     )
+}
+
+/**
+ * Connect to the Windows PC in plain steps: choose Wi-Fi or USB cable, find the PC (Wi-Fi),
+ * type the 6-digit code the PC companion shows, test. Advanced fields stay available below.
+ */
+@Composable
+private fun PcSetup(cur: DeskVrSettings, deviceModel: String, update: (DeskVrSettings) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var message by remember { mutableStateOf("") }
+    var found by remember { mutableStateOf<List<FoundPc>>(emptyList()) }
+    var code by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var showAdvanced by remember { mutableStateOf(false) }
+    val api = remember(cur.pcConnection, cur.pcHost, cur.pcPort, cur.pcToken) {
+        PcApi({ cur.pcEffectiveHost }, { cur.pcPort }, { cur.pcToken })
+    }
+
+    ChoiceRow("Connection", listOf("Wi-Fi" to PcConnection.WIFI, "USB cable" to PcConnection.USB), cur.pcConnection) {
+        update(cur.copy(pcConnection = it)); message = ""
+    }
+    if (cur.pcConnection == PcConnection.USB) {
+        Text("USB: turn on USB debugging on the phone (Settings > Developer options), plug it into the PC, " +
+            "and allow the PC when the phone asks. The PC companion forwards the connection by itself. " +
+            "The cable carries data, not video, so it works with any USB-C cable that transfers data.",
+            style = MaterialTheme.typography.bodySmall)
+    } else {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedButton(enabled = !busy, shape = CircleShape, onClick = {
+                busy = true; message = "Looking for your PC on this Wi-Fi…"
+                scope.launch {
+                    val list = try { withContext(Dispatchers.IO) { PcApi.discover() } } catch (e: Exception) { emptyList() }
+                    found = list; busy = false
+                    message = when {
+                        list.isEmpty() -> "No PC answered. Is the PC companion running, and are both on the same Wi-Fi? You can type the address below."
+                        list.size == 1 -> { update(cur.copy(pcHost = list[0].address, pcPort = list[0].port)); "Found ${list[0].name} at ${list[0].address}." }
+                        else -> "Found ${list.size} PCs. Tap one."
+                    }
+                }
+            }) { Text("Find my PC") }
+            Text(if (cur.pcHost.isBlank()) "No PC chosen" else "PC: ${cur.pcHost}", style = MaterialTheme.typography.bodySmall)
+        }
+        if (found.size > 1) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            found.forEach { pc -> FilterChip(selected = pc.address == cur.pcHost, onClick = { update(cur.copy(pcHost = pc.address, pcPort = pc.port)) }, label = { Text(pc.name) }) }
+        }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        OutlinedTextField(value = code, onValueChange = { code = it.filter(Char::isDigit).take(6) }, label = { Text("Pairing code from the PC") },
+            singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
+        Button(enabled = !busy && code.length == 6, shape = CircleShape, onClick = {
+            busy = true; message = "Pairing…"
+            scope.launch {
+                message = try {
+                    val token = withContext(Dispatchers.IO) { api.pair(code, deviceModel) }
+                    update(cur.copy(pcToken = token)); code = ""
+                    "Paired. Open PC displays from the dock in VR."
+                } catch (e: Exception) { e.message ?: "Pairing failed" }
+                busy = false
+            }
+        }) { Text("Pair") }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        OutlinedButton(enabled = !busy, shape = CircleShape, onClick = {
+            busy = true; message = "Testing…"
+            scope.launch {
+                message = try {
+                    val info = withContext(Dispatchers.IO) { api.fetchInfo() }
+                    val virt = info.monitors.count { it.virtual }
+                    "Connected: ${info.monitors.size} display(s)" + (if (virt > 0) ", $virt virtual" else "") +
+                        (if (info.video) ", H.264 video" else ", MJPEG only (update the PC companion)") +
+                        (if (info.controlEnabled) ", mouse/keyboard on." else ", mouse/keyboard off (allow_control in the PC's config.json).")
+                } catch (e: Exception) { e.message ?: "Couldn't reach the PC" }
+                busy = false
+            }
+        }) { Text("Test connection") }
+        OutlinedButton(shape = CircleShape, onClick = { showAdvanced = !showAdvanced }) { Text(if (showAdvanced) "Hide advanced" else "Advanced") }
+    }
+    if (message.isNotEmpty()) Text(message, style = MaterialTheme.typography.bodySmall)
+    ChoiceRow("Video", listOf("Auto" to PcVideoMode.AUTO, "H.264" to PcVideoMode.H264, "MJPEG" to PcVideoMode.MJPEG), cur.pcVideo) {
+        update(cur.copy(pcVideo = it))
+    }
+    SliderRow("PC screen frame rate", cur.pcFps.toFloat(), 15f..60f, "%.0f fps") { update(cur.copy(pcFps = it.toInt())) }
+    SliderRow("Bitrate per screen (0 = automatic)", cur.pcBitrateKbps / 1000f, 0f..40f, "%.0f Mbit/s") {
+        update(cur.copy(pcBitrateKbps = if (it < 1f) 0 else (it * 1000).toInt()))
+    }
+    if (showAdvanced) {
+        if (cur.pcConnection == PcConnection.WIFI) TextRow("PC address (e.g. 192.168.1.20)", cur.pcHost) { update(cur.copy(pcHost = it)) }
+        TextRow("Port", cur.pcPort.toString(), number = true) { v -> v.toIntOrNull()?.let { update(cur.copy(pcPort = it)) } }
+        TextRow("Token (instead of a pairing code)", cur.pcToken) { update(cur.copy(pcToken = it)) }
+    }
 }

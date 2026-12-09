@@ -203,7 +203,8 @@ class GrabTest {
         assertTrue(w.s.size.widthIn > 27f)
         assertEquals(aspect, w.s.size.aspect, 0.01f)
         c.update(mapOf(Hand.RIGHT to HandInput(true, HandGesture.FIST, null, dirYaw(-2f), 0.5f)), w, 0.033f, t)
-        assertTrue(w.s.size.widthIn >= 10f - 1e-3f && w.s.size.heightIn >= 10f - 1e-3f)
+        // Phone-sized is the floor (mission: phone size up to about 45 in), never smaller.
+        assertTrue(w.s.size.heightIn >= ScreenSize.MIN_SIDE_IN - 1e-3f && w.s.size.diagonalIn >= ScreenSize.MIN_DIAGONAL_IN - 1e-3f)
     }
 
     @Test fun deadZoneAndSmoothingStopJitter() {

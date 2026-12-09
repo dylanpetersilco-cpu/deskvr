@@ -1,0 +1,273 @@
+package com.deskvr.content
+
+import android.graphics.SurfaceTexture
+import android.media.MediaCodec
+import android.media.MediaFormat
+import android.os.Build
+import android.util.Log
+import android.view.KeyEvent
+import android.view.Surface
+import com.deskvr.core.net.AnnexB
+import com.deskvr.core.net.VideoStream
+import com.deskvr.core.net.VideoStreamParser
+import com.deskvr.core.screens.ContentResolution
+import com.deskvr.core.stream.StreamPlan
+import com.deskvr.core.stream.StreamState
+import com.deskvr.gl.Draw
+import com.deskvr.gl.GlUtil
+import com.deskvr.gl.TextureCopier
+import com.deskvr.net.PcApi
+import okhttp3.Request
+import okhttp3.Response
+import java.nio.ByteBuffer
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * One Windows display as H.264 video: the companion encodes that display (hardware encoder on the
+ * PC where available), Android's hardware decoder (MediaCodec) writes frames straight into a
+ * SurfaceTexture, and the GL thread copies them into a mipmapped texture for sharp text at a distance.
+ *
+ * Compared with MJPEG this needs roughly a fifth of the bandwidth at the same sharpness and does no
+ * per-frame JPEG decoding on the phone's CPU, which is what makes three screens at once practical.
+ *
+ * [onUnsupported] is called (from a background thread) when the companion has no /video endpoint
+ * or no encoder, so the caller can fall back to MJPEG.
+ */
+class PcVideoContent(
+    private val api: PcApi,
+    private val monitor: Int,
+    private val fps: Int,
+    private val kbps: Int,
+    private val onUnsupported: () -> Unit,
+) : ScreenContent {
+    override val title = "PC display $monitor"
+    override val topRowFirst = false
+    override val texture: Int get() = if (hasFrame) copier?.texture ?: 0 else 0
+
+    private var draw: Draw? = null
+    private var oesTex = 0
+    private var surfaceTexture: SurfaceTexture? = null
+    private var surface: Surface? = null
+    private var copier: TextureCopier? = null
+    private val texMatrix = FloatArray(16)
+    private val frameAvailable = AtomicBoolean(false)
+    @Volatile private var hasFrame = false
+    @Volatile private var running = false
+    @Volatile private var statusText: String? = "Connecting to PC…"
+    @Volatile private var requested = ContentResolution(1920, 1080)
+    @Volatile private var restartRequested = false
+    @Volatile private var streamSize = Pair(0, 0)
+    @Volatile private var pendingSize: Pair<Int, Int>? = null
+    private var thread: Thread? = null
+    @Volatile private var currentResponse: Response? = null
+    @Volatile private var paused = false
+    private val wake = Object()
+
+    // Statistics (written by the network thread, read by diagnostics)
+    @Volatile var decoderName = ""; private set
+    @Volatile private var statFps = 0f
+    @Volatile private var statMbit = 0f
+    @Volatile private var statDecodeMs = 0f
+
+    override fun initGl(draw: Draw, resolution: ContentResolution) {
+        this.draw = draw
+        requested = resolution
+        oesTex = GlUtil.genOesTexture()
+        val st = SurfaceTexture(oesTex)
+        st.setOnFrameAvailableListener { frameAvailable.set(true) }
+        surfaceTexture = st
+        surface = Surface(st)
+        copier = TextureCopier(draw)
+        running = true
+        thread = Thread({ streamLoop() }, "deskvr-h264-$monitor").also { it.start() }
+    }
+
+    private fun streamLoop() {
+        var backoffMs = 1000L
+        while (running) {
+            if (!api.configured) { statusText = "Set the PC address in Settings"; sleep(2000); continue }
+            if (paused) { synchronized(wake) { try { wake.wait(1000) } catch (_: InterruptedException) {} }; continue }
+            var codec: MediaCodec? = null
+            try {
+                val res = requested
+                val url = api.videoUrl(monitor, res.width, res.height, fps, kbps)
+                statusText = "Connecting to PC…"
+                val call = api.client.newBuilder().readTimeout(java.time.Duration.ofSeconds(8)).build()
+                    .newCall(Request.Builder().url(url).build())
+                call.execute().use { r ->
+                    currentResponse = r
+                    when {
+                        r.code == 404 || r.code == 503 -> { statusText = "PC has no H.264; using MJPEG"; running = false; onUnsupported(); return@use }
+                        r.code == 401 || r.code == 403 -> { statusText = "PC rejected the token (pair again in Settings)"; sleep(5000); return@use }
+                        !r.isSuccessful -> { statusText = "PC error ${r.code}. Retrying…"; sleep(backoffMs); return@use }
+                    }
+                    val parser = VideoStreamParser()
+                    val input = r.body.byteStream()
+                    val chunk = ByteArray(128 * 1024)
+                    var configured = false
+                    val info = MediaCodec.BufferInfo()
+                    var frames = 0; var bytes = 0L; var decodeNs = 0L; var tReport = System.nanoTime()
+                    while (running && !restartRequested && !paused) {
+                        val n = input.read(chunk)
+                        if (n < 0) break
+                        for (f in parser.feed(chunk, 0, n)) {
+                            val hdr = parser.header ?: continue
+                            if (hdr.codec != VideoStream.CODEC_H264) throw IllegalStateException("Unknown codec ${hdr.codec}")
+                            if (!configured) {
+                                // Wait for a keyframe carrying SPS/PPS, then start the hardware decoder.
+                                val ps = AnnexB.parameterSets(f.data) ?: continue
+                                codec = startDecoder(hdr.width, hdr.height, ps.first, ps.second)
+                                configured = true
+                                statusText = null
+                                backoffMs = 1000L
+                            }
+                            val c = codec ?: continue
+                            val t0 = System.nanoTime()
+                            queue(c, f.data, f.ptsMicros, f.isKeyframe)
+                            drain(c, info)
+                            decodeNs += System.nanoTime() - t0
+                            frames++; bytes += f.data.size
+                        }
+                        codec?.let { drain(it, info) }
+                        val now = System.nanoTime()
+                        if (now - tReport > 2_000_000_000L) {
+                            val secs = (now - tReport) / 1e9f
+                            statFps = frames / secs; statMbit = bytes * 8 / secs / 1e6f
+                            statDecodeMs = if (frames > 0) decodeNs / 1e6f / frames else 0f
+                            frames = 0; bytes = 0; decodeNs = 0; tReport = now
+                        }
+                    }
+                }
+                restartRequested = false
+            } catch (e: Exception) {
+                if (!running) break
+                if (paused) continue
+                if (restartRequested) { restartRequested = false; continue }
+                Log.w(TAG, "Video stream error: ${e.message}")
+                statusText = "Can't reach PC at ${api.baseUrl("").host}. Retrying… (${e.message?.take(60)})"
+                sleep(backoffMs)
+                backoffMs = (backoffMs * 2).coerceAtMost(8000L)
+            } finally {
+                try { codec?.stop() } catch (_: Exception) {}
+                try { codec?.release() } catch (_: Exception) {}
+            }
+        }
+    }
+
+    private fun startDecoder(w: Int, h: Int, sps: ByteArray, pps: ByteArray): MediaCodec {
+        val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h).apply {
+            setByteBuffer("csd-0", ByteBuffer.wrap(sps))
+            setByteBuffer("csd-1", ByteBuffer.wrap(pps))
+            setInteger(MediaFormat.KEY_PRIORITY, 0) // real-time
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+            setInteger(MediaFormat.KEY_OPERATING_RATE, Short.MAX_VALUE.toInt())
+        }
+        val codec = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+        decoderName = codec.name
+        pendingSize = Pair(w, h)
+        codec.configure(format, surface, null, 0)
+        codec.start()
+        Log.i(TAG, "Display $monitor: ${w}x$h decoding with ${codec.name}")
+        return codec
+    }
+
+    private fun queue(codec: MediaCodec, data: ByteArray, ptsUs: Long, key: Boolean) {
+        // Waits up to 50 ms for a free input buffer; a decoder that far behind is about to catch up.
+        val idx = codec.dequeueInputBuffer(50_000)
+        if (idx < 0) { Log.w(TAG, "Decoder busy, frame dropped"); return }
+        val buf = codec.getInputBuffer(idx) ?: return
+        buf.clear()
+        if (data.size > buf.capacity()) { codec.queueInputBuffer(idx, 0, 0, ptsUs, 0); return }
+        buf.put(data)
+        codec.queueInputBuffer(idx, 0, data.size, ptsUs, if (key) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
+    }
+
+    private fun drain(codec: MediaCodec, info: MediaCodec.BufferInfo) {
+        while (true) {
+            val out = codec.dequeueOutputBuffer(info, 0)
+            when {
+                out >= 0 -> codec.releaseOutputBuffer(out, true) // straight to the SurfaceTexture
+                out == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                    val f = codec.outputFormat
+                    pendingSize = Pair(f.getInteger(MediaFormat.KEY_WIDTH), f.getInteger(MediaFormat.KEY_HEIGHT))
+                }
+                else -> return
+            }
+        }
+    }
+
+    override fun updateGl(nowMs: Long, inView: Boolean) {
+        val st = surfaceTexture ?: return
+        pendingSize?.let { (w, h) ->
+            pendingSize = null
+            streamSize = Pair(w, h)
+            st.setDefaultBufferSize(w, h)
+            copier?.ensure(w, h)
+        }
+        // The decoder keeps running out of view (H.264 frames depend on each other); only the copy is skipped.
+        if (!frameAvailable.getAndSet(false)) return
+        try {
+            st.updateTexImage()
+            if (!inView && hasFrame) return
+            st.getTransformMatrix(texMatrix)
+            if (streamSize.first > 0) {
+                copier?.copy(oesTex, texMatrix)
+                hasFrame = true
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "updateTexImage failed: ${e.message}")
+        }
+    }
+
+    override fun setResolution(resolution: ContentResolution) {
+        if (resolution == requested) return
+        requested = resolution
+        restartRequested = true
+        try { currentResponse?.close() } catch (_: Exception) {}
+    }
+
+    /**
+     * Performance manager input. PAUSED closes the stream (the PC stops encoding this display) until
+     * the screen comes back into view; otherwise the stream is resized to what the screen can show.
+     * The decoder keeps every frame while streaming because H.264 frames depend on each other.
+     */
+    fun applyPlan(plan: StreamPlan) {
+        val wasPaused = paused
+        paused = plan.state == StreamState.PAUSED
+        if (paused) {
+            if (!wasPaused) { statusText = "Paused while out of view"; try { currentResponse?.close() } catch (_: Exception) {} }
+            return
+        }
+        setResolution(ContentResolution(plan.width, plan.height))
+        if (wasPaused) { statusText = "Resuming…"; synchronized(wake) { wake.notifyAll() } }
+    }
+
+    // Input goes through PcScreenContent's PcControl; these are unused here.
+    override fun pointer(action: PointerAction, u: Float, v: Float) {}
+    override fun key(event: KeyEvent) {}
+    override fun text(text: String) {}
+
+    override fun status(): String? = statusText
+
+    fun diagnostics(): String = if (decoderName.isEmpty()) "H.264: connecting" else
+        "H.264 ${streamSize.first}x${streamSize.second} · %.0f fps · %.1f Mbit/s · decode %.1f ms · %s"
+            .format(statFps, statMbit, statDecodeMs, decoderName.substringAfterLast('.'))
+
+    override fun releaseGl() {
+        running = false
+        try { currentResponse?.close() } catch (_: Exception) {}
+        synchronized(wake) { wake.notifyAll() }
+        thread?.interrupt()
+        try { thread?.join(300) } catch (_: InterruptedException) {}
+        thread = null
+        copier?.release(); copier = null
+        surface?.release(); surface = null
+        surfaceTexture?.release(); surfaceTexture = null
+        GlUtil.deleteTexture(oesTex); oesTex = 0
+        hasFrame = false
+    }
+
+    private fun sleep(ms: Long) { try { Thread.sleep(ms) } catch (_: InterruptedException) {} }
+
+    companion object { private const val TAG = "DeskVR-H264" }
+}

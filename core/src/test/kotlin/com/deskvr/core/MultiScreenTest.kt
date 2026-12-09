@@ -1,7 +1,5 @@
 package com.deskvr.core
 
-import com.deskvr.core.net.CodecChoice
-import com.deskvr.core.net.H264Framer
 import com.deskvr.core.net.PairingCode
 import com.deskvr.core.screens.LayoutEngine
 import com.deskvr.core.screens.ScreenKind
@@ -20,63 +18,17 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.ByteArrayOutputStream
 
-class H264FramerTest {
-    private fun record(payload: ByteArray, pts: Long): ByteArray {
-        val o = ByteArrayOutputStream()
-        o.write("DVR1".toByteArray())
-        o.write(byteArrayOf((payload.size ushr 24).toByte(), (payload.size ushr 16).toByte(), (payload.size ushr 8).toByte(), payload.size.toByte()))
-        for (k in 7 downTo 0) o.write((pts ushr (8 * k)).toInt() and 0xFF)
-        o.write(payload)
-        return o.toByteArray()
-    }
-
-    private val idr = byteArrayOf(0, 0, 0, 1, 0x67, 1, 2, 0, 0, 0, 1, 0x68, 3, 0, 0, 1, 0x65, 9, 9)
-    private val pFrame = byteArrayOf(0, 0, 0, 1, 0x41, 7, 7, 7)
-
-    @Test fun parsesRecordsSplitAcrossChunks() {
-        val stream = record(idr, 1000) + record(pFrame, 34_333)
-        val f = H264Framer()
-        val out = stream.toList().chunked(5).flatMap { f.feed(it.toByteArray()) }
-        assertEquals(2, out.size)
-        assertEquals(1000L, out[0].ptsUs)
-        assertTrue(out[0].isKeyframe)
-        assertEquals(listOf(7, 8, 5), out[0].nalTypes())
-        assertFalse(out[1].isKeyframe)
-        assertEquals(34_333L, out[1].ptsUs)
-    }
-
-    @Test fun resyncsAfterGarbage() {
-        val f = H264Framer()
-        val out = f.feed(byteArrayOf(9, 9, 9, 'D'.code.toByte()) + record(pFrame, 5))
-        assertEquals(1, out.size)
-        assertTrue(f.resyncs >= 1)
-    }
-
-    @Test fun rejectsAbsurdLengths() {
-        val f = H264Framer(maxUnitBytes = 1000)
-        val bad = "DVR1".toByteArray() + byteArrayOf(0x7f, 0, 0, 0) + ByteArray(8)
-        assertTrue(f.feed(bad + record(pFrame, 1)).size == 1)
-    }
-}
-
-class CodecAndPairingTest {
-    @Test fun codecNegotiation() {
-        assertEquals("h264", CodecChoice.choose(listOf("h264", "mjpeg"), true, "auto", false))
-        assertEquals("mjpeg", CodecChoice.choose(listOf("mjpeg"), true, "auto", false))
-        assertEquals("mjpeg", CodecChoice.choose(listOf("h264", "mjpeg"), false, "h264", false))
-        assertEquals("mjpeg", CodecChoice.choose(listOf("h264", "mjpeg"), true, "mjpeg", false))
-        assertEquals("mjpeg", CodecChoice.choose(listOf("h264", "mjpeg"), true, "auto", true))
-    }
-
+class PairingCodeTest {
     @Test fun pairingCodeParses() {
-        val p = PairingCode.parse("deskvr://pair?host=192.168.1.20&port=8765&token=a%2Bb%2Fc&name=My%20PC")
+        // Exactly what pc-server's deskvr_common.pairing_uri() writes.
+        val p = PairingCode.parse("deskvr://pair?host=192.168.1.20&port=8765&code=042917&name=My%20PC")
         assertNotNull(p)
-        assertEquals(PairingCode("192.168.1.20", 8765, "a+b/c", "My PC"), p)
+        assertEquals(PairingCode("192.168.1.20", 8765, "042917", "My PC"), p)
         assertNull(PairingCode.parse("https://example.com"))
-        assertNull(PairingCode.parse("deskvr://pair?host=1.2.3.4&port=99999&token=x"))
+        assertNull(PairingCode.parse("deskvr://pair?host=1.2.3.4&port=99999&code=123456"))
         assertNull(PairingCode.parse("deskvr://pair?host=1.2.3.4&port=80"))
+        assertNull(PairingCode.parse("deskvr://pair?host=1.2.3.4&port=80&code=12"))
     }
 }
 

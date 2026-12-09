@@ -1,11 +1,61 @@
 # DeskVR – build report
 
-**Bottom line:** the Android app, including the DeskVR Glass restyle (see `UI_REPORT.md`), compiles to an APK, and every unit test passes (83 core-logic tests including 19 for the glass UI, the app's unit tests, and 8 PC-companion tests). All of this ran on GitHub Actions (`.github/workflows/build.yml`, first fully green run: 47467321986; latest green run with the restyle: 47489508013). The debug APK is about 120 MB, mostly GeckoView's browser engine. **None of it has run on a real Galaxy phone, a VR case or a Windows PC.** Everything that touches the camera, sensors, GPU, display, network or Windows needs checking on hardware.
+**Start with the Windows-first section below; the older table further down describes the original phone-first build and is kept for reference.**
+
+**Bottom line (original build):** the Android app, including the DeskVR Glass restyle (see `UI_REPORT.md`), compiles to an APK, and every unit test passes (83 core-logic tests including 19 for the glass UI, the app's unit tests, and 8 PC-companion tests). All of this ran on GitHub Actions (`.github/workflows/build.yml`, first fully green run: 47467321986; latest green run with the restyle: 47489508013). The debug APK is about 120 MB, mostly GeckoView's browser engine. **None of it has run on a real Galaxy phone, a VR case or a Windows PC.** Everything that touches the camera, sensors, GPU, display, network or Windows needs checking on hardware.
 
 Status key:
 - **Compiles**: the code builds; no test covers it.
 - **Unit-tested**: the logic behind it has automated tests that pass.
 - **Needs hardware**: it can only be confirmed on a phone, headset or PC. Every feature here needs this.
+
+## Windows-first rebuild: status (December 2026)
+
+**What is verified and how.** "CI" means GitHub Actions on this branch: the Android app compiles and its tests pass on Linux; the companion's tests pass on Linux and on a GitHub-hosted **Windows Server VM with no GPU**; a separate job installs Virtual Display Driver on that Windows VM and streams its virtual monitors. **Nothing below has run on a Galaxy S23, in a headset, or on your PC.** Earlier "pass 2" work mentioned in planning was not in git; this rebuild started from the last committed state (1a1b95f).
+
+Status categories (as the brief asked):
+- **Fully implemented and verified**: works end to end in an automated test that exercises the real thing.
+- **Implemented but not hardware-verified**: complete code, compiles, logic tested, but needs the phone/headset/your PC to confirm.
+- **Partially implemented**: some of the feature exists; the gap is named.
+- **Blocked**: can't be done in this design without a decision or hardware.
+
+| Feature | Status | Evidence / what's missing |
+|---|---|---|
+| 3+ independent Windows virtual displays | **Fully implemented and verified** (on a Windows VM) | CI installed Virtual Display Driver with 3 monitors; Windows listed 4 displays (1 real + 3 virtual 1920×1080); the companion flagged the 3 as virtual |
+| Each display streamed separately (not mirrored/split) | **Fully implemented and verified** (on a Windows VM) | CI painted the 3 virtual displays red, green and blue and pulled 3 H.264 streams at the same time; each decoded stream showed its own colour |
+| H.264 encode per display, hardware encoder selection | **Implemented; software path verified** | x264 verified in CI (Linux and Windows). NVENC/QSV/AMF/Media Foundation are tried first but the CI VM has no GPU, so they're unverified |
+| DXGI fast capture, GDI fallback | **Fully implemented and verified** (on a Windows VM) | DXGI used for both the VM's real display and the virtual displays: 0.1–0.2 ms (1024×768, unchanged) and 4.8 ms (1080p) vs GDI 26 ms (1024×768). Unchanged displays send nothing but a 1 s keep-alive |
+| Headset H.264 decoding (MediaCodec → texture) | **Implemented but not hardware-verified** | Compiles; stream parser and SPS/PPS splitter unit-tested |
+| MJPEG fallback | **Implemented but not hardware-verified** | Automatic switch when /video is missing |
+| Floating PC monitors, open all displays, row-of-3 layout | **Implemented but not hardware-verified** | Layout math unit-tested |
+| Resize 5–55 in (phone to ~45 in+), aspect lock default, freeform with second hand, corner/edge handles, size button, persistence | **Implemented but not hardware-verified** | Size limits, presets and resize math unit-tested; physical size separate from resolution (720 px minimum short side) |
+| Wi-Fi connection, Find my PC (UDP) | **Implemented but not hardware-verified** | Message format tested both sides; broadcast not tried on a real network |
+| USB cable via `adb reverse` | **Implemented but not hardware-verified** | adb output parsing tested; needs a phone and cable. USB-C video **input** is not possible on the S23 and isn't used |
+| Secure pairing (6-digit code → token), token on every request, LAN/loopback only | **Fully implemented and verified** (over real HTTP in tests) | Wrong code refused, lockout after 5, expiry tested |
+| Reconnection | **Implemented but not hardware-verified** | Back-off reconnect in both video paths |
+| Mouse: move, left click, drag, right click, scroll | **Implemented but not hardware-verified** | Message building tested on both sides; pynput not exercised in CI (no input on the VM). Opt-in on the PC |
+| Keyboard: keys, text, Ctrl/Alt/Shift/Win shortcuts from a Bluetooth keyboard | **Implemented but not hardware-verified** | Key-name mapping tested |
+| Hand tracking + pinch select/grab/release | **Implemented but not hardware-verified** | Detector, thresholds (0.40/0.80), gate and prediction unit-tested |
+| Middle-finger pinch = right-click / scroll | **Implemented but not hardware-verified** | Needs feel-testing; thresholds adjustable in Settings |
+| Head tracking | **Partially implemented** | Rotation only (3DoF). **Not 6DoF**: ARCore would take the camera that passthrough and hands use (DECISIONS 54) |
+| Passthrough | **Implemented but not hardware-verified** | Flat camera image, not depth-correct |
+| UI: connect, pair, test, create/remove displays, layouts, quality settings | **Implemented but not hardware-verified** | Settings: Wi-Fi/USB, Find my PC, Pair, Test, Video/fps/bitrate |
+| Diagnostics | **Implemented but not hardware-verified** | Performance overlay shows each PC screen's fps, Mbit/s, decode time and decoder; companion has `/stats` |
+| Performance measured | **Partially implemented** | Measured on the CI VM only (below). Phone-side latency and decode times need the S23 |
+| Arbitrary Android apps as screens | **Blocked** | Android doesn't allow it for non-system apps (DECISIONS 55) |
+
+### Measured on the GitHub Windows VM (no GPU, 4 vCPUs)
+
+| What | Result |
+|---|---|
+| GDI capture, 1024×768 | median 26 ms |
+| DXGI capture, 1024×768 | median 0.2 ms |
+| x264 encode, 1024×768 | median 5.4 ms, ~8 KiB/frame for a desktop |
+| x264 encode, 1280×720 (Linux CI) | median 4–6 ms |
+| DXGI capture of a 1920×1080 virtual display | median 4.8 ms |
+| 3 virtual 1080p displays streamed at once, 960×540 each, x264 | 10–17 fps per stream across runs. On this 4-core VM the CPU is shared by 3 software encoders, the scaling, and the test's own window animation, so this is a floor, not a target |
+
+A real PC with a GPU uses its hardware encoder and DXGI capture, so it should do far better than the VM; that's the first thing to measure on your PC (`pc-server\tools\smoke_windows.py`, and the `/stats` page while streaming).
 
 ## (a) Features and status
 
@@ -27,7 +77,7 @@ Status key:
 | Hands | Handedness swap for unmirrored rear camera | Unit-tested logic; correctness needs hardware |
 | Hands | 3D position from palm width + camera intrinsics | Unit-tested |
 | Hands | Ray from estimated shoulder, ray freeze during pinch | Unit-tested (projection); feel needs hardware |
-| Hands | Pinch 0.25/0.40 hysteresis + debounce | Unit-tested |
+| Hands | Pinch 0.40/0.80 hysteresis + debounce (was 0.25/0.40) | Unit-tested |
 | Hands | Hand drawing (off / fingertips / skeleton), ring cursor, fading rays | Compiles; needs hardware |
 | Hands | Recenter by open palm 1.5 s (progress ring) or volume-down | Hold timer unit-tested; needs hardware |
 | Hands | Async tracking with interpolation to display rate | Compiles; needs hardware |

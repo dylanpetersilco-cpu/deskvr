@@ -10,7 +10,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PinchDetectorTest {
-    private val cfg = GestureConfig(pinchCloseDebounceMs = 30, pinchOpenDebounceMs = 50)
+    private val cfg = GestureConfig(pinchCloseRatio = 0.25f, pinchOpenRatio = 0.40f, pinchCloseDebounceMs = 30, pinchOpenDebounceMs = 50)
 
     @Test fun closesOnlyBelowCloseThresholdAfterDebounce() {
         val p = PinchDetector(cfg)

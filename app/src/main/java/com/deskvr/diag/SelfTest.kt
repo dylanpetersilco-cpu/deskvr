@@ -115,11 +115,11 @@ object SelfTest {
             if (s.pcHost.isBlank()) {
                 add("PC program", CheckStatus.WARN, "Not paired yet", "Start DeskVR-PC.exe on your PC, then tap \"Pair with PC\" and scan its QR code.")
             } else {
-                val api = PcApi({ s.pcHost }, { s.pcPort }, { s.pcToken })
+                val api = PcApi({ s.pcEffectiveHost }, { s.pcPort }, { s.pcToken })
                 try {
                     val info = api.fetchInfo()
                     add("PC program", CheckStatus.PASS, "Reached ${s.pcHost}:${s.pcPort}: ${info.monitors.size} monitor(s)" +
-                        (if (info.windowsSupported) ", window sharing available" else "") + (if (info.h264) ", H.264" else ", MJPEG only"))
+                        (if (info.windowsSupported) ", window sharing available" else "") + (if (info.video) ", H.264" else ", MJPEG only"))
                     add("PC mouse/keyboard control", CheckStatus.INFO, if (info.controlEnabled) "On" else "Off (default)")
                 } catch (e: Exception) {
                     add("PC program", CheckStatus.FAIL, "Can't reach ${s.pcHost}:${s.pcPort} (${e.message})",

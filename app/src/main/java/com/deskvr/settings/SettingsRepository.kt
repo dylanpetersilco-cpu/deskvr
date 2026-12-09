@@ -42,6 +42,12 @@ class SettingsRepository(private val context: Context) {
         val pcHost = stringPreferencesKey("pc_host")
         val pcPort = intPreferencesKey("pc_port")
         val pcToken = stringPreferencesKey("pc_token")
+        val pcConn = stringPreferencesKey("pc_connection")
+        val pcVideo = stringPreferencesKey("pc_video")
+        val pcFps = intPreferencesKey("pc_fps")
+        val pcKbps = intPreferencesKey("pc_kbps")
+        // 2 = pinch thresholds re-measured (0.40/0.80); older stored values are dropped once.
+        val gestureVersion = intPreferencesKey("g_version")
         val handFps = intPreferencesKey("hand_fps")
         val camX = floatPreferencesKey("cam_x")
         val camY = floatPreferencesKey("cam_y")
@@ -76,7 +82,6 @@ class SettingsRepository(private val context: Context) {
         val debugPointer = booleanPreferencesKey("debug_show_pointer")
         val firstRun = booleanPreferencesKey("first_run_done")
         val streamBudget = floatPreferencesKey("stream_budget_mpps")
-        val streamCodec = stringPreferencesKey("stream_codec")
         val deskLayout = stringPreferencesKey("desk_layout")
         val fistCurl = floatPreferencesKey("g_fist_curl")
         val clickMax = longPreferencesKey("g_click_max")
@@ -103,6 +108,8 @@ class SettingsRepository(private val context: Context) {
             p[K.diag] = c.defaultDiagonalIn; p[K.aspect] = c.defaultAspect.name; p[K.dist] = c.defaultDistanceM
             p[K.resize] = c.resizeMode.name
             p[K.pcHost] = c.pcHost.trim(); p[K.pcPort] = c.pcPort; p[K.pcToken] = c.pcToken.trim()
+            p[K.pcConn] = c.pcConnection.name; p[K.pcVideo] = c.pcVideo.name; p[K.pcFps] = c.pcFps; p[K.pcKbps] = c.pcBitrateKbps
+            p[K.gestureVersion] = GESTURE_VERSION
             p[K.handFps] = c.handTrackingFps
             p[K.camX] = c.cameraOffsetX; p[K.camY] = c.cameraOffsetY
             p[K.hud] = c.perfHud; p[K.lowPower] = c.lowPowerMode
@@ -112,7 +119,7 @@ class SettingsRepository(private val context: Context) {
             p[K.maskSize] = c.handMaskSize; p[K.maskSoft] = c.handMaskSoftness
             p[K.calX] = c.touchCalOffsetX; p[K.calY] = c.touchCalOffsetY; p[K.calScale] = c.touchCalScale
             p[K.reachCal] = c.reachCalibrated; p[K.debugPointer] = c.debugShowPointer; p[K.firstRun] = c.firstRunDone
-            p[K.streamBudget] = c.streamBudgetMpps; p[K.streamCodec] = c.streamCodec; p[K.deskLayout] = c.desktopLayoutPreset
+            p[K.streamBudget] = c.streamBudgetMpps; p[K.deskLayout] = c.desktopLayoutPreset
             val g = c.gestures
             p[K.pinchClose] = g.pinchCloseRatio; p[K.pinchOpen] = g.pinchOpenRatio
             p[K.extendRatio] = g.fingerExtendRatio; p[K.thumbRatio] = g.thumbExtendPalmRatio
@@ -132,6 +139,7 @@ class SettingsRepository(private val context: Context) {
     private fun Preferences.toSettings(): DeskVrSettings {
         val d = DeskVrSettings()
         val g = GestureConfig()
+        val newGestures = (this[K.gestureVersion] ?: 1) >= GESTURE_VERSION
         return DeskVrSettings(
             ipdMm = this[K.ipd] ?: d.ipdMm,
             fovDeg = this[K.fov] ?: d.fovDeg,
@@ -152,12 +160,16 @@ class SettingsRepository(private val context: Context) {
             pcHost = this[K.pcHost] ?: d.pcHost,
             pcPort = this[K.pcPort] ?: d.pcPort,
             pcToken = this[K.pcToken] ?: d.pcToken,
+            pcConnection = enumOr(this[K.pcConn], d.pcConnection),
+            pcVideo = enumOr(this[K.pcVideo], d.pcVideo),
+            pcFps = this[K.pcFps] ?: d.pcFps,
+            pcBitrateKbps = this[K.pcKbps] ?: d.pcBitrateKbps,
             handTrackingFps = this[K.handFps] ?: d.handTrackingFps,
             cameraOffsetX = this[K.camX] ?: d.cameraOffsetX,
             cameraOffsetY = this[K.camY] ?: d.cameraOffsetY,
             gestures = g.copy(
-                pinchCloseRatio = this[K.pinchClose] ?: g.pinchCloseRatio,
-                pinchOpenRatio = this[K.pinchOpen] ?: g.pinchOpenRatio,
+                pinchCloseRatio = (if (newGestures) this[K.pinchClose] else null) ?: g.pinchCloseRatio,
+                pinchOpenRatio = (if (newGestures) this[K.pinchOpen] else null) ?: g.pinchOpenRatio,
                 fingerExtendRatio = this[K.extendRatio] ?: g.fingerExtendRatio,
                 thumbExtendPalmRatio = this[K.thumbRatio] ?: g.thumbExtendPalmRatio,
                 webPoseHoldMs = this[K.webHold] ?: g.webPoseHoldMs,
@@ -194,10 +206,11 @@ class SettingsRepository(private val context: Context) {
             debugShowPointer = this[K.debugPointer] ?: d.debugShowPointer,
             firstRunDone = this[K.firstRun] ?: d.firstRunDone,
             streamBudgetMpps = this[K.streamBudget] ?: d.streamBudgetMpps,
-            streamCodec = this[K.streamCodec] ?: d.streamCodec,
             desktopLayoutPreset = this[K.deskLayout] ?: d.desktopLayoutPreset,
         ).clamped()
     }
+
+    private companion object { const val GESTURE_VERSION = 2 }
 
     private inline fun <reified E : Enum<E>> enumOr(name: String?, default: E): E =
         name?.let { n -> enumValues<E>().firstOrNull { it.name == n } } ?: default

@@ -9,11 +9,6 @@ import secrets
 from dataclasses import asdict, dataclass, field
 
 BOUNDARY = "deskvrframe"
-VERSION = "0.2.0"
-MAX_VIRTUAL_MONITORS = 8
-MDNS_TYPE = "_deskvr._tcp.local."
-# H.264 stream framing (one access unit per record): magic(4) len(4, big endian) pts_us(8) annexb[len]
-H264_MAGIC = b"DVR1"
 
 
 @dataclass
@@ -30,19 +25,15 @@ class Config:
     max_width: int = 2560
     max_height: int = 1440
     jpeg_quality: int = 75
-    token: str = field(default_factory=lambda: secrets.token_urlsafe(9))
-    # Codec the PC offers: "auto" offers H.264 when an encoder works, plus MJPEG; "mjpeg" offers MJPEG only.
-    codec: str = "auto"
-    h264_bitrate_kbps: int = 8000
-    # Advertise on the LAN with mDNS so the phone can find this PC without typing an address.
-    mdns: bool = True
-    # Which sources the phone may see. Empty list = all monitors; windows only when share_windows is true.
-    disabled_monitors: list = field(default_factory=list)
+    # "auto" uses DXGI Desktop Duplication when it works and GDI otherwise; "gdi" forces GDI.
+    capture: str = "auto"
+    # Single app windows may be shown in VR (PrintWindow, no driver).
     share_windows: bool = True
     # Start DeskVR when you sign in to Windows. OFF by default.
     start_with_windows: bool = False
-    # Number of virtual monitors to ask the virtual display driver for (only if you installed it).
-    virtual_monitors: int = 4
+    # How many virtual monitors "Add virtual monitors" asks the driver for.
+    virtual_monitors: int = 3
+    token: str = field(default_factory=lambda: secrets.token_urlsafe(9))
 
 
 def load_config(path: str) -> Config:
@@ -54,13 +45,7 @@ def load_config(path: str) -> Config:
     with open(path, "r", encoding="utf-8") as f:
         raw = json.load(f)
     known = {k: v for k, v in raw.items() if k in Config.__dataclass_fields__}
-    try:
-        cfg = Config(**known)
-    except TypeError:
-        cfg = Config()
-    cfg.virtual_monitors = max(1, min(int(cfg.virtual_monitors or 4), MAX_VIRTUAL_MONITORS))
-    if cfg.codec not in ("auto", "mjpeg", "h264"):
-        cfg.codec = "auto"
+    cfg = Config(**known)
     if not cfg.token:
         cfg.token = secrets.token_urlsafe(9)
         save_config(path, cfg)
@@ -143,95 +128,52 @@ def monitors_json(monitors: list[dict], cfg: Config) -> str:
     })
 
 
-# ---------------------------------------------------------------- sources (monitors and windows)
+# ---------------------------------------------------------------- discovery and keys
 
-def parse_source(text: str | None) -> tuple[str, int]:
-    """'monitor:2' -> ('monitor', 2); 'window:1234' -> ('window', 1234). A bare number means a monitor."""
-    if not text:
-        return ("monitor", 1)
-    text = text.strip()
-    if text.isdigit():
-        return ("monitor", max(1, int(text)))
-    kind, _, num = text.partition(":")
-    if kind not in ("monitor", "window") or not num.lstrip("-").isdigit():
-        raise ValueError(f"bad source {text!r}")
-    value = int(num)
-    if kind == "monitor":
-        value = max(1, value)
-    return (kind, value)
+DISCOVERY_PORT = 47620
+DISCOVERY_QUERY = b"DESKVR-FIND 1"
 
 
-def sources_json(monitors: list[dict], windows: list[dict], cfg: Config, codecs: list[str],
-                 windows_supported: bool) -> str:
-    """Everything the phone needs in one call: monitors, shareable windows, codecs and features."""
-    mons = []
-    for i, m in enumerate(monitors, start=1):
-        if i in (cfg.disabled_monitors or []):
-            continue
-        mons.append({
-            "index": i, "id": f"monitor:{i}", "left": m["left"], "top": m["top"],
-            "width": m["width"], "height": m["height"],
-            "primary": m["left"] == 0 and m["top"] == 0,
-            "virtual": bool(m.get("virtual", False)),
-        })
-    wins = []
-    if windows_supported and cfg.share_windows:
-        for w in windows:
-            wins.append({"id": f"window:{w['hwnd']}", "hwnd": w["hwnd"], "title": w["title"][:120],
-                         "width": w["width"], "height": w["height"]})
-    return json.dumps({
-        "version": VERSION,
-        "monitors": mons,
-        "windows": wins,
-        "windows_supported": bool(windows_supported and cfg.share_windows),
-        "codecs": codecs,
-        "control_enabled": bool(cfg.allow_control),
-        "control_port": cfg.control_port,
-    })
+def discovery_answer(http_port: int, pairing_open: int, name: str) -> bytes:
+    """Mirrors core/.../net/VideoStream.kt PcDiscovery: 'DESKVR-HERE 1 <port> <0|1> <name>'."""
+    clean = "".join(ch for ch in name if ch.isprintable())[:40] or "PC"
+    return f"DESKVR-HERE 1 {int(http_port)} {1 if pairing_open else 0} {clean}".encode("utf-8")
 
 
-def offered_codecs(cfg: Config, h264_available: bool) -> list[str]:
-    """Codecs offered to the phone, best first. MJPEG is always offered as the fallback."""
-    if cfg.codec == "mjpeg" or not h264_available:
-        return ["mjpeg"]
-    return ["h264", "mjpeg"]
+# Key names the headset sends -> pynput Key attribute names.
+KEY_NAMES = {
+    "enter": "enter", "backspace": "backspace", "tab": "tab", "esc": "esc", "escape": "esc",
+    "left": "left", "right": "right", "up": "up", "down": "down", "delete": "delete",
+    "home": "home", "end": "end", "pageup": "page_up", "pagedown": "page_down", "space": "space",
+    "insert": "insert", "capslock": "caps_lock", "printscreen": "print_screen",
+    **{f"f{i}": f"f{i}" for i in range(1, 13)},
+}
 
 
-def negotiate_codec(offered: list[str], phone_wants: str | None) -> str:
-    """The phone asks for a codec ('h264', 'mjpeg' or 'auto'); falls back to MJPEG when not offered."""
-    want = (phone_wants or "auto").lower()
-    if want == "auto":
-        return offered[0] if offered else "mjpeg"
-    return want if want in offered else "mjpeg"
+# ---------------------------------------------------------------- QR pairing and window sources (pass 2)
 
-
-def h264_record(annexb: bytes, pts_us: int) -> bytes:
-    """One framed H.264 access unit for /h264 (see H264_MAGIC)."""
-    return H264_MAGIC + len(annexb).to_bytes(4, "big") + int(pts_us).to_bytes(8, "big", signed=True) + annexb
-
-
-def even(n: int) -> int:
-    """Video encoders need even sizes."""
-    return max(2, int(n) - (int(n) % 2))
-
-
-# ---------------------------------------------------------------- pairing
-
-def pairing_uri(host: str, port: int, token: str, name: str = "") -> str:
-    """What the pairing QR code contains. The phone app reads it; nothing leaves your network."""
+def pairing_uri(host: str, port: int, code: str, name: str = "") -> str:
+    """Text of the pairing QR code: the headset scans it, then calls /pair with the code (never the token)."""
     from urllib.parse import quote
-    q = f"host={quote(host)}&port={int(port)}&token={quote(token)}"
+    q = f"host={quote(host)}&port={int(port)}&code={quote(code)}"
     if name:
         q += f"&name={quote(name)}"
     return f"deskvr://pair?{q}"
 
 
 def parse_pairing_uri(uri: str) -> dict:
-    """Inverse of pairing_uri (used by tests; the phone has its own Kotlin copy)."""
+    """Inverse of pairing_uri (the phone has its own Kotlin copy)."""
     from urllib.parse import parse_qs, urlparse
     u = urlparse(uri)
     if u.scheme != "deskvr" or u.netloc != "pair":
         raise ValueError("not a DeskVR pairing code")
     q = parse_qs(u.query)
-    return {"host": q["host"][0], "port": int(q["port"][0]), "token": q["token"][0],
-            "name": (q.get("name") or [""])[0]}
+    return {"host": q["host"][0], "port": int(q["port"][0]), "code": q["code"][0], "name": (q.get("name") or [""])[0]}
+
+
+def parse_window_source(text: str | None) -> int | None:
+    """'window:1234' -> 1234; anything else -> None (a monitor)."""
+    if not text or not text.startswith("window:"):
+        return None
+    num = text.partition(":")[2]
+    return int(num) if num.isdigit() else None

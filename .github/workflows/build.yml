@@ -66,31 +66,51 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Test PC companion (logic only; screen capture needs a real desktop)
+      - name: Test PC companion (protocol, pairing, H.264 encode/decode, 3 streams over HTTP with a fake screen)
         run: |
-          python -m pip install pytest ruff
+          python -m pip install pytest ruff -r pc-server/requirements.txt
           python -m py_compile pc-server/*.py
           ruff check pc-server
-          python -m pytest -q pc-server/tests
+          python -m pytest -q -s pc-server/tests
 
-  pc-windows:
+  pc-server-windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install requirements
-        run: python -m pip install -r pc-server/requirements.txt pytest
-      - name: Unit tests on Windows
-        run: python -m pytest -q pc-server/tests
-      - name: Smoke test (start the server, call every endpoint, stop it)
-        run: python pc-server/tests/smoke_test.py
+      - name: Windows smoke test (real screen capture + H.264 encode on a Windows runner)
+        shell: pwsh
+        run: |
+          python -m pip install pytest -r pc-server/requirements.txt
+          python -m pytest -q -s pc-server/tests
+          python pc-server/tools/smoke_windows.py
+
+  virtual-displays-windows:
+    # Installs the free Virtual Display Driver on a throwaway Windows runner and checks that three
+    # virtual monitors become three independent H.264 streams. Informational: a runner without
+    # display-driver support must not block the build.
+    runs-on: windows-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Virtual Display Driver with 3 monitors
+        shell: pwsh
+        run: pc-server/tools/ci_install_vdd.ps1 -Count 3
+      - name: Stream the 3 virtual displays
+        shell: pwsh
+        run: |
+          python -m pip install -r pc-server/requirements.txt
+          python pc-server/tools/verify_virtual_displays.py
 
   # Builds DeskVR-PC.exe and assembles the dist folder: DeskVR.apk, DeskVR-PC.exe, INSTALL.md, QUICKSTART.md.
   # Download it from the run's "DeskVR-dist" artifact.
   dist:
-    needs: [android, pc-windows]
+    needs: [android, pc-server-windows]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4

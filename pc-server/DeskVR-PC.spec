@@ -6,10 +6,11 @@ a = Analysis(
     pathex=["."],
     datas=[("vdd/install_vdd.ps1", "vdd"), ("vdd/uninstall_vdd.ps1", "vdd"),
            ("vdd/uninstall_vdd.bat", "vdd"), ("deskvr.ico", ".")],
-    hiddenimports=["app", "capture", "h264", "vdd", "discovery", "deskvr_common",
+    hiddenimports=["app", "vdd", "deskvr_common", "deskvr_capture", "deskvr_displays", "deskvr_pairing",
+                   "deskvr_usb", "deskvr_video", "deskvr_windows", "deskvr_apppage", "dxcam", "av", "numpy",
                    "pystray._win32", "pynput.keyboard._win32", "pynput.mouse._win32",
-                   "zeroconf._utils.ipaddress", "zeroconf._handlers.answers"],
-    excludes=["numpy", "matplotlib", "pytest"],
+                   ],
+    excludes=["matplotlib", "pytest"],
     noarchive=False,
 )
 pyz = PYZ(a.pure)

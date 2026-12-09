@@ -14,8 +14,8 @@ import tkinter as tk
 import webbrowser
 from tkinter import messagebox, ttk
 
-import capture
 import deskvr_common as common
+import server
 import vdd
 
 BG, CARD, FG, MUTED, ACCENT = "#0d0f14", "#171a22", "#e9edf5", "#9aa3b2", "#4f8cff"
@@ -84,7 +84,10 @@ class App:
         self.qr.pack(pady=8)
         self.addr = self._label(card, "", 10, MUTED)
         self.addr.pack(fill="x", padx=12, pady=(0, 10))
-        ttk.Button(card, text="Get the phone app (QR page)", command=self.open_app_page).pack(pady=(0, 10))
+        row0 = tk.Frame(card, bg=CARD)
+        row0.pack(pady=(0, 10))
+        ttk.Button(row0, text="New pairing code", command=self.new_code).pack(side="left", padx=4)
+        ttk.Button(row0, text="Get the phone app (QR page)", command=self.open_app_page).pack(side="left", padx=4)
 
         share = tk.Frame(r, bg=BG)
         share.pack(fill="x", padx=16)
@@ -124,17 +127,17 @@ class App:
     # ------------------------------------------------------------------ state
 
     def refresh_static(self):
-        img = qr_image(self.srv.pairing_uri)
+        img = qr_image(self.srv.pairing_uri())
         from PIL import ImageTk
         self._qr_img = ImageTk.PhotoImage(img)
         self.qr.configure(image=self._qr_img)
-        self.addr.configure(text=f"Or type it in: address {self.srv.host}  port {self.srv.cfg.port}  "
-                                 f"code {self.srv.cfg.token}")
+        self.addr.configure(text=f"Or use Find my PC in the headset and type the code {self.srv.pair.code} "
+                                 f"(valid 10 minutes). Address {self.srv.hosts[0]}  port {self.srv.cfg.port}.")
         for w in self.mon_frame.winfo_children():
             w.destroy()
         self.mon_vars = {}
         try:
-            mons = capture.list_monitors()
+            mons = server.list_monitors()
         except Exception:  # noqa: BLE001
             mons = []
         for i, m in enumerate(mons, start=1):
@@ -144,17 +147,18 @@ class App:
             ttk.Checkbutton(self.mon_frame, text=f"Monitor {i}: {m['width']}×{m['height']}{tag}", variable=v,
                             command=self.save_sharing).pack(anchor="w")
 
+    def new_code(self):
+        self.srv.new_pairing_code()
+        self.refresh_static()
+
     def tick(self):
-        from server import STATUS
-        viewers = STATUS.snapshot()
-        enc = STATUS.encoder or "MJPEG only"
+        streams = server.Stats.snapshot()
         if self.srv.error:
             text = self.srv.error
         else:
-            text = (f"Running on {self.srv.host}:{self.srv.cfg.port} · video: {enc} · "
-                    f"{len(viewers)} stream(s) open")
-            if viewers:
-                text += "\n" + "\n".join(viewers[:8])
+            paired = ", ".join(self.srv.pair.paired[-3:]) or "nothing yet"
+            text = (f"Running on {self.srv.hosts[0]}:{self.srv.cfg.port} · paired: {paired} · "
+                    f"{len(streams)} stream(s) open")
         self.status.configure(text=text)
         self.root.after(1000, self.tick)
 
@@ -218,7 +222,7 @@ class App:
         threading.Thread(target=work, daemon=True).start()
 
     def open_app_page(self):
-        webbrowser.open(f"http://{self.srv.host}:{self.srv.cfg.port}/")
+        webbrowser.open(f"http://{self.srv.hosts[0]}:{self.srv.cfg.port}/")
 
     # ------------------------------------------------------------------ tray
 
@@ -264,9 +268,7 @@ class App:
 
 def run(srv) -> int:
     ui = App(srv)
-    try:
-        srv.start()
-    except OSError:
+    if not srv.start():
         messagebox.showerror("DeskVR", srv.error or "Could not start.")
         return 2
     ui.refresh_static()
