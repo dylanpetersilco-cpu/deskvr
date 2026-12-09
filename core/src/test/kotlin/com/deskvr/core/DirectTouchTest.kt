@@ -166,6 +166,23 @@ class DirectTouchTest {
         assertTrue(small.capsuleCount <= HandMaskBuilder.MAX_CAPSULES)
     }
 
+    @Test fun handMaskBoundsContainEveryCoveredPoint() {
+        val aspect = HandFixtures.W.toFloat() / HandFixtures.H
+        val m = HandMaskBuilder.build(HandFixtures.openPalm(), aspect)
+        val b = m.bounds()
+        var inside = 0
+        for (ix in 0..80) for (iy in 0..80) {
+            val x = ix / 80f * aspect; val y = iy / 80f
+            if (m.coverage(x, y) > 0.001f) {
+                inside++
+                assertTrue(x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3])
+            }
+        }
+        assertTrue(inside > 20)
+        // The rectangle is much smaller than the whole image (only the hand is redrawn).
+        assertTrue((b[2] - b[0]) * (b[3] - b[1]) < aspect * 0.6f)
+    }
+
     @Test fun palmPolygonIsCounterClockwise() {
         val aspect = HandFixtures.W.toFloat() / HandFixtures.H
         val m = HandMaskBuilder.build(HandFixtures.openPalm(), aspect)

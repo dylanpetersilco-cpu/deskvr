@@ -8,6 +8,26 @@ class Shaders {
     val oes = TexProgram(TEX_VS, OES_FS)
     val color = ColorProgram()
     val distortion = DistortionProgram()
+    val handMask = HandMaskProgram()
+
+    /** Real-hands cutout: camera pixels inside a soft hand-shaped mask (see core HandMaskShape). */
+    class HandMaskProgram {
+        val id = GlUtil.program(MASK_VS, MASK_FS)
+        val aPos = GLES30.glGetAttribLocation(id, "aPos")
+        val aUv = GLES30.glGetAttribLocation(id, "aUv")
+        val uMvp = GLES30.glGetUniformLocation(id, "uMvp")
+        val uTexMatrix = GLES30.glGetUniformLocation(id, "uTexMatrix")
+        val uTex = GLES30.glGetUniformLocation(id, "uTex")
+        val uAspect = GLES30.glGetUniformLocation(id, "uAspect")
+        val uSeg = GLES30.glGetUniformLocation(id, "uSeg")
+        val uRad = GLES30.glGetUniformLocation(id, "uRad")
+        val uSegN = GLES30.glGetUniformLocation(id, "uSegN")
+        val uPoly = GLES30.glGetUniformLocation(id, "uPoly")
+        val uPolyN = GLES30.glGetUniformLocation(id, "uPolyN")
+        val uFeather = GLES30.glGetUniformLocation(id, "uFeather")
+        val uAlpha = GLES30.glGetUniformLocation(id, "uAlpha")
+        val uTint = GLES30.glGetUniformLocation(id, "uTint")
+    }
 
     class TexProgram(vs: String, fs: String) {
         val id = GlUtil.program(vs, fs)
@@ -87,6 +107,68 @@ uniform vec2 uCorner;
 out vec4 outColor;
 void main() {
     outColor = texture(uTex, vUv) * uTint;
+}"""
+
+        const val MASK_VS = """#version 300 es
+in vec3 aPos;
+in vec2 aUv;
+uniform mat4 uMvp;
+out vec2 vRaw;
+void main() {
+    gl_Position = uMvp * vec4(aPos, 1.0);
+    vRaw = aUv;
+}"""
+
+        // Same signed-distance formula as core HandMaskShape.coverage (unit-tested there).
+        // Works in "aspect units": x = image x * aspect, y = 1 - image y.
+        const val MASK_FS = """#version 300 es
+#extension GL_OES_EGL_image_external_essl3 : require
+precision highp float;
+in vec2 vRaw;
+uniform samplerExternalOES uTex;
+uniform mat4 uTexMatrix;
+uniform float uAspect;
+uniform vec4 uSeg[16];
+uniform float uRad[16];
+uniform int uSegN;
+uniform vec2 uPoly[8];
+uniform int uPolyN;
+uniform float uFeather;
+uniform float uAlpha;
+uniform vec4 uTint;
+out vec4 outColor;
+float segDist(vec2 p, vec2 a, vec2 b) {
+    vec2 v = b - a;
+    float l2 = dot(v, v);
+    float t = l2 < 1e-12 ? 0.0 : clamp(dot(p - a, v) / l2, 0.0, 1.0);
+    return length(p - (a + v * t));
+}
+void main() {
+    vec2 p = vec2(vRaw.x * uAspect, vRaw.y);
+    float d = 1e9;
+    for (int i = 0; i < 16; i++) {
+        if (i >= uSegN) break;
+        d = min(d, segDist(p, uSeg[i].xy, uSeg[i].zw) - uRad[i]);
+    }
+    if (uPolyN >= 3) {
+        bool inside = true;
+        float e = 1e9;
+        for (int i = 0; i < 8; i++) {
+            if (i >= uPolyN) break;
+            vec2 a = uPoly[i];
+            vec2 b = uPoly[(i + 1 == uPolyN) ? 0 : i + 1];
+            e = min(e, segDist(p, a, b));
+            if ((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x) < 0.0) inside = false;
+        }
+        d = min(d, inside ? -e : e);
+    }
+    float t = clamp((d + uFeather * 0.5) / uFeather, 0.0, 1.0);
+    float cov = 1.0 - t * t * (3.0 - 2.0 * t);
+    if (cov <= 0.002) discard;
+    vec2 uv = (uTexMatrix * vec4(vRaw, 0.0, 1.0)).xy;
+    vec3 c = texture(uTex, uv).rgb;
+    c = mix(c, uTint.rgb, uTint.a);
+    outColor = vec4(c, cov * uAlpha);
 }"""
 
         const val COLOR_VS = """#version 300 es

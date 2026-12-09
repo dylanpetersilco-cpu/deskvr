@@ -35,6 +35,25 @@ class HandMaskShape(
         return min(d, polygonDistance(x, y))
     }
 
+    /**
+     * Axis-aligned bounds of everything the mask can cover (including the feather), as
+     * floatArrayOf(minX, minY, maxX, maxY) in aspect units. The renderer draws only this rectangle.
+     */
+    fun bounds(): FloatArray {
+        var x0 = Float.MAX_VALUE; var y0 = Float.MAX_VALUE; var x1 = -Float.MAX_VALUE; var y1 = -Float.MAX_VALUE
+        for (i in 0 until capsuleCount) {
+            val o = i * 5; val r = capsules[o + 4]
+            if (r <= 0f) continue
+            x0 = min(x0, min(capsules[o], capsules[o + 2]) - r); x1 = max(x1, max(capsules[o], capsules[o + 2]) + r)
+            y0 = min(y0, min(capsules[o + 1], capsules[o + 3]) - r); y1 = max(y1, max(capsules[o + 1], capsules[o + 3]) + r)
+        }
+        for (i in 0 until palmCount) {
+            x0 = min(x0, palm[i * 2]); x1 = max(x1, palm[i * 2]); y0 = min(y0, palm[i * 2 + 1]); y1 = max(y1, palm[i * 2 + 1])
+        }
+        val f = feather
+        return floatArrayOf(x0 - f, y0 - f, x1 + f, y1 + f)
+    }
+
     /** Mask coverage 0..1 with feathered edges (same formula as the shader). */
     fun coverage(x: Float, y: Float): Float {
         val d = distance(x, y)

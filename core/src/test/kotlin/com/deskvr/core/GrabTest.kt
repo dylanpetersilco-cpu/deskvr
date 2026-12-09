@@ -343,3 +343,33 @@ class GrabTest {
         assertEquals(0.22f to 0.58f, ReachCalibration.fitReach(listOf(0.4f), listOf(0.42f), 0.22f, 0.58f))
     }
 }
+
+class CalibrationControllerTest {
+    @org.junit.Test fun walksThroughDotsNearAndFar() {
+        val c = com.deskvr.core.interact.CalibrationController()
+        var t = 1000L
+        c.start(t)
+        // Fingertip consistently 0.03 left of and 0.02 above each dot.
+        while (c.currentDot != null) {
+            val (x, y) = c.currentDot!!
+            org.junit.Assert.assertTrue(c.onPinch(x - 0.03f, y - 0.02f, t)); t += 700
+        }
+        org.junit.Assert.assertEquals(com.deskvr.core.interact.CalibrationController.Step.NEAR, c.step)
+        repeat(40) { c.onFrame(0.20f, t); t += 100 }
+        org.junit.Assert.assertEquals(com.deskvr.core.interact.CalibrationController.Step.FAR, c.step)
+        repeat(40) { c.onFrame(0.55f, t); t += 100 }
+        org.junit.Assert.assertEquals(com.deskvr.core.interact.CalibrationController.Step.DONE, c.step)
+        val r = c.result(0.22f, 0.58f)
+        org.junit.Assert.assertEquals(0.03f, r.touch.offsetX, 0.005f)
+        org.junit.Assert.assertEquals(0.02f, r.touch.offsetY, 0.005f)
+        org.junit.Assert.assertEquals(0.20f, r.reachNearM, 0.01f)
+        org.junit.Assert.assertEquals(0.55f, r.reachFarM, 0.01f)
+        org.junit.Assert.assertTrue(r.rmsError < 0.005f)
+    }
+
+    @org.junit.Test fun pinchOutsideTouchStepIsIgnored() {
+        val c = com.deskvr.core.interact.CalibrationController()
+        org.junit.Assert.assertFalse(c.onPinch(0.5f, 0.5f, 0))
+        org.junit.Assert.assertFalse(c.active)
+    }
+}

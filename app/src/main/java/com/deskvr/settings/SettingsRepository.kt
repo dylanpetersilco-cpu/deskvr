@@ -43,8 +43,6 @@ class SettingsRepository(private val context: Context) {
         val pcPort = intPreferencesKey("pc_port")
         val pcToken = stringPreferencesKey("pc_token")
         val handFps = intPreferencesKey("hand_fps")
-        val shoulderX = floatPreferencesKey("shoulder_x")
-        val shoulderY = floatPreferencesKey("shoulder_y")
         val camX = floatPreferencesKey("cam_x")
         val camY = floatPreferencesKey("cam_y")
         val hud = booleanPreferencesKey("perf_hud")
@@ -67,7 +65,26 @@ class SettingsRepository(private val context: Context) {
         val uiVolume = floatPreferencesKey("ui_sound_volume")
         val haptics = booleanPreferencesKey("ui_haptics")
         val blur = booleanPreferencesKey("ui_glass_blur")
-        val handStyle = stringPreferencesKey("ui_hand_style")
+        val handLook = stringPreferencesKey("hand_look")
+        val hoverGlow = booleanPreferencesKey("hover_glow")
+        val maskSize = floatPreferencesKey("hand_mask_size")
+        val maskSoft = floatPreferencesKey("hand_mask_softness")
+        val calX = floatPreferencesKey("touch_cal_x")
+        val calY = floatPreferencesKey("touch_cal_y")
+        val calScale = floatPreferencesKey("touch_cal_scale")
+        val reachCal = booleanPreferencesKey("reach_calibrated")
+        val debugPointer = booleanPreferencesKey("debug_show_pointer")
+        val firstRun = booleanPreferencesKey("first_run_done")
+        val streamBudget = floatPreferencesKey("stream_budget_mpps")
+        val streamCodec = stringPreferencesKey("stream_codec")
+        val deskLayout = stringPreferencesKey("desk_layout")
+        val fistCurl = floatPreferencesKey("g_fist_curl")
+        val clickMax = longPreferencesKey("g_click_max")
+        val longPress = longPreferencesKey("g_long_press")
+        val reachNear = floatPreferencesKey("g_reach_near")
+        val reachFar = floatPreferencesKey("g_reach_far")
+        val depthCutoff = floatPreferencesKey("g_depth_cutoff")
+        val grabSmooth = floatPreferencesKey("g_grab_smooth")
     }
 
     val settings: Flow<DeskVrSettings> = context.dataStore.data.map { it.toSettings() }
@@ -87,16 +104,23 @@ class SettingsRepository(private val context: Context) {
             p[K.resize] = c.resizeMode.name
             p[K.pcHost] = c.pcHost.trim(); p[K.pcPort] = c.pcPort; p[K.pcToken] = c.pcToken.trim()
             p[K.handFps] = c.handTrackingFps
-            p[K.shoulderX] = c.shoulderOffsetX; p[K.shoulderY] = c.shoulderOffsetY
             p[K.camX] = c.cameraOffsetX; p[K.camY] = c.cameraOffsetY
             p[K.hud] = c.perfHud; p[K.lowPower] = c.lowPowerMode
             p[K.uiScale] = c.uiScale; p[K.reduceMotion] = c.reduceMotion; p[K.highContrast] = c.highContrast
-            p[K.uiVolume] = c.uiSoundVolume; p[K.haptics] = c.haptics; p[K.blur] = c.glassBlur; p[K.handStyle] = c.handStyle.name
+            p[K.uiVolume] = c.uiSoundVolume; p[K.haptics] = c.haptics; p[K.blur] = c.glassBlur
+            p[K.handLook] = c.handLook.name; p[K.hoverGlow] = c.hoverGlow
+            p[K.maskSize] = c.handMaskSize; p[K.maskSoft] = c.handMaskSoftness
+            p[K.calX] = c.touchCalOffsetX; p[K.calY] = c.touchCalOffsetY; p[K.calScale] = c.touchCalScale
+            p[K.reachCal] = c.reachCalibrated; p[K.debugPointer] = c.debugShowPointer; p[K.firstRun] = c.firstRunDone
+            p[K.streamBudget] = c.streamBudgetMpps; p[K.streamCodec] = c.streamCodec; p[K.deskLayout] = c.desktopLayoutPreset
             val g = c.gestures
             p[K.pinchClose] = g.pinchCloseRatio; p[K.pinchOpen] = g.pinchOpenRatio
             p[K.extendRatio] = g.fingerExtendRatio; p[K.thumbRatio] = g.thumbExtendPalmRatio
             p[K.webHold] = g.webPoseHoldMs; p[K.webDrop] = g.webPoseDropMs; p[K.webRearm] = g.webPoseRearmMs
             p[K.euroMin] = g.oneEuroMinCutoff; p[K.euroBeta] = g.oneEuroBeta; p[K.palmWidth] = g.palmWidthMeters
+            p[K.fistCurl] = g.fistCurlBelow; p[K.clickMax] = g.clickMaxMs; p[K.longPress] = g.longPressMs
+            p[K.reachNear] = g.reachNearM; p[K.reachFar] = g.reachFarM
+            p[K.depthCutoff] = g.depthMinCutoff; p[K.grabSmooth] = g.grabSmoothing
         }
     }
 
@@ -129,8 +153,6 @@ class SettingsRepository(private val context: Context) {
             pcPort = this[K.pcPort] ?: d.pcPort,
             pcToken = this[K.pcToken] ?: d.pcToken,
             handTrackingFps = this[K.handFps] ?: d.handTrackingFps,
-            shoulderOffsetX = this[K.shoulderX] ?: d.shoulderOffsetX,
-            shoulderOffsetY = this[K.shoulderY] ?: d.shoulderOffsetY,
             cameraOffsetX = this[K.camX] ?: d.cameraOffsetX,
             cameraOffsetY = this[K.camY] ?: d.cameraOffsetY,
             gestures = g.copy(
@@ -144,6 +166,14 @@ class SettingsRepository(private val context: Context) {
                 oneEuroMinCutoff = this[K.euroMin] ?: g.oneEuroMinCutoff,
                 oneEuroBeta = this[K.euroBeta] ?: g.oneEuroBeta,
                 palmWidthMeters = this[K.palmWidth] ?: g.palmWidthMeters,
+                fistCurlBelow = this[K.fistCurl] ?: g.fistCurlBelow,
+                fistReleaseAbove = (this[K.fistCurl] ?: g.fistCurlBelow) + (g.fistReleaseAbove - g.fistCurlBelow),
+                clickMaxMs = this[K.clickMax] ?: g.clickMaxMs,
+                longPressMs = this[K.longPress] ?: g.longPressMs,
+                reachNearM = this[K.reachNear] ?: g.reachNearM,
+                reachFarM = this[K.reachFar] ?: g.reachFarM,
+                depthMinCutoff = this[K.depthCutoff] ?: g.depthMinCutoff,
+                grabSmoothing = this[K.grabSmooth] ?: g.grabSmoothing,
             ),
             perfHud = this[K.hud] ?: d.perfHud,
             lowPowerMode = this[K.lowPower] ?: d.lowPowerMode,
@@ -153,7 +183,19 @@ class SettingsRepository(private val context: Context) {
             uiSoundVolume = this[K.uiVolume] ?: d.uiSoundVolume,
             haptics = this[K.haptics] ?: d.haptics,
             glassBlur = this[K.blur] ?: d.glassBlur,
-            handStyle = enumOr(this[K.handStyle], d.handStyle),
+            handLook = enumOr(this[K.handLook], d.handLook),
+            hoverGlow = this[K.hoverGlow] ?: d.hoverGlow,
+            handMaskSize = this[K.maskSize] ?: d.handMaskSize,
+            handMaskSoftness = this[K.maskSoft] ?: d.handMaskSoftness,
+            touchCalOffsetX = this[K.calX] ?: d.touchCalOffsetX,
+            touchCalOffsetY = this[K.calY] ?: d.touchCalOffsetY,
+            touchCalScale = this[K.calScale] ?: d.touchCalScale,
+            reachCalibrated = this[K.reachCal] ?: d.reachCalibrated,
+            debugShowPointer = this[K.debugPointer] ?: d.debugShowPointer,
+            firstRunDone = this[K.firstRun] ?: d.firstRunDone,
+            streamBudgetMpps = this[K.streamBudget] ?: d.streamBudgetMpps,
+            streamCodec = this[K.streamCodec] ?: d.streamCodec,
+            desktopLayoutPreset = this[K.deskLayout] ?: d.desktopLayoutPreset,
         ).clamped()
     }
 

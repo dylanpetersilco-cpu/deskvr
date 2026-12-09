@@ -35,10 +35,14 @@ class ScreenEntity(var state: ScreenState, val content: ScreenContent, val creat
     val focusAnim = AnimValue(1f, GlassTokens.Motion.baseMs)
     /** 0..1 chrome visibility (animated). */
     val chromeAnim = AnimValue(0f, GlassTokens.Motion.baseMs)
+    /** 0..1 hand-hover glow: ~0.6 while an open hand hovers, 1 while held (animated by the scene). */
+    val glowAnim = AnimValue(0f, GlassTokens.Motion.fastMs)
     private var lastStatus: String? = null
 
     val id get() = state.id
-    val rect: WorldRect get() = state.rect
+    /** Metres the screen is lifted toward the viewer while hovered/held (visual only). */
+    val liftM: Float get() = LIFT_M * glowAnim.value
+    val rect: WorldRect get() = state.rect.let { r -> if (liftM <= 0f) r else r.copy(center = r.center + r.normal * liftM) }
 
     /** Spawn animation 0..1 (eased by the renderer). */
     fun spawnProgress(nowMs: Long) = if (createdMs == 0L) 1f else ((nowMs - createdMs) / GlassTokens.Motion.slowMs).coerceIn(0f, 1f)
@@ -97,4 +101,9 @@ class ScreenEntity(var state: ScreenState, val content: ScreenContent, val creat
 
     /** Direction from head to the screen centre. */
     val direction: Vec3 get() = state.pose.direction
+
+    companion object {
+        /** Lift at full glow: a small, felt "pick up". */
+        const val LIFT_M = 0.02f
+    }
 }

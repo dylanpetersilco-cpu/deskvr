@@ -15,6 +15,7 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import com.deskvr.core.interact.TouchEvent
 import org.json.JSONObject
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.atomic.AtomicReference
@@ -157,6 +158,49 @@ class PcMirrorContent(
         ws.send(JSONObject().put("type", type).put("monitor", monitor).put("x", u.toDouble()).put("y", v.toDouble()).toString())
     }
 
+    /** 0 = none, 1 = scrolling (plain drag), 2 = mouse drag (drag after a long press). */
+    private var dragMode = 0
+    private var scrollAnchorV = 0f
+
+    private fun send(type: String, u: Float, v: Float, extra: (JSONObject) -> Unit = {}) {
+        val ws = controlSocket ?: return
+        val o = JSONObject().put("type", type).put("monitor", monitor).put("x", u.toDouble()).put("y", v.toDouble())
+        extra(o)
+        ws.send(o.toString())
+    }
+
+    /**
+     * Pinch gestures as mouse input: click = left click, long press = right click, drag = scroll
+     * wheel (like a touchscreen: drag down to scroll up), long press then drag = left-button drag.
+     * Only sent when control is enabled on the PC (off by default).
+     */
+    override fun touch(ev: TouchEvent) {
+        when (ev) {
+            is TouchEvent.Down -> send("move", ev.at.u, ev.at.v)
+            is TouchEvent.Click -> send("click", ev.at.u, ev.at.v) { it.put("button", "left") }
+            is TouchEvent.LongPress -> send("click", ev.at.u, ev.at.v) { it.put("button", "right") }
+            is TouchEvent.DragStart -> if (ev.afterLongPress) {
+                dragMode = 2; send("down", ev.from.u, ev.from.v)
+            } else {
+                dragMode = 1; scrollAnchorV = ev.from.v
+            }
+            is TouchEvent.DragMove -> when (dragMode) {
+                2 -> send("move", ev.at.u, ev.at.v)
+                1 -> {
+                    val ticks = ((ev.at.v - scrollAnchorV) * SCROLL_TICKS_PER_SCREEN).toInt()
+                    if (ticks != 0) {
+                        controlSocket?.send(JSONObject().put("type", "scroll").put("dy", ticks).toString())
+                        scrollAnchorV += ticks / SCROLL_TICKS_PER_SCREEN
+                    }
+                }
+                else -> Unit
+            }
+            is TouchEvent.DragEnd -> { if (dragMode == 2) send("up", ev.at.u, ev.at.v); dragMode = 0 }
+            TouchEvent.Cancel -> { if (dragMode == 2) controlSocket?.send(JSONObject().put("type", "release").toString()); dragMode = 0 }
+            is TouchEvent.LongPressEnd -> Unit
+        }
+    }
+
     override fun key(event: KeyEvent) {
         val ws = controlSocket ?: return
         if (event.action != KeyEvent.ACTION_DOWN) return
@@ -191,5 +235,9 @@ class PcMirrorContent(
 
     private fun sleep(ms: Long) { try { Thread.sleep(ms) } catch (_: InterruptedException) {} }
 
-    companion object { private const val TAG = "DeskVR-PcMirror" }
+    companion object {
+        private const val TAG = "DeskVR-PcMirror"
+        /** Wheel notches for dragging across the whole screen height. */
+        private const val SCROLL_TICKS_PER_SCREEN = 14f
+    }
 }

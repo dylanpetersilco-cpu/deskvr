@@ -2,6 +2,8 @@ package com.deskvr.gl
 
 import android.opengl.GLES11Ext
 import android.opengl.GLES30
+import com.deskvr.core.hand.HandMaskShape
+import com.deskvr.core.interact.PassthroughGeometry
 import com.deskvr.core.math.Vec3
 import com.deskvr.core.screens.WorldRect
 import java.nio.FloatBuffer
@@ -111,6 +113,59 @@ class Draw(val shaders: Shaders) {
         drawColor(GLES30.GL_TRIANGLE_FAN, segs + 2, color, mvp)
     }
 
+    private val maskSeg = FloatArray(16 * 4)
+    private val maskRad = FloatArray(16)
+    private val maskPoly = FloatArray(8 * 2)
+
+    /**
+     * Real-hands cutout: redraws the camera image only inside [mask], over a rectangle of the
+     * head-locked passthrough plane [geom] that just covers the hand. [tint] (rgb + mix amount)
+     * is for the debug view.
+     */
+    fun handMask(
+        mask: HandMaskShape, geom: PassthroughGeometry, aspect: Float, texture: Int, texMatrix: FloatArray,
+        alpha: Float, mvp: FloatArray, tint: FloatArray? = null,
+    ) {
+        val b = mask.bounds()
+        val x0 = (b[0] / aspect).coerceIn(0f, 1f); val x1 = (b[2] / aspect).coerceIn(0f, 1f)
+        val v0 = b[1].coerceIn(0f, 1f); val v1 = b[3].coerceIn(0f, 1f)
+        if (x1 <= x0 || v1 <= v0) return
+        buf.clear()
+        for ((x, v) in listOf(x0 to v0, x1 to v0, x0 to v1, x1 to v1)) {
+            val p = geom.pointFor(x, 1f - v)
+            buf.put(p.x).put(p.y).put(p.z).put(x).put(v)
+        }
+        val n = minOf(mask.capsuleCount, 16)
+        for (i in 0 until n) {
+            val o = i * 5
+            maskSeg[i * 4] = mask.capsules[o]; maskSeg[i * 4 + 1] = mask.capsules[o + 1]
+            maskSeg[i * 4 + 2] = mask.capsules[o + 2]; maskSeg[i * 4 + 3] = mask.capsules[o + 3]
+            maskRad[i] = mask.capsules[o + 4]
+        }
+        val pn = minOf(mask.palmCount, 8)
+        for (i in 0 until pn * 2) maskPoly[i] = mask.palm[i]
+        val p = shaders.handMask
+        GLES30.glUseProgram(p.id)
+        GLES30.glUniformMatrix4fv(p.uMvp, 1, false, mvp, 0)
+        GLES30.glUniformMatrix4fv(p.uTexMatrix, 1, false, texMatrix, 0)
+        GLES30.glUniform1f(p.uAspect, aspect)
+        GLES30.glUniform4fv(p.uSeg, 16, maskSeg, 0)
+        GLES30.glUniform1fv(p.uRad, 16, maskRad, 0)
+        GLES30.glUniform1i(p.uSegN, n)
+        GLES30.glUniform2fv(p.uPoly, 8, maskPoly, 0)
+        GLES30.glUniform1i(p.uPolyN, pn)
+        GLES30.glUniform1f(p.uFeather, mask.feather.coerceAtLeast(1e-4f))
+        GLES30.glUniform1f(p.uAlpha, alpha)
+        val t = tint ?: NO_TINT
+        GLES30.glUniform4f(p.uTint, t[0], t[1], t[2], t[3])
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, texture)
+        GLES30.glUniform1i(p.uTex, 0)
+        bindPosUv(p.aPos, p.aUv)
+        GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
+        unbind(p.aPos, p.aUv)
+    }
+
     /** Full-viewport quad with the distortion program. */
     fun distortionPass(eyeTexture: Int, lensCenterU: Float, k1: Float, k2: Float, aspectHOverW: Float) {
         val p = shaders.distortion
@@ -178,6 +233,7 @@ class Draw(val shaders: Shaders) {
 
     companion object {
         val WHITE = floatArrayOf(1f, 1f, 1f, 1f)
+        private val NO_TINT = floatArrayOf(0f, 0f, 0f, 0f)
         fun rgba(c: Long): FloatArray = floatArrayOf(
             ((c shr 24) and 0xFF) / 255f, ((c shr 16) and 0xFF) / 255f, ((c shr 8) and 0xFF) / 255f, (c and 0xFF) / 255f)
     }

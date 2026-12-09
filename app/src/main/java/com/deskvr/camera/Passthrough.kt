@@ -31,6 +31,9 @@ class Passthrough {
     /** Increments on every new camera frame (GL thread); lets the glass blur skip unchanged frames. */
     var frameSerial = 0L
         private set
+    /** Sensor timestamp of the frame on screen (same clock as the hand tracker's capture times). */
+    var frameTimestampNs = 0L
+        private set
 
     /** GL thread. */
     fun initGl() {
@@ -64,6 +67,7 @@ class Passthrough {
         try {
             st.updateTexImage()
             st.getTransformMatrix(stMatrix)
+            frameTimestampNs = st.timestamp
             Matrix.multiplyMM(texMatrix, 0, stMatrix, 0, rotationUv(rotationDegrees), 0)
             hasFrame = true
             frameSerial++

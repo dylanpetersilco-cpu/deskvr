@@ -8,18 +8,32 @@ import android.util.Log
 import android.view.KeyEvent
 import com.deskvr.content.GeckoContent
 import com.deskvr.content.PcMirrorContent
-import com.deskvr.content.PointerAction
 import com.deskvr.content.ScreenContent
 import com.deskvr.content.TestPatternContent
 import com.deskvr.camera.CameraDescription
 import com.deskvr.camera.Passthrough
 import com.deskvr.core.config.DeskVrSettings
 import com.deskvr.core.hand.Hand
-import com.deskvr.core.hand.HandGeometry
 import com.deskvr.core.hand.HandProjector
-import com.deskvr.core.hand.LM
-import com.deskvr.core.hand.PinchEvent
-import com.deskvr.core.hand.PointerRay
+import com.deskvr.core.hand.HandGesture
+import com.deskvr.core.hand.HandMaskBuilder
+import com.deskvr.core.hand.HandShapes
+import com.deskvr.core.config.HandLook
+import com.deskvr.core.interact.CalibrationController
+import com.deskvr.core.interact.GrabEvent
+import com.deskvr.core.interact.GrabMode
+import com.deskvr.core.interact.GrabTarget
+import com.deskvr.core.interact.HandInput
+import com.deskvr.core.interact.PassthroughGeometry
+import com.deskvr.core.interact.PinchTouch
+import com.deskvr.core.interact.TouchCalibration
+import com.deskvr.core.interact.TouchEvent
+import com.deskvr.core.interact.TouchPoint
+import com.deskvr.core.interact.TouchRay
+import com.deskvr.core.interact.WindowAccess
+import com.deskvr.core.interact.WindowPart
+import com.deskvr.core.render.RenderLayer
+import com.deskvr.core.render.RenderPlan
 import com.deskvr.core.hand.WebPoseEvent
 import com.deskvr.core.input.KeyOutput
 import com.deskvr.core.input.KeyType
@@ -39,7 +53,6 @@ import com.deskvr.core.screens.LayoutCodec
 import com.deskvr.core.screens.LayoutEngine
 import com.deskvr.core.screens.ScreenKind
 import com.deskvr.core.screens.ScreenLimits
-import com.deskvr.core.screens.ScreenManipulator
 import com.deskvr.core.screens.ScreenPose
 import com.deskvr.core.screens.ScreenSize
 import com.deskvr.core.screens.ScreenState
@@ -57,7 +70,6 @@ import com.deskvr.net.PcApi
 import com.deskvr.net.PcInfo
 import com.deskvr.screens.ChromeHit
 import com.deskvr.screens.ScreenEntity
-import com.deskvr.core.config.HandStyle
 import com.deskvr.core.ui.CubicBezier
 import com.deskvr.core.ui.GlassTokens
 import com.deskvr.core.ui.WordSuggestions
@@ -69,7 +81,10 @@ import com.deskvr.ui.glass.HudCard
 import com.deskvr.ui.glass.KeyboardPanel
 import com.deskvr.ui.glass.LayoutsPanel
 import com.deskvr.ui.glass.MenuGlass
-import com.deskvr.ui.glass.PointerGlass
+import com.deskvr.ui.glass.CalibrationGlass
+import com.deskvr.ui.glass.HandVisual
+import com.deskvr.ui.glass.HandsGlass
+import com.deskvr.ui.glass.Ripple
 import com.deskvr.ui.glass.QuickSettingsPanel
 import com.deskvr.ui.glass.SystemStatus
 import com.deskvr.ui.glass.ToastStack
@@ -157,6 +172,13 @@ class VrScene(
     private var slowFrames = 0
 
     private val hands = mapOf(Hand.LEFT to HandRuntime(Hand.LEFT, initialSettings.gestures), Hand.RIGHT to HandRuntime(Hand.RIGHT, initialSettings.gestures))
+    private val grabs = WindowGrabController(initialSettings.gestures)
+    private val ripples = ArrayList<Ripple>()
+    private var lastGrabHintMs = 0L
+    private val calib = CalibrationController()
+    private var plan: List<RenderLayer> = RenderPlan.layers(initialSettings)
+    /** Flat debug view: tints the hand mask so its shape and the grab state are visible. */
+    @Volatile var debugMask = false
     private var lastHandFrame: HandFrame? = null
     private val glTasks = ConcurrentLinkedQueue<() -> Unit>()
 
@@ -264,17 +286,16 @@ class VrScene(
 
         passthrough.update()
         processHandFrame(nowMs)
-        for (h in hands.values) {
-            h.interpolate(nowMs)
-            if (h.present) h.updateRay(PointerRay.shoulderPoint(h.hand, headYaw, settings.shoulderOffsetX, settings.shoulderOffsetY), nowMs)
-        }
+        updateHandsForDisplay()
         // Menu follows the hand holding the pose.
         val owner = menu.ownerHand?.let { hands[it] }
         if (menu.state == WebMenuController.State.FOLLOWING && owner != null) owner.palmCenter()?.let { menu.follow(it, headYaw, dt) }
+        updateGrabs(nowMs, dt)
         for (h in hands.values) interact(h, nowMs)
         for (s in screens) {
-            if (hands.values.none { (it.hit?.target as? Target.ScreenPart)?.entity === s }) s.hoveredButton = null
+            if (hands.values.none { (it.hoverTarget as? Target.ScreenPart)?.entity === s }) s.hoveredButton = null
         }
+        ripples.removeAll { nowMs - it.startMs > HandsGlass.RIPPLE_MS }
         menu.tick(nowMs, dt)
 
         val fovHalf = Math.toRadians(settings.fovDeg / 2.0).toFloat()
@@ -305,46 +326,109 @@ class VrScene(
             if (firstFrame || projector == null || projector!!.intrinsics.width != frame.width) rebuildProjector()
             val proj = projector
             val cfg = settings.gestures
+            val captureMs = frame.captureNs / 1_000_000L
             for (lm in frame.hands) {
                 val h = hands.getValue(lm.hand)
-                h.present = true; h.lastSeenMs = nowMs; h.landmarks = lm
-                if (proj != null) {
-                    val q = head.history.at(frame.captureNs) ?: headQ
-                    h.pushWorld(proj.landmarksInWorld(lm, q), nowMs)
-                }
-                // Pinch
-                h.pinchRatio = HandGeometry.pinchRatio(lm)
-                when (h.pinch.update(h.pinchRatio, nowMs)) {
-                    PinchEvent.PRESSED -> { h.freezeRay(nowMs); onPinch(h, true, nowMs) }
-                    PinchEvent.RELEASED -> { h.freezeRay(nowMs); onPinch(h, false, nowMs) }
-                    PinchEvent.NONE -> Unit
-                }
-                // Web pose
-                val fingers = HandGeometry.fingers(lm, cfg)
-                h.isWebPose = HandGeometry.isWebPose(fingers)
-                val suppressed = h.pinch.isPinched || h.grab != null
-                when (h.web.update(h.isWebPose, suppressed, nowMs)) {
+                h.present = true; h.lastSeenMs = nowMs
+                h.pushLandmarks(lm, captureMs)
+                if (proj != null) h.depth.update(proj.palmDepth(lm), frame.captureNs / 1e9)
+                h.reach = h.depth.reach()
+                val shape = HandShapes.measure(lm, cfg)
+                h.shape = shape
+                h.gesture = h.classifier.update(shape, nowMs)
+                onGestureChanged(h, nowMs)
+                // Web pose (menu). Never while touching or holding a window.
+                val suppressed = h.touch.active || grabs.held(h.hand) != null
+                when (h.web.update(h.gesture == HandGesture.WEB, suppressed, nowMs)) {
                     WebPoseEvent.TRIGGERED -> onWebPose(h, nowMs)
                     WebPoseEvent.RELEASED -> if (menu.ownerHand == h.hand) menu.lock(nowMs)
                     WebPoseEvent.NONE -> Unit
                 }
-                // Open palm toward the camera -> recenter
-                val palmOpen = HandGeometry.isOpenPalm(fingers) && HandGeometry.palmFacesCamera(lm) && !h.pinch.isPinched && h.grab == null
+                // Open palm toward the camera, held -> recenter.
+                val palmOpen = h.gesture == HandGesture.PALM && grabs.held(h.hand) == null && !h.touch.active
                 h.palmProgress = h.palmHold.update(palmOpen, nowMs)
                 if (h.palmHold.consumeFired(h.palmProgress)) recenter(nowMs)
             }
         }
         // Lost hands
         for (h in hands.values) {
-            if (h.present && nowMs - h.lastSeenMs > 200) {
+            if (h.present && nowMs - h.lastSeenMs > HAND_LOST_MS) {
                 h.present = false
-                if (h.pinch.handLost() == PinchEvent.RELEASED) onPinch(h, false, nowMs)
-                cancelGrab(h)
+                endTouch(h, nowMs, cancelled = true)
                 if (h.web.handLost(nowMs) == WebPoseEvent.RELEASED && menu.ownerHand == h.hand) menu.lock(nowMs)
                 h.palmProgress = h.palmHold.update(false, nowMs)
                 h.clearTracking()
             }
         }
+        if (calib.active) {
+            calib.onFrame(hands.values.firstOrNull { it.present }?.depth?.depthM ?: Float.NaN, nowMs)
+            if (calib.step == CalibrationController.Step.DONE) finishCalibration(nowMs)
+        }
+        // While a hand holds something its identity is locked, so a left/right swap never moves the grab.
+        handTracker.lockedHands = hands.values.filter { it.touch.active || grabs.held(it.hand) != null }.map { it.hand }.toSet()
+    }
+
+    /** Pinch starts/ends follow the debounced gesture. A fist always wins: it cancels a pinch. */
+    private fun onGestureChanged(h: HandRuntime, nowMs: Long) {
+        val pinching = h.gesture == HandGesture.PINCH
+        if (pinching && !h.wasPinching) beginTouch(h, nowMs)
+        else if (!pinching && h.wasPinching) endTouch(h, nowMs, cancelled = h.gesture == HandGesture.FIST)
+        h.wasPinching = pinching
+    }
+
+    /** Camera time (ms) of the passthrough frame on screen; hands are predicted to it. */
+    private fun shownCameraMs(): Long {
+        val nowRt = SystemClock.elapsedRealtimeNanos()
+        val ts = passthrough.frameTimestampNs
+        val t = if (passthrough.hasFrame && abs(nowRt - ts) < 500_000_000L) ts else nowRt - 40_000_000L
+        return t / 1_000_000L
+    }
+
+    private fun passGeometry(): PassthroughGeometry {
+        val pr = FloatArray(4).also { computePassRect(it) }
+        return PassthroughGeometry(pr[0], pr[1], pr[2], pr[3], 20f)
+    }
+
+    /** Per render frame: predicted landmarks, touch rays, mask and world points for each hand. */
+    private fun updateHandsForDisplay() {
+        val geom = passGeometry()
+        val cal = TouchCalibration(settings.touchCalOffsetX, settings.touchCalOffsetY, settings.touchCalScale)
+        val shownMs = shownCameraMs()
+        val look = settings.handLook
+        val aspect = passthrough.uprightAspect
+        for (h in hands.values) {
+            if (!h.present) { h.touchRay = null; h.palmRay = null; h.mask = null; h.world = null; h.shown = null; continue }
+            val shown = h.predictedAt(shownMs) ?: continue
+            h.shown = shown
+            val aim = h.predictedAt(shownMs + settings.gestures.predictionMs.toLong()) ?: shown
+            val (tx, ty) = HandRuntime.pinchPoint(aim)
+            h.rawPinch = tx to ty
+            h.touchRay = TouchRay.build(tx, ty, geom, cal, headQ)
+            val (px, py) = HandRuntime.palmPoint(aim)
+            h.palmRay = TouchRay.build(px, py, geom, cal, headQ)
+            h.world = projector?.landmarksInWorld(shown, headQ)
+            h.mask = if (look == HandLook.REAL || look == HandLook.BOTH || debugMask)
+                HandMaskBuilder.build(shown, aspect, settings.handMaskSize, settings.handMaskSoftness) else null
+        }
+    }
+
+    /** Thread-safe: starts the ~15 s reach calibration (from Settings or the first-run guide). */
+    fun startCalibration() = post {
+        calib.start(SystemClock.uptimeMillis())
+        feedback.panelOpened()
+    }
+
+    private fun finishCalibration(nowMs: Long) {
+        val g = settings.gestures
+        val r = calib.result(g.reachNearM, g.reachFarM)
+        calib.cancel()
+        updateSettings(settings.copy(
+            touchCalOffsetX = r.touch.offsetX, touchCalOffsetY = r.touch.offsetY, touchCalScale = r.touch.scale,
+            reachCalibrated = true, gestures = g.copy(reachNearM = r.reachNearM, reachFarM = r.reachFarM),
+        ), persist = true)
+        Log.i(TAG, "Calibration: $r")
+        feedback.recentered()
+        showMessage("Calibration saved. Touch should line up with your fingertip now.", nowMs, icon = "check")
     }
 
     private fun onWebPose(h: HandRuntime, nowMs: Long) {
@@ -363,8 +447,8 @@ class VrScene(
     /** The hand may pick menu items if it isn't the one currently holding the web pose. */
     private fun canPickMenu(h: HandRuntime) = menu.isOpen && !(h.web.isActive && menu.ownerHand == h.hand)
 
-    private fun findHit(h: HandRuntime, ray: Ray, nowMs: Long): Hit? {
-        if (canPickMenu(h)) {
+    private fun findHit(h: HandRuntime?, ray: Ray, nowMs: Long): Hit? {
+        if (h != null && canPickMenu(h)) {
             val i = menu.hitTest(ray)
             if (i >= 0) return Hit(Target.MenuButton(i), menu.buttonCenter(i).distanceTo(ray.origin), menu.buttonCenter(i))
         }
@@ -388,14 +472,84 @@ class VrScene(
         return best
     }
 
+    /** A ray turned by a small angle (degrees) from [ray], for the forgiving hover probes. */
+    private fun offsetRay(ray: Ray, dxDeg: Float, dyDeg: Float): Ray {
+        if (dxDeg == 0f && dyDeg == 0f) return ray
+        val d = ray.direction
+        val right = d.cross(Vec3.UP).let { if (it.length() < 1e-4f) Vec3.RIGHT else it.normalized() }
+        val up = right.cross(d).normalized()
+        val k = (Math.PI / 180.0).toFloat()
+        return Ray(ray.origin, (d + right * tan(dxDeg * k) + up * tan(dyDeg * k)).normalized())
+    }
+
+    /** Window part under the open palm, or null (panels in front block it). */
+    private fun grabTargetAt(ray: Ray, nowMs: Long): GrabTarget? {
+        val hit = findHit(null, ray, nowMs) ?: return null
+        val sp = hit.target as? Target.ScreenPart ?: return null
+        val part = when (val p = sp.part) { is ChromeHit.Corner -> WindowPart.Corner(p.index); else -> WindowPart.Body }
+        return GrabTarget(sp.entity.id, part)
+    }
+
+    private val windowAccess = object : WindowAccess {
+        override fun state(id: Int): ScreenState? = screens.firstOrNull { it.id == id }?.state
+        override fun setPose(id: Int, pose: ScreenPose) {
+            screens.firstOrNull { it.id == id }?.let { it.state = it.state.copy(pose = pose); layoutDirty = true }
+        }
+        override fun setSize(id: Int, size: ScreenSize) {
+            screens.firstOrNull { it.id == id }?.let { it.state = it.state.copy(size = size); layoutDirty = true }
+        }
+    }
+
+    /** Window grabbing for both hands (fist = move, fist on a corner = resize, two fists = scale). */
+    private fun updateGrabs(nowMs: Long, dt: Float) {
+        val cfg = settings.gestures
+        val inputs = HashMap<Hand, HandInput>()
+        for (h in hands.values) {
+            val ray = h.palmRay
+            val canHover = h.present && ray != null && h.gesture == HandGesture.OPEN && !h.touch.active &&
+                h.reach >= cfg.hoverMinReach && !(h.web.isActive)
+            val over = if (canHover) h.grabHover.update(nowMs) { dx, dy -> grabTargetAt(offsetRay(ray!!, dx, dy), nowMs) }
+                else { h.grabHover.reset(); null }
+            inputs[h.hand] = HandInput(h.present, h.gesture, over, ray?.direction, h.reach)
+        }
+        grabs.update(inputs, windowAccess, dt, nowMs)
+        for ((hand, ev) in grabs.events) {
+            when (ev) {
+                is GrabEvent.Started -> {
+                    screens.firstOrNull { it.id == ev.target.windowId }?.let { focus(it) }
+                    feedback.grab()
+                    if (ev.mode == GrabMode.RESIZE) Log.d(TAG, "${hand.name} resizes ${ev.target.windowId}")
+                }
+                is GrabEvent.Ended -> {
+                    feedback.release()
+                    screens.firstOrNull { it.id == ev.windowId }?.let { applyResolutionAfterResize(it) }
+                }
+            }
+        }
+        // Hover glow + lift: ~0.6 while an open hand is over a window, 1 while it is held.
+        for (s in screens) {
+            val held = grabs.isHeld(s.id)
+            val hovered = Hand.entries.any { grabs.hovered(it)?.windowId == s.id }
+            s.glowAnim.set(if (!settings.hoverGlow) 0f else if (held) 1f else if (hovered) 0.6f else 0f)
+            s.glowAnim.step(dt * 1000f, settings.reduceMotion)
+            if (held || hovered) s.lastHoverMs = nowMs
+        }
+    }
+
+    /** Fingertip hover (with snapping/hysteresis) and per-frame pinch moves. */
     private fun interact(h: HandRuntime, nowMs: Long) {
-        val ray = h.ray
-        if (!h.present || ray == null) { h.hit = null; return }
-        val hit = findHit(h, ray, nowMs)
-        h.hit = hit
-        // Hover feedback
+        val ray = h.touchRay
+        if (!h.present || ray == null) { h.hoverTarget = null; return }
+        val cfg = settings.gestures
+        val touching = h.touching
+        val tgt: Target? = when {
+            touching != null -> touching.target
+            grabs.held(h.hand) != null || h.gesture == HandGesture.FIST -> { h.hover.reset(); null }
+            h.reach < cfg.hoverMinReach && !canPickMenu(h) -> { h.hover.reset(); null }
+            else -> h.hover.update(nowMs) { dx, dy -> findHit(h, offsetRay(ray, dx, dy), nowMs)?.target }
+        }
+        h.hoverTarget = tgt
         if (canPickMenu(h)) menu.updateHover(ray, nowMs)
-        val tgt = hit?.target
         for (p in panels) {
             val id = when {
                 tgt is Target.PanelButtonT && tgt.panel === p -> tgt.id
@@ -414,63 +568,25 @@ class VrScene(
                 is ChromeHit.Content -> null
             }
         }
-        // A soft tick when the hand moves onto a new control.
+        // A soft tick when the fingertip moves onto a new control.
         val hoverId = when (tgt) {
             is Target.PanelButtonT -> tgt.id; is Target.PanelSliderT -> tgt.slider.id
             is Target.KeyT -> KeyboardPanel.keyId(tgt.key.row, tgt.key.x); is Target.MenuButton -> "menu${tgt.index}"
             is Target.ScreenPart -> (tgt.part as? ChromeHit.TopButton)?.id?.let { "scr${tgt.entity.id}.$it" }
             else -> null
         }
-        if (hoverId != hoverIds[h.hand]) { hoverIds[h.hand] = hoverId; if (hoverId != null && h.grab == null) feedback.hover() }
-        // Active grabs
-        when (val g = h.grab) {
-            is Grab.Content -> {
-                val plane = WorldRect(g.entity.rect.center, g.entity.rect.right, g.entity.rect.up, 1e3f, 1e3f, g.entity.rect.curveRadius)
-                val r = plane.intersect(ray)
-                if (r != null) {
-                    val u = (r.localX / (2f * g.entity.rect.halfWidth) + 0.5f)
-                    val v = (0.5f - r.localY / (2f * g.entity.rect.halfHeight))
-                    if (abs(u - g.u) > 0.0005f || abs(v - g.v) > 0.0005f) {
-                        g.u = u; g.v = v
-                        g.entity.content.pointer(PointerAction.MOVE, u, v)
-                    }
-                }
-            }
-            is Grab.Move -> {
-                val pose = ScreenManipulator.drag(g.startPose, g.startDir, g.startHandDist, ray.direction, h.handDistance(), settings.gestures.depthDragGain)
-                g.entity.state = g.entity.state.copy(pose = pose)
-                layoutDirty = true
-            }
-            is Grab.Resize -> {
-                val other = hands.getValue(h.hand.other())
-                val lock = !(other.present && other.pinch.isPinched && other.grab !is Grab.Content)
-                ScreenManipulator.resizeFromCorner(g.entity.state, ray, lock)?.let { size ->
-                    g.entity.state = g.entity.state.copy(size = size)
-                }
-                layoutDirty = true
-            }
-            is Grab.Scale -> if (g.leader) {
-                val a = hands.getValue(Hand.LEFT).world?.get(LM.INDEX_TIP)
-                val b = hands.getValue(Hand.RIGHT).world?.get(LM.INDEX_TIP)
-                if (a != null && b != null) {
-                    val size = ScreenManipulator.twoHandScale(g.startSize, g.startHandsDist, a.distanceTo(b))
-                    g.entity.state = g.entity.state.copy(size = size)
-                    layoutDirty = true
-                }
-            }
-            is Grab.Slider -> {
-                val r = g.panel.rect.copy(halfWidth = 1e3f, halfHeight = 1e3f).intersect(ray)
-                if (r != null) {
-                    val u = r.localX / g.panel.widthM + 0.5f
-                    setSlider(g.slider.id, g.slider.valueAt(u), persist = false)
-                }
-            }
-            Grab.Press, null -> Unit
+        if (hoverId != hoverIds[h.hand]) { hoverIds[h.hand] = hoverId; if (hoverId != null && touching == null) feedback.hover() }
+
+        if (touching != null && h.touch.active) {
+            val uv = touchUv(touching.target, ray) ?: return
+            touching.u = uv.first; touching.v = uv.second
+            val ev = h.touch.move(TouchPoint(uv.first, uv.second), ray.direction, nowMs) ?: return
+            dispatchTouch(h, touching, ev, nowMs)
         }
     }
 
     private fun otherHandHovers(h: HandRuntime, p: Panel): Target? {
-        val t = hands.getValue(h.hand.other()).hit?.target ?: return null
+        val t = hands.getValue(h.hand.other()).hoverTarget ?: return null
         return when (t) {
             is Target.PanelButtonT -> if (t.panel === p) t else null
             is Target.PanelSliderT -> if (t.panel === p) t else null
@@ -479,75 +595,111 @@ class VrScene(
         }
     }
 
-    private fun onPinch(h: HandRuntime, pressed: Boolean, nowMs: Long) {
-        if (!pressed) { endGrab(h, nowMs); return }
-        val hit = h.hit
-        // Menu: pick, or pinch on empty space closes it.
-        if (canPickMenu(h)) {
-            val t = hit?.target
-            if (t is Target.MenuButton) { selectMenuItem(t.index, nowMs); h.grab = Grab.Press; return }
-            if (hit == null) { menu.close(); h.grab = Grab.Press; return }
+    /** Where [ray] meets the target's surface (extended beyond its edges), as 0..1 coordinates. */
+    private fun touchUv(t: Target, ray: Ray): Pair<Float, Float>? = when (t) {
+        is Target.ScreenPart -> {
+            val r0 = t.entity.rect
+            val plane = WorldRect(r0.center, r0.right, r0.up, 1e3f, 1e3f, r0.curveRadius)
+            plane.intersect(ray)?.let { r ->
+                (r.localX / (2f * r0.halfWidth) + 0.5f) to (0.5f - r.localY / (2f * r0.halfHeight))
+            }
         }
-        when (val t = hit?.target) {
-            is Target.MenuButton -> { selectMenuItem(t.index, nowMs); h.grab = Grab.Press }
-            is Target.PanelButtonT -> { feedback.click(); t.panel.pressed = t.id; onPanelButton(t.panel, t.id, nowMs); h.grab = Grab.Press }
-            is Target.PanelSliderT -> { t.panel.pressed = t.slider.id; h.grab = Grab.Slider(t.panel, t.slider) }
-            is Target.KeyT -> { feedback.click(); keyboardPanel.pressed = KeyboardPanel.keyId(t.key.row, t.key.x); onKeyboardKey(t.key, nowMs); h.grab = Grab.Press }
-            is Target.PanelBackground -> h.grab = Grab.Press
-            is Target.ScreenPart -> onScreenPinch(h, t.entity, t.part, nowMs)
-            null -> h.grab = Grab.Press
+        is Target.PanelSliderT -> t.panel.rect.copy(halfWidth = 1e3f, halfHeight = 1e3f).intersect(ray)?.let { r ->
+            (r.localX / t.panel.widthM + 0.5f) to 0.5f
         }
+        else -> 0.5f to 0.5f
     }
 
-    private fun onScreenPinch(h: HandRuntime, e: ScreenEntity, part: ChromeHit, nowMs: Long) {
-        when (part) {
-            is ChromeHit.Content -> {
-                focus(e)
-                val other = hands.getValue(h.hand.other())
-                val og = other.grab
-                if (og is Grab.Content && og.entity === e) {
-                    // Two-handed pinch on the same screen: scale it.
-                    e.content.pointer(PointerAction.CANCEL, og.u, og.v)
-                    val a = other.world?.get(LM.INDEX_TIP); val b = h.world?.get(LM.INDEX_TIP)
-                    val dist = if (a != null && b != null) a.distanceTo(b) else 0.3f
-                    other.grab = Grab.Scale(e, e.state.size, dist, leader = true)
-                    h.grab = Grab.Scale(e, e.state.size, dist, leader = false)
-                } else {
-                    e.content.pointer(PointerAction.DOWN, part.hit.u, part.hit.v)
-                    h.grab = Grab.Content(e, part.hit.u, part.hit.v)
+    private fun touchPoint(t: Target, ray: Ray, nowMs: Long): Vec3? = when (t) {
+        is Target.ScreenPart -> t.entity.rect.copy(halfWidth = 1e3f, halfHeight = 1e3f).intersect(ray)?.point
+        is Target.MenuButton -> menu.buttonCenter(t.index)
+        else -> findHit(null, ray, nowMs)?.point
+    }
+
+    private fun normalOf(t: Target, at: Vec3): Vec3 = when (t) {
+        is Target.ScreenPart -> t.entity.rect.normal
+        is Target.PanelButtonT -> t.panel.rect.normal
+        is Target.PanelSliderT -> t.panel.rect.normal
+        is Target.KeyT -> keyboardPanel.rect.normal
+        else -> (-at).normalized()
+    }
+
+    private fun beginTouch(h: HandRuntime, nowMs: Long) {
+        val ray = h.touchRay ?: return
+        if (calib.active) {
+            val raw = h.rawPinch ?: return
+            if (calib.onPinch(raw.first, raw.second, nowMs)) { feedback.click(); ripples += Ripple(ray.at(0.6f), -ray.direction, nowMs, strong = true) }
+            return
+        }
+        val t = h.hoverTarget
+        if (t == null) {
+            // Pinch on empty space closes the menu.
+            if (canPickMenu(h)) { menu.close(); feedback.panelClosed() }
+            return
+        }
+        val (u, v) = touchUv(t, ray) ?: (0.5f to 0.5f)
+        val point = touchPoint(t, ray, nowMs) ?: ray.at(1f)
+        val touching = Touching(t, u.coerceIn(0f, 1f), v.coerceIn(0f, 1f), point)
+        h.touching = touching
+        ripples += Ripple(point, normalOf(t, point), nowMs, strong = false)
+        val ev = h.touch.press(TouchPoint(touching.u, touching.v), ray.direction, nowMs)
+        dispatchTouch(h, touching, ev, nowMs)
+    }
+
+    private fun endTouch(h: HandRuntime, nowMs: Long, cancelled: Boolean) {
+        val touching = h.touching ?: return
+        h.touching = null
+        val ray = h.touchRay
+        val wasDragging = h.touch.state == PinchTouch.State.DRAGGING
+        // UI controls fire like real buttons: on release, unless the finger was dragged off.
+        val stillOver = ray != null && findHit(h, ray, nowMs)?.target == touching.target
+        val ev = if (cancelled) h.touch.cancel() else h.touch.release(TouchPoint(touching.u, touching.v), nowMs)
+        if (ev != null) dispatchTouch(h, touching, ev, nowMs, released = !cancelled, uiFires = !cancelled && (!wasDragging || stillOver))
+        if (hands.values.none { it.touching != null }) panels.forEach { it.pressed = null }
+    }
+
+    /**
+     * Pinch events to whatever was touched. Content gets real touch semantics (click / long press /
+     * drag); UI controls press on pinch and act on release.
+     */
+    private fun dispatchTouch(h: HandRuntime, t: Touching, ev: TouchEvent, nowMs: Long, released: Boolean = false, uiFires: Boolean = false) {
+        when (val tg = t.target) {
+            is Target.MenuButton -> if (released && uiFires) selectMenuItem(tg.index, nowMs)
+            is Target.PanelButtonT -> when {
+                ev is TouchEvent.Down -> { tg.panel.pressed = tg.id; feedback.touch() }
+                released && uiFires -> { feedback.click(); onPanelButton(tg.panel, tg.id, nowMs) }
+            }
+            is Target.KeyT -> when {
+                ev is TouchEvent.Down -> { keyboardPanel.pressed = KeyboardPanel.keyId(tg.key.row, tg.key.x); feedback.touch() }
+                released && uiFires -> { feedback.click(); onKeyboardKey(tg.key, nowMs) }
+            }
+            is Target.PanelSliderT -> when (ev) {
+                is TouchEvent.Down -> { tg.panel.pressed = tg.slider.id; setSlider(tg.slider.id, tg.slider.valueAt(t.u), persist = false) }
+                is TouchEvent.DragStart, is TouchEvent.DragMove, is TouchEvent.LongPress -> setSlider(tg.slider.id, tg.slider.valueAt(t.u), persist = false)
+                else -> setSlider(tg.slider.id, quick.values[tg.slider.id] ?: tg.slider.valueAt(t.u), persist = true)
+            }
+            is Target.ScreenPart -> {
+                val e = tg.entity
+                when (val part = tg.part) {
+                    is ChromeHit.Content -> {
+                        focus(e)
+                        e.content.touch(ev)
+                        when (ev) {
+                            is TouchEvent.Down -> feedback.touch()
+                            is TouchEvent.Click -> { feedback.click(); ripples += Ripple(t.point, e.rect.normal, nowMs, strong = true) }
+                            is TouchEvent.LongPress -> feedback.click()
+                            else -> Unit
+                        }
+                    }
+                    is ChromeHit.TopButton -> if (released && uiFires) { feedback.click(); onScreenButton(e, part.id, nowMs) }
+                    is ChromeHit.Handle, is ChromeHit.Corner -> if (ev is TouchEvent.Down && nowMs - lastGrabHintMs > 6000) {
+                        lastGrabHintMs = nowMs
+                        showMessage("Make a fist over the window to move it (or on a corner to resize).", nowMs, icon = "move")
+                    }
                 }
             }
-            is ChromeHit.Handle -> {
-                focus(e)
-                h.grab = Grab.Move(e, e.state.pose, h.ray?.direction ?: e.direction, h.handDistance())
-            }
-            is ChromeHit.Corner -> { focus(e); h.grab = Grab.Resize(e, e.state.size) }
-            is ChromeHit.TopButton -> { feedback.click(); onScreenButton(e, part.id, nowMs); h.grab = Grab.Press }
+            is Target.PanelBackground -> Unit
         }
-    }
-
-    private fun endGrab(h: HandRuntime, nowMs: Long) {
-        when (val g = h.grab) {
-            is Grab.Content -> g.entity.content.pointer(PointerAction.UP, g.u, g.v)
-            is Grab.Resize -> applyResolutionAfterResize(g.entity)
-            is Grab.Scale -> {
-                applyResolutionAfterResize(g.entity)
-                // The partner hand stops scaling too.
-                val other = hands.getValue(h.hand.other())
-                if (other.grab is Grab.Scale) other.grab = Grab.Press
-            }
-            is Grab.Slider -> setSlider(g.slider.id, quick.values[g.slider.id] ?: 0f, persist = true)
-            is Grab.Move -> layoutDirty = true
-            Grab.Press, null -> Unit
-        }
-        h.grab = null
-        if (hands.values.none { it.grab != null }) panels.forEach { it.pressed = null }
-    }
-
-    private fun cancelGrab(h: HandRuntime) {
-        val g = h.grab
-        if (g is Grab.Content) g.entity.content.pointer(PointerAction.CANCEL, g.u, g.v)
-        h.grab = null
     }
 
     private fun applyResolutionAfterResize(e: ScreenEntity) {
@@ -640,16 +792,14 @@ class VrScene(
     }
 
     private fun closeScreen(e: ScreenEntity) {
-        hands.values.forEach { h -> if (grabEntity(h.grab) === e) h.grab = Grab.Press }
+        for (h in hands.values) {
+            if ((h.touching?.target as? Target.ScreenPart)?.entity === e) { h.touch.cancel(); h.touching = null }
+        }
+        if (grabs.isHeld(e.id)) for (hand in Hand.entries) if (grabs.held(hand) == e.id) grabs.machine(hand).cancel()
         e.content.releaseGl(); e.releaseChrome()
         screens.remove(e)
         if (focusedId == e.id) focusedId = screens.lastOrNull()?.id
         layoutDirty = true
-    }
-
-    private fun grabEntity(g: Grab?): ScreenEntity? = when (g) {
-        is Grab.Content -> g.entity; is Grab.Move -> g.entity; is Grab.Resize -> g.entity; is Grab.Scale -> g.entity
-        else -> null
     }
 
     private fun onScreenButton(e: ScreenEntity, id: String, nowMs: Long) {
@@ -873,6 +1023,7 @@ class VrScene(
         handTracker.filterBeta = settings.gestures.oneEuroBeta
         handTracker.filterDCutoff = settings.gestures.oneEuroDCutoff
         hands.values.forEach { it.configure(settings.gestures) }
+        grabs.config = settings.gestures
         menu.idleTimeoutMs = settings.gestures.menuIdleTimeoutMs
         menu.midlineOffset = settings.gestures.menuMidlineOffsetMeters
         host.setRefreshRate(eff.refreshHz)
@@ -982,26 +1133,37 @@ class VrScene(
 
         val b = ctx.batch
         b.clear()
+        plan = RenderPlan.layers(settings)
         // World layer: far to near so translucent layers blend in order.
         for (e in screens) {
-            val moving = hands.values.any { (it.grab as? Grab.Move)?.entity === e }
-            val resizing = hands.values.any { val gr = it.grab; (gr is Grab.Resize && gr.entity === e) || (gr is Grab.Scale && gr.entity === e) }
-            WindowChrome.compose(ctx, e, nowMs, e.id == focusedId, moving, resizing)
+            val held = Hand.entries.filter { grabs.held(it) == e.id }.map { grabs.machine(it).mode }
+            val moving = GrabMode.MOVE in held
+            val resizing = GrabMode.RESIZE in held || GrabMode.SCALE in held
+            WindowChrome.compose(ctx, e, nowMs, e.id == focusedId, moving, resizing, glow = RenderLayer.HOVER_GLOW in plan)
         }
         for (p in panels.asReversed()) p.compose(ctx)
         MenuGlass.compose(ctx, menu)
-        val views = hands.values.map { h ->
-            val ray = h.ray
-            val end = if (ray != null) (h.hit?.point ?: ray.at(1.2f)) else null
-            PointerGlass.HandView(h.world, ray?.origin, end, h.hit != null, h.pinch.isPinched, h.pinchRatio,
-                ray != null && h.present && !(h.web.isActive && menu.ownerHand == h.hand))
+        if (RenderLayer.VIRTUAL_HANDS in plan || (RenderLayer.REAL_HANDS_CUTOUT in plan && !passthrough.hasFrame)) {
+            HandsGlass.composeVirtualHands(ctx, hands.values.filter { it.present }.map { h ->
+                val closeness = (1f - (((h.shape?.pinchRatio ?: 1f) - 0.15f) / 0.6f).coerceIn(0f, 1f))
+                HandVisual(h.world, closeness, h.gesture == HandGesture.PINCH, grabs.held(h.hand) != null)
+            })
         }
-        PointerGlass.composeHands(ctx, views, settings.handStyle)
+        if (RenderLayer.TOUCH_RIPPLES in plan) HandsGlass.composeRipples(ctx, ripples)
+        if (calib.active) {
+            val dot = calib.currentDot?.let { (x, y) -> headQ.rotate(passGeometry().directionFor(x, y)) * 0.6f }
+            CalibrationGlass.compose(ctx, dot, calib.instruction, calib.progress(nowMs), headQ)
+        }
         worldEnd = b.vertexCount
-        // Overlay layer (no depth test): toasts, HUD, pointers.
+        // Overlay layer (no depth test): toasts and HUD.
         toasts.compose(ctx, headYaw, headPitch, dt)
         hud.compose(ctx, headYaw, headPitch, dt)
-        PointerGlass.composePointers(ctx, views)
+        if (RenderLayer.DEBUG_POINTER in plan) {
+            HandsGlass.composeDebugAim(ctx, hands.values.mapNotNull { h ->
+                val r = h.touchRay ?: return@mapNotNull null
+                findHit(h, r, nowMs)?.point ?: r.at(1.2f)
+            })
+        }
         b.upload()
 
         // Passthrough blur for the glass backdrop (one small offscreen pass per new camera frame).
@@ -1087,6 +1249,7 @@ class VrScene(
             GLES30.glDepthMask(false)
             g.drawBatch(draw.viewProj, rot, 0, worldEnd)
             GLES30.glDisable(GLES30.GL_DEPTH_TEST)
+            drawRealHands()
             g.drawBatch(draw.viewProj, rot, worldEnd, g.batch.vertexCount)
             GLES30.glDepthMask(true)
         }
@@ -1123,16 +1286,25 @@ class VrScene(
 
     private val tint = FloatArray(4)
 
+    /** Real hands: camera pixels inside each hand's soft mask, drawn above every virtual screen and panel. */
+    private fun drawRealHands() {
+        if (!passthrough.hasFrame) return
+        val cutout = RenderLayer.REAL_HANDS_CUTOUT in plan
+        if (!cutout && !debugMask) return
+        val geom = passGeometry()
+        for (h in hands.values) {
+            val m = h.mask ?: continue
+            val tintCol = if (debugMask) (if (grabs.held(h.hand) != null) DEBUG_GRAB_TINT else DEBUG_MASK_TINT) else null
+            draw.handMask(m, geom, passthrough.uprightAspect, passthrough.oesTexture, passthrough.texMatrix, 1f, headLockedVP, tintCol)
+        }
+    }
+
     companion object {
         private const val TAG = "DeskVR-Scene"
         private val FOCUS_COLOR = Draw.rgba(0x409CFFFFL)
         private val LOADING_COLOR = Draw.rgba(0x1C2230FFL)
-        private val HANDLE_COLOR = Draw.rgba(0xC8D2E0E0L)
-        private val LEFT_COLOR = Draw.rgba(0x7FD1FFFFL)
-        private val RIGHT_COLOR = Draw.rgba(0xFFC07FFFL)
-        private val PINCH_COLOR = Draw.rgba(0x5CFF8AFFL)
-        private val RAY_COLOR = Draw.rgba(0xFFFFFF55L)
-        private val RAY_HIT_COLOR = Draw.rgba(0xFFFFFFAAL)
-        private val CURSOR_COLOR = Draw.rgba(0xFFFFFFFFL)
+        private const val HAND_LOST_MS = 200L
+        private val DEBUG_MASK_TINT = floatArrayOf(0.2f, 0.9f, 0.5f, 0.35f)
+        private val DEBUG_GRAB_TINT = floatArrayOf(0.4f, 0.6f, 1f, 0.45f)
     }
 }

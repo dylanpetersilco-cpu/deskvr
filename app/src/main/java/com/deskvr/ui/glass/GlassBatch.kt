@@ -110,6 +110,17 @@ class GlassBatch(val atlas: GlassAtlas) {
         }
     }
 
+    /** Soft coloured halo around a rounded rect (hover glow); same soft-edge shape as [shadow]. */
+    fun glow(f: Frame, x: Float, y: Float, w: Float, h: Float, radius: Float, blur: Float, color: Long, alpha: Float, z: Float = -0.4f) {
+        val a = alpha * f.alpha
+        if (a <= 0.003f) return
+        val cx = x + w / 2f; val cy = y + h / 2f
+        val hw = w / 2f; val hh = h / 2f
+        quad(f, cx, cy, hw + blur * 1.5f, hh + blur * 1.5f, z) { p, lx, ly ->
+            vert(p, lx, ly, hw, hh, radius, 0f, blur, GlassShaders.KIND_SHADOW, color, a, 0L, 0f)
+        }
+    }
+
     private inline fun quad(f: Frame, cx: Float, cy: Float, ex: Float, ey: Float, z: Float, emit: (Vec3, Float, Float) -> Unit) {
         ensure(6)
         val p00 = f.world(cx - ex, cy - ey, z); val p10 = f.world(cx + ex, cy - ey, z)

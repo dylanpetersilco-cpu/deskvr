@@ -1,6 +1,5 @@
 package com.deskvr.ui.glass
 
-import com.deskvr.core.config.HandStyle
 import com.deskvr.core.hand.LM
 import com.deskvr.core.math.Quat
 import com.deskvr.core.math.Vec3
@@ -15,14 +14,25 @@ private val TC = GlassTokens.Color
 
 /** Window chrome of a virtual screen in the DeskVR Glass style. */
 object WindowChrome {
+    private fun b0(ctx: UiCtx) = ctx.batch
+
     /** A frame for one chrome element so it sits on the (possibly curved) screen surface. */
     private fun frameFor(e: ScreenEntity, r2: Rect2, m: Float, alpha: Float): Frame {
         val wr = e.worldRectOf(r2)
         return Frame(wr.center, wr.right, wr.up, r2.w / m, r2.h / m, m, 1f, alpha)
     }
 
-    fun compose(ctx: UiCtx, e: ScreenEntity, nowMs: Long, focused: Boolean, moving: Boolean, resizing: Boolean) {
+    fun compose(ctx: UiCtx, e: ScreenEntity, nowMs: Long, focused: Boolean, moving: Boolean, resizing: Boolean, glow: Boolean = true) {
         e.uiScale = ctx.uiScale
+        // Hand hover / grab glow: a soft halo around the whole screen.
+        val gl = e.glowAnim.value
+        if (glow && gl > 0.01f) {
+            val r = e.rect
+            val mm = UiMetrics.metersPerDp(e.state.pose.distance, 1f)
+            val w = r.halfWidth * 2f / mm; val h = r.halfHeight * 2f / mm
+            val f = Frame(r.center, r.right, r.up, w, h, mm)
+            b0(ctx).glow(f, 0f, 0f, w, h, GlassTokens.Radius.panel * 0.6f, 26f, TC.grabGlow, gl, z = -1f)
+        }
         e.chromeAnim.set(if (e.chromeVisible(nowMs, focused) || moving || resizing) 1f else 0f)
         e.chromeAnim.step(ctx.dtMs, ctx.reduceMotion)
         val a = e.chromeAnim.value * e.spawnProgress(nowMs)
@@ -146,67 +156,97 @@ object MenuGlass {
     }
 }
 
-/** Pointer (ray + ring cursor) and hand rendering. Cursor keeps a constant angular size. */
-object PointerGlass {
-    class HandView(
-        val world: Array<Vec3>?, val rayOrigin: Vec3?, val rayEnd: Vec3?, val hasHit: Boolean,
-        val pinched: Boolean, val pinchRatio: Float, val showRay: Boolean,
-    )
+/** One hand as the virtual-hands layer sees it. */
+class HandVisual(
+    val world: Array<Vec3>?,
+    /** 0 open .. 1 pinched (fingertips brighten as they close). */
+    val pinchCloseness: Float,
+    val pinched: Boolean,
+    val fist: Boolean,
+)
 
-    /** Hands go in the world layer (depth-tested). */
-    fun composeHands(ctx: UiCtx, hands: List<HandView>, style: HandStyle) {
-        if (style == HandStyle.OFF) return
+/** A pinch landed here: an expanding ring that fades (touch feedback, not a pointer). */
+class Ripple(val point: Vec3, val normal: Vec3, val startMs: Long, val strong: Boolean)
+
+/**
+ * Hands and touch feedback. There is no ray and no cursor: you touch things where your hand
+ * appears. The optional debug aim dot only exists when "Advanced: show pointer" is turned on.
+ */
+object HandsGlass {
+    const val RIPPLE_MS = 420f
+
+    /** Soft glow hands (the "Virtual hands" look, or the fallback when the camera image is off). World layer. */
+    fun composeVirtualHands(ctx: UiCtx, hands: List<HandVisual>) {
         val b = ctx.batch
         for (h in hands) {
             val w = h.world ?: continue
-            val tipColor = if (h.pinched) TC.handPinch else TC.handTip
-            if (style == HandStyle.SKELETON) {
-                var i = 0
-                while (i + 1 < LM.BONES.size) {
-                    val a = w[LM.BONES[i]]; val c = w[LM.BONES[i + 1]]
-                    b.beam(a, c, GlassTokens.Size.bone / 1000f, TC.handBone, TC.handBone, (-a).normalized())
-                    i += 2
-                }
+            val boneCol = if (h.fist) TC.grabGlow else TC.handBone
+            var i = 0
+            while (i + 1 < LM.BONES.size) {
+                val a = w[LM.BONES[i]]; val c = w[LM.BONES[i + 1]]
+                b.beam(a, c, GlassTokens.Size.bone / 1000f * 2.2f, boneCol, boneCol, (-a).normalized())
+                i += 2
             }
+            val tipColor = if (h.pinched) TC.handPinch else TC.handTip
             for (t in intArrayOf(LM.THUMB_TIP, LM.INDEX_TIP, LM.MIDDLE_TIP, LM.RING_TIP, LM.PINKY_TIP)) {
                 val p = w[t]
-                val d = p.length().coerceAtLeast(0.1f)
-                val rM = GlassTokens.Size.fingertip / 2000f
+                val big = t == LM.THUMB_TIP || t == LM.INDEX_TIP
+                val rM = GlassTokens.Size.fingertip / 2000f * (if (big) 1f + 0.4f * h.pinchCloseness else 0.8f)
                 val f = billboard(p, 40f, 40f, rM / 20f)
-                b.circle(f, 20f, 20f, 20f, tipColor)
-            }
-            // Pinch-distance hint: a thin line between thumb and index that brightens as they close.
-            val near = (1f - ((h.pinchRatio - 0.15f) / 0.6f).coerceIn(0f, 1f))
-            if (near > 0.2f && !h.pinched) {
-                val a = w[LM.THUMB_TIP]; val c = w[LM.INDEX_TIP]
-                b.beam(a, c, 0.0015f, Controls.withAlpha(TC.handPinch, near), Controls.withAlpha(TC.handPinch, near), (-a).normalized())
+                b.circle(f, 20f, 20f, 20f, tipColor, alpha = if (big) 0.6f + 0.4f * h.pinchCloseness else 0.6f)
             }
         }
     }
 
-    /** Rays and cursors go in the overlay layer (drawn last, always on top). */
-    fun composePointers(ctx: UiCtx, hands: List<HandView>) {
+    /** Touch ripples, drawn just in front of the touched surface. World layer. */
+    fun composeRipples(ctx: UiCtx, ripples: List<Ripple>) {
         val b = ctx.batch
-        for (h in hands) {
-            if (!h.showRay) continue
-            val o = h.rayOrigin ?: continue
-            val e = h.rayEnd ?: continue
-            val toViewer = (-(o + e) * 0.5f).normalized()
-            val endCol = if (h.hasHit) TC.rayEnd else 0x00FFFFFFL
-            b.beam(o, e, GlassTokens.Size.rayWidth / 1000f, TC.rayStart, endCol, toViewer)
-            if (!h.hasHit) continue
-            val d = e.length().coerceAtLeast(0.1f)
-            val m = UiMetrics.metersPerDp(d, ctx.uiScale)
-            val ring = GlassTokens.Size.cursorRing
-            val f = billboard(e + toViewer * 0.002f, ring * 3f, ring * 3f, m)
-            val c = ring * 1.5f
-            b.circle(f, c, c, ring * 1.1f, TC.hoverGlow, z = 0f)
-            if (h.pinched) {
-                b.circle(f, c, c, ring / 2f, TC.cursorPressed, 0x66000000L, 1.5f, z = 0.2f)
-            } else {
-                b.circle(f, c, c, ring / 2f, 0x00FFFFFFL, TC.cursor, 3f, z = 0.2f)
-                b.circle(f, c, c, GlassTokens.Size.cursorDot / 2f, TC.cursor, z = 0.3f)
-            }
+        for (r in ripples) {
+            val t = ((ctx.nowMs - r.startMs) / RIPPLE_MS).coerceIn(0f, 1f)
+            if (t >= 1f) continue
+            val ease = 1f - (1f - t) * (1f - t)
+            val dist = r.point.length().coerceAtLeast(0.2f)
+            val m = UiMetrics.metersPerDp(dist, 1f)
+            val right = Vec3.UP.cross(r.normal).let { if (it.length() < 1e-4f) Vec3.RIGHT else it.normalized() }
+            val up = r.normal.cross(right)
+            val size = 120f
+            val f = Frame(r.point + r.normal * 0.003f, right, up, size, size, m)
+            val rad = 10f + 40f * ease
+            val a = (1f - t) * (if (r.strong) 1f else 0.7f)
+            b.circle(f, size / 2f, size / 2f, rad, 0x00FFFFFFL, TC.touchRipple, 3f, alpha = a, z = 0.2f)
+            if (t < 0.35f) b.circle(f, size / 2f, size / 2f, 8f, TC.touchRipple, alpha = (1f - t / 0.35f) * 0.8f, z = 0.3f)
         }
+    }
+
+    /** Advanced debug only: a small dot where the touch ray lands. Overlay layer. */
+    fun composeDebugAim(ctx: UiCtx, points: List<Vec3>) {
+        val b = ctx.batch
+        for (p in points) {
+            val m = UiMetrics.metersPerDp(p.length().coerceAtLeast(0.2f), 1f)
+            val f = billboard(p, 24f, 24f, m)
+            b.circle(f, 12f, 12f, 5f, 0xFFFF5CA8L, 0xFF000000L, 1.5f)
+        }
+    }
+}
+
+/** The reach-calibration overlay: one glass dot to pinch, and a short instruction card. */
+object CalibrationGlass {
+    fun compose(ctx: UiCtx, dot: Vec3?, text: String, progress: Float, head: Quat) {
+        val b = ctx.batch
+        if (dot != null) {
+            val m = UiMetrics.metersPerDp(dot.length().coerceAtLeast(0.2f), 1f)
+            val pulse = 1f + 0.08f * kotlin.math.sin(ctx.nowMs / 180f)
+            val f = billboard(dot, 80f, 80f, m, pulse)
+            b.circle(f, 40f, 40f, 26f, TC.hoverGlow, z = -0.1f)
+            b.circle(f, 40f, 40f, 14f, TC.selectedFill, 0xFFFFFFFFL, 2f, z = 0.2f)
+        }
+        val center = head.rotate(Vec3(0f, 0.16f, -0.9f))
+        val m = UiMetrics.metersPerDp(0.9f, ctx.uiScale)
+        val w = b.measure(text, TextStyle.LABEL) + 64f
+        val f = billboard(center, w, 72f, m)
+        b.roundRect(f, 0f, 0f, w, 72f, 24f, ctx.panelTint, ctx.panelStroke, 1f, glass = true)
+        b.text(f, text, w / 2f, 30f, TextStyle.LABEL, TC.textPrimary, Align.CENTER, z = 0.3f)
+        b.roundRect(f, 24f, 54f, (w - 48f), 6f, 3f, 0x33FFFFFFL, z = 0.2f)
+        b.roundRect(f, 24f, 54f, (w - 48f) * progress.coerceIn(0f, 1f), 6f, 3f, TC.selectedFill, z = 0.3f)
     }
 }

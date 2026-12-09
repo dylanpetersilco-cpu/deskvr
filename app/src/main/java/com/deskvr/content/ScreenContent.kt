@@ -1,6 +1,7 @@
 package com.deskvr.content
 
 import android.view.KeyEvent
+import com.deskvr.core.interact.TouchEvent
 import com.deskvr.core.screens.ContentResolution
 import com.deskvr.gl.Draw
 
@@ -26,6 +27,24 @@ interface ScreenContent {
     fun updateGl(nowMs: Long, inView: Boolean)
     fun setResolution(resolution: ContentResolution)
     fun pointer(action: PointerAction, u: Float, v: Float)
+
+    /**
+     * A pinch from the hand on this screen. The default behaves like a touchscreen: finger down on
+     * pinch, moves while dragging, finger up on release. A hesitant release ([TouchEvent.Cancel])
+     * cancels so nothing is clicked by accident.
+     */
+    fun touch(ev: TouchEvent) {
+        when (ev) {
+            is TouchEvent.Down -> pointer(PointerAction.DOWN, ev.at.u, ev.at.v)
+            is TouchEvent.DragStart -> pointer(PointerAction.MOVE, ev.from.u, ev.from.v)
+            is TouchEvent.DragMove -> pointer(PointerAction.MOVE, ev.at.u, ev.at.v)
+            is TouchEvent.DragEnd -> pointer(PointerAction.UP, ev.at.u, ev.at.v)
+            is TouchEvent.Click -> pointer(PointerAction.UP, ev.at.u, ev.at.v)
+            is TouchEvent.LongPressEnd -> pointer(PointerAction.UP, ev.at.u, ev.at.v)
+            is TouchEvent.LongPress -> Unit
+            TouchEvent.Cancel -> pointer(PointerAction.CANCEL, 0.5f, 0.5f)
+        }
+    }
     fun key(event: KeyEvent)
     fun text(text: String)
     /** Short status line drawn over the screen (connection state etc.), or null. */

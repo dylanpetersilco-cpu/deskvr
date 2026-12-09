@@ -74,6 +74,7 @@ class VrActivity : ComponentActivity(), SceneHost {
         val pcApi = PcApi({ settings.pcHost }, { settings.pcPort }, { settings.pcToken })
         val feedback = Feedback(this)
         scene = VrScene(this, settings, head, hands, passthrough, feedback, pcApi, this)
+        if (intent?.getBooleanExtra(EXTRA_CALIBRATE, false) == true) scene.startCalibration()
         dictation = DictationController(this,
             onText = { text -> glView.queueEvent { scene.typeText(text) } },
             onState = { listening, msg -> glView.queueEvent { scene.setListening(listening, msg) } },
@@ -206,7 +207,11 @@ class VrActivity : ComponentActivity(), SceneHost {
 
     override val displayWidthMeters: Float get() = widthMeters
 
-    companion object { private const val TAG = "DeskVR" }
+    companion object {
+        private const val TAG = "DeskVR"
+        /** Intent extra: start the reach calibration as soon as VR opens. */
+        const val EXTRA_CALIBRATE = "com.deskvr.CALIBRATE"
+    }
 
     // Battery and volume come from sticky system state; safe to read from the GL thread.
     override fun battery(): Pair<Int, Boolean> {

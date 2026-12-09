@@ -20,13 +20,13 @@ import com.deskvr.vr.VrActivity
 class MainActivity : ComponentActivity() {
 
     private lateinit var repo: SettingsRepository
-    private var pendingLaunch: Class<*>? = null
+    private var pendingLaunch: Intent? = null
 
     private val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
         val cameraOk = result[Manifest.permission.CAMERA] == true || hasPermission(Manifest.permission.CAMERA)
         val target = pendingLaunch
         pendingLaunch = null
-        if (cameraOk && target != null) startActivity(Intent(this, target))
+        if (cameraOk && target != null) startActivity(target)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -39,6 +39,7 @@ class MainActivity : ComponentActivity() {
                     repo = repo,
                     deviceModel = "${Build.MANUFACTURER} ${Build.MODEL}",
                     onStartVr = { launchWithPermissions(VrActivity::class.java) },
+                    onCalibrate = { launchWithPermissions(VrActivity::class.java) { putExtra(VrActivity.EXTRA_CALIBRATE, true) } },
                     onOpenDebug = { launchWithPermissions(DebugActivity::class.java) },
                     onOpenGallery = { startActivity(Intent(this, com.deskvr.gallery.GalleryActivity::class.java)) },
                 )
@@ -48,12 +49,13 @@ class MainActivity : ComponentActivity() {
 
     private fun hasPermission(p: String) = ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
 
-    private fun launchWithPermissions(target: Class<*>) {
+    private fun launchWithPermissions(target: Class<*>, extras: Intent.() -> Unit = {}) {
+        val intent = Intent(this, target).apply(extras)
         val needed = listOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO).filterNot { hasPermission(it) }
         if (needed.isEmpty()) {
-            startActivity(Intent(this, target))
+            startActivity(intent)
         } else {
-            pendingLaunch = target
+            pendingLaunch = intent
             permissionLauncher.launch(needed.toTypedArray())
         }
     }

@@ -35,7 +35,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.deskvr.core.config.CameraLens
 import com.deskvr.core.config.DeskVrSettings
-import com.deskvr.core.config.HandStyle
+import com.deskvr.core.config.HandLook
 import com.deskvr.core.screens.AspectPreset
 import com.deskvr.core.screens.ResizeMode
 import kotlinx.coroutines.flow.first
@@ -47,6 +47,7 @@ fun SettingsScreen(
     repo: SettingsRepository,
     deviceModel: String,
     onStartVr: () -> Unit,
+    onCalibrate: () -> Unit,
     onOpenDebug: () -> Unit,
     onOpenGallery: () -> Unit,
 ) {
@@ -106,9 +107,36 @@ fun SettingsScreen(
                 TextRow("Port", cur.pcPort.toString(), number = true) { v -> v.toIntOrNull()?.let { update(cur.copy(pcPort = it)) } }
                 TextRow("Token (printed by the PC companion)", cur.pcToken) { update(cur.copy(pcToken = it)) }
             }
-            GlassSection("Hand tracking and gestures") {
+            GlassSection("Hands") {
+                Text("Make a fist over a window to grab it. Pinch to click, scroll and type. No pointer needed.",
+                    style = MaterialTheme.typography.bodySmall)
+                ChoiceRow("Hand look", listOf("Real hands" to HandLook.REAL, "Virtual hands" to HandLook.VIRTUAL, "Both" to HandLook.BOTH, "Off" to HandLook.OFF), cur.handLook) {
+                    update(cur.copy(handLook = it))
+                }
+                SliderRow("Grab sensitivity (higher = a looser fist grabs)", g.fistCurlBelow, 0.8f..1.25f, "%.2f") {
+                    update(cur.copy(gestures = g.copy(fistCurlBelow = it, fistReleaseAbove = it + 0.3f)))
+                }
+                SliderRow("Pinch sensitivity (higher = fingers can be further apart)", g.pinchCloseRatio, 0.15f..0.4f, "%.2f") {
+                    update(cur.copy(gestures = g.copy(pinchCloseRatio = it, pinchOpenRatio = maxOf(g.pinchOpenRatio, it + 0.12f))))
+                }
+                SliderRow("Click time limit", g.clickMaxMs.toFloat(), 150f..600f, "%.0f ms") {
+                    update(cur.copy(gestures = g.copy(clickMaxMs = it.toLong(), longPressMs = maxOf(g.longPressMs, it.toLong() + 150))))
+                }
+                SwitchRow("Glow and lift windows when your hand is over them", cur.hoverGlow) { update(cur.copy(hoverGlow = it)) }
+                SwitchRow("Vibrate on grab, release and clicks", cur.haptics) { update(cur.copy(haptics = it)) }
+                SliderRow("Real-hand edge softness", cur.handMaskSoftness, 0f..1f, "%.2f") { update(cur.copy(handMaskSoftness = it)) }
+                SliderRow("Real-hand outline size", cur.handMaskSize, 0.6f..1.6f, "%.2fx") { update(cur.copy(handMaskSize = it)) }
+                SliderRow("Reach: hand at your chest", g.reachNearM * 100f, 12f..45f, "%.0f cm") { update(cur.copy(gestures = g.copy(reachNearM = it / 100f))) }
+                SliderRow("Reach: arm stretched", g.reachFarM * 100f, 30f..90f, "%.0f cm") { update(cur.copy(gestures = g.copy(reachFarM = it / 100f))) }
+                SliderRow("Depth smoothing (lower = steadier push/pull)", g.depthMinCutoff, 0.1f..3f, "%.2f Hz") { update(cur.copy(gestures = g.copy(depthMinCutoff = it))) }
+                SliderRow("Held-window smoothing", g.grabSmoothing, 0f..1f, "%.2f") { update(cur.copy(gestures = g.copy(grabSmoothing = it))) }
+                OutlinedButton(onClick = { scope.launch { repo.save(cur); onCalibrate() } }, shape = CircleShape, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (cur.reachCalibrated) "Calibrate reach again (15 s, in the headset)" else "Calibrate reach (15 s, in the headset)")
+                }
+                SwitchRow("Advanced: show pointer (debug dot where touches land)", cur.debugShowPointer) { update(cur.copy(debugShowPointer = it)) }
+            }
+            GlassSection("Hand tracking (advanced)") {
                 SliderRow("Hand tracking rate", cur.handTrackingFps.toFloat(), 10f..60f, "%.0f fps") { update(cur.copy(handTrackingFps = it.toInt())) }
-                SliderRow("Pinch close below", g.pinchCloseRatio, 0.1f..0.4f, "%.2f") { update(cur.copy(gestures = g.copy(pinchCloseRatio = it))) }
                 SliderRow("Pinch open above", g.pinchOpenRatio, 0.2f..0.7f, "%.2f") { update(cur.copy(gestures = g.copy(pinchOpenRatio = it))) }
                 SliderRow("Finger extended ratio", g.fingerExtendRatio, 1.0f..1.4f, "%.2f") { update(cur.copy(gestures = g.copy(fingerExtendRatio = it))) }
                 SliderRow("Thumb extended (x palm width)", g.thumbExtendPalmRatio, 0.3f..1.0f, "%.2f") { update(cur.copy(gestures = g.copy(thumbExtendPalmRatio = it))) }
@@ -118,8 +146,6 @@ fun SettingsScreen(
                 SliderRow("Smoothing (min cutoff)", g.oneEuroMinCutoff, 0.2f..5f, "%.2f Hz") { update(cur.copy(gestures = g.copy(oneEuroMinCutoff = it))) }
                 SliderRow("Smoothing (speed beta)", g.oneEuroBeta, 0f..0.2f, "%.3f") { update(cur.copy(gestures = g.copy(oneEuroBeta = it))) }
                 SliderRow("Your palm width", g.palmWidthMeters * 100f, 6f..11f, "%.1f cm") { update(cur.copy(gestures = g.copy(palmWidthMeters = it / 100f))) }
-                SliderRow("Pointer shoulder offset (sideways)", cur.shoulderOffsetX, 0f..0.3f, "%.2f m") { update(cur.copy(shoulderOffsetX = it)) }
-                SliderRow("Pointer shoulder offset (down)", -cur.shoulderOffsetY, 0f..0.5f, "%.2f m") { update(cur.copy(shoulderOffsetY = -it)) }
                 SliderRow("Camera position offset (sideways)", cur.cameraOffsetX, -0.08f..0.08f, "%.3f m") { update(cur.copy(cameraOffsetX = it)) }
                 SliderRow("Camera position offset (up)", cur.cameraOffsetY, -0.08f..0.08f, "%.3f m") { update(cur.copy(cameraOffsetY = it)) }
             }
@@ -129,10 +155,6 @@ fun SettingsScreen(
                 SwitchRow("High contrast (more solid panels, outlines, brighter text)", cur.highContrast) { update(cur.copy(highContrast = it)) }
                 SwitchRow("Frosted glass blur (turns off by itself in low-power mode)", cur.glassBlur) { update(cur.copy(glassBlur = it)) }
                 SliderRow("UI sound volume", cur.uiSoundVolume * 100f, 0f..100f, "%.0f%%") { update(cur.copy(uiSoundVolume = it / 100f)) }
-                SwitchRow("Vibrate on clicks", cur.haptics) { update(cur.copy(haptics = it)) }
-                ChoiceRow("Show hands as", listOf("Skeleton" to HandStyle.SKELETON, "Fingertips" to HandStyle.FINGERTIPS, "Hidden" to HandStyle.OFF), cur.handStyle) {
-                    update(cur.copy(handStyle = it))
-                }
             }
             GlassSection("Performance") {
                 SwitchRow("Performance HUD", cur.perfHud) { update(cur.copy(perfHud = it)) }

@@ -182,6 +182,13 @@ def run_control_server(cfg: common.Config, host: str) -> None:
                         mouse.press(Button.left)
                     elif t == "up":
                         mouse.release(Button.left)
+                elif t == "click":
+                    idx = int(msg.get("monitor", 1))
+                    mon = monitors[idx - 1] if 1 <= idx <= len(monitors) else monitors[0]
+                    mouse.position = common.normalized_to_absolute(mon, msg.get("x", 0.5), msg.get("y", 0.5))
+                    mouse.click(Button.right if msg.get("button") == "right" else Button.left)
+                elif t == "release":
+                    mouse.release(Button.left)
                 elif t == "scroll":
                     mouse.scroll(0, int(msg.get("dy", 0)))
                 elif t == "key" and msg.get("key") in keys:
