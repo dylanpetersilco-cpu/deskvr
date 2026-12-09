@@ -10,6 +10,7 @@ drivers use it to rotate the screen.
   R               recentre everything in front of you
   M               open or close the menu (dock)
   H               hand tracking on/off
+  G               show/hide the ghost hands (tracking keeps working)
 
 The headset fetches these with a long poll on GET /events (so they work over the USB cable too).
 """
@@ -32,6 +33,7 @@ VK_COMMANDS = {
     0x52: "recenter",                    # R
     0x4D: "menu",                        # M
     0x48: "toggle_hands",                # H
+    0x47: "toggle_ghost",                # G: show/hide the ghost hands (tracking keeps working)
 }
 COMMANDS = sorted(set(VK_COMMANDS.values()))
 

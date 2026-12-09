@@ -52,6 +52,15 @@ class KeyboardMouseModeTest {
         assertEquals(HeadsetCommand.TOGGLE_HANDS, HeadsetCommand.of("toggle_hands"))
     }
 
+    @Test fun hiddenHandsDrawNothingButStillTrack() {
+        val s = DeskVrSettings(handLook = com.deskvr.core.config.HandLook.OFF)
+        val layers = RenderPlan.layers(s)
+        for (l in listOf(RenderLayer.GHOST_HANDS, RenderLayer.REAL_HANDS_CUTOUT, RenderLayer.VIRTUAL_HANDS,
+            RenderLayer.TOUCH_RIPPLES, RenderLayer.RECENTER_RING, RenderLayer.GAZE_DOT, RenderLayer.DEBUG_POINTER)) assertFalse(l in layers)
+        assertTrue(s.handsActive) // gestures still act
+        assertEquals(HeadsetCommand.TOGGLE_GHOST, HeadsetCommand.of("toggle_ghost"))
+    }
+
     @Test fun handsOffDrawsNoHandsButAGazeDot() {
         val off = RenderPlan.layers(DeskVrSettings(handTrackingEnabled = false))
         assertTrue(RenderLayer.GAZE_DOT in off)

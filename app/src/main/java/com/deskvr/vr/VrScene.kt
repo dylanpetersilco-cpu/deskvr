@@ -836,6 +836,11 @@ class VrScene(
                 applyEffectiveSettings()
                 showMessage(if (on) "Hand tracking on" else "Hand tracking off: use the PC's keyboard and mouse", nowMs)
             }
+            HeadsetCommand.TOGGLE_GHOST -> {
+                val show = settings.handLook == HandLook.OFF
+                updateSettings(settings.copy(handLook = if (show) HandLook.GHOST else HandLook.OFF), persist = true)
+                showMessage(if (show) "Ghost hands shown" else "Ghost hands hidden (hands still work)", nowMs)
+            }
             HeadsetCommand.RECENTER -> recenter(nowMs)
             HeadsetCommand.MENU -> if (menu.isOpen) { menu.close(); feedback.panelClosed() } else {
                 // Opens in front of you, a little low, and stays there (no hand to follow).

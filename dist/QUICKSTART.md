@@ -46,6 +46,7 @@ model runs on the PC; if the PC can't, the phone takes over by itself. Settings 
 | M | Open or close the menu |
 | R | Recenter |
 | H | Hand tracking on / off |
+| G | Show / hide the ghost hands (hands keep working) |
 
 **Browser, Claude and YouTube** from the menu open in the PC's browser, on a PC screen, so the PC does
 the work (Settings can turn this off).

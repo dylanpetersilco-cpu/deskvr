@@ -31,7 +31,7 @@ class GazeFocus(var dwellMs: Long = 450L) {
 enum class HeadsetCommand(val wire: String) {
     MOVE_LEFT("move_left"), MOVE_RIGHT("move_right"), MOVE_UP("move_up"), MOVE_DOWN("move_down"),
     NEARER("nearer"), FURTHER("further"), BIGGER("bigger"), SMALLER("smaller"),
-    SELECT("select"), RECENTER("recenter"), MENU("menu"), TOGGLE_HANDS("toggle_hands");
+    SELECT("select"), RECENTER("recenter"), MENU("menu"), TOGGLE_HANDS("toggle_hands"), TOGGLE_GHOST("toggle_ghost");
 
     companion object {
         fun of(wire: String): HeadsetCommand? = entries.firstOrNull { it.wire == wire }

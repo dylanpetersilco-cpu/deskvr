@@ -45,8 +45,10 @@ object RenderPlan {
         if (hands && (s.handLook == HandLook.VIRTUAL || s.handLook == HandLook.BOTH)) add(RenderLayer.VIRTUAL_HANDS)
         if (hands && s.handLook == HandLook.GHOST) add(RenderLayer.GHOST_HANDS)
         if (hands && (s.handLook == HandLook.REAL || s.handLook == HandLook.BOTH)) add(RenderLayer.REAL_HANDS_CUTOUT)
-        if (hands) add(RenderLayer.TOUCH_RIPPLES)
-        if (hands) add(RenderLayer.RECENTER_RING)
+        // Hand look "Off": tracking and gestures still work, but nothing at all is drawn where your hands are.
+        val visible = hands && s.handLook != HandLook.OFF
+        if (visible) add(RenderLayer.TOUCH_RIPPLES)
+        if (visible) add(RenderLayer.RECENTER_RING)
         // Keyboard-and-mouse mode: a small dot where you look, to aim the "select" key.
         if (!hands) add(RenderLayer.GAZE_DOT)
         if (s.debugShowPointer) add(RenderLayer.DEBUG_POINTER)

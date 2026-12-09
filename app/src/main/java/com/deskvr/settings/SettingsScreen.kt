@@ -142,11 +142,14 @@ fun SettingsScreen(
                     Text("Keyboard-and-mouse mode: use the PC's own keyboard and mouse on every screen. Look at a screen to " +
                         "make it the active one. PC shortcuts (hold Ctrl + Alt + Shift): arrows move the screen you look at, " +
                         "Page Up/Down bring it nearer/further, + and - resize it, Enter selects what you look at, " +
-                        "R recentres, M opens the menu, H turns hand tracking back on.",
+                        "R recentres, M opens the menu, H turns hand tracking back on, G shows or hides the ghost hands.",
                         style = MaterialTheme.typography.bodySmall)
                     SwitchRow("Mouse pointer jumps to the screen you look at", cur.mouseFollowsGaze) { update(cur.copy(mouseFollowsGaze = it)) }
                 }
-                ChoiceRow("Hand look", listOf("Ghost" to HandLook.GHOST, "Real" to HandLook.REAL, "Skeleton" to HandLook.VIRTUAL, "Both" to HandLook.BOTH, "Off" to HandLook.OFF), cur.handLook) {
+                SwitchRow("Show my hands (off = hands still work, nothing is drawn)", cur.handLook != HandLook.OFF) {
+                    update(cur.copy(handLook = if (it) HandLook.GHOST else HandLook.OFF))
+                }
+                if (cur.handLook != HandLook.OFF) ChoiceRow("Hand look", listOf("Ghost" to HandLook.GHOST, "Real" to HandLook.REAL, "Skeleton" to HandLook.VIRTUAL, "Both" to HandLook.BOTH), cur.handLook) {
                     update(cur.copy(handLook = it))
                 }
                 if (cur.handLook == HandLook.GHOST) {
