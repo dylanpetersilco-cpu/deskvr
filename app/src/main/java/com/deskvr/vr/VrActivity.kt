@@ -145,7 +145,12 @@ class VrActivity : ComponentActivity(), SceneHost {
         if (hasFocus) WindowInsetsControllerCompat(window, window.decorView).hide(WindowInsetsCompat.Type.systemBars())
     }
 
-    /** Volume-down recenters; other keys (Bluetooth keyboard) go to the focused screen. */
+    /**
+     * Volume-down recenters; other keys (Bluetooth keyboard) go to the focused screen. A system Back
+     * (virtual device) still goes to the framework / OnBackPressedDispatcher (predictive back); only a
+     * physical keyboard's Back key is routed to the screen.
+     */
+    @android.annotation.SuppressLint("GestureBackNavigation")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         when (event.keyCode) {
             KeyEvent.KEYCODE_VOLUME_DOWN -> {

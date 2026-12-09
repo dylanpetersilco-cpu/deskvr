@@ -1,0 +1,276 @@
+"""
+DeskVR-PC window and tray icon (tkinter + pystray).
+
+Shows: status, the pairing QR code, which monitors/windows are shared, mouse/keyboard control
+(OFF by default), Add/Remove virtual monitors, Start with Windows (OFF by default) and Quit.
+Closing the window hides it to the tray; Quit stops streaming.
+"""
+from __future__ import annotations
+
+import os
+import sys
+import threading
+import tkinter as tk
+import webbrowser
+from tkinter import messagebox, ttk
+
+import capture
+import deskvr_common as common
+import vdd
+
+BG, CARD, FG, MUTED, ACCENT = "#0d0f14", "#171a22", "#e9edf5", "#9aa3b2", "#4f8cff"
+RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+
+
+def qr_image(text: str, box: int = 6):
+    import qrcode
+    q = qrcode.QRCode(border=2, box_size=box, error_correction=qrcode.constants.ERROR_CORRECT_M)
+    q.add_data(text)
+    q.make(fit=True)
+    return q.make_image(fill_color="black", back_color="white").get_image().convert("RGB")
+
+
+def set_start_with_windows(on: bool) -> None:
+    """Adds/removes DeskVR-PC under HKCU\\...\\Run (only for your user, no admin)."""
+    if sys.platform != "win32":
+        return
+    import winreg
+    exe = sys.executable if getattr(sys, "frozen", False) else f'"{sys.executable}" "{os.path.abspath(__file__)}"'
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
+        if on:
+            winreg.SetValueEx(k, "DeskVR", 0, winreg.REG_SZ, f'"{exe}"' if getattr(sys, "frozen", False) else exe)
+        else:
+            try:
+                winreg.DeleteValue(k, "DeskVR")
+            except FileNotFoundError:
+                pass
+
+
+class App:
+    def __init__(self, srv):
+        self.srv = srv
+        self.root = tk.Tk()
+        self.root.title("DeskVR")
+        self.root.configure(bg=BG)
+        self.root.geometry("520x820")
+        self.root.protocol("WM_DELETE_WINDOW", self.hide)
+        style = ttk.Style(self.root)
+        style.theme_use("clam")
+        style.configure(".", background=BG, foreground=FG, fieldbackground=CARD)
+        style.configure("TCheckbutton", background=BG, foreground=FG)
+        style.configure("TButton", background=CARD, foreground=FG, padding=8)
+        style.map("TButton", background=[("active", ACCENT)])
+        self.tray = None
+        self._build()
+
+    # ------------------------------------------------------------------ layout
+
+    def _label(self, parent, text, size=11, color=FG, bold=False):
+        return tk.Label(parent, text=text, bg=parent["bg"], fg=color, justify="left", anchor="w",
+                        font=("Segoe UI", size, "bold" if bold else "normal"), wraplength=480)
+
+    def _build(self):
+        r = self.root
+        self._label(r, "DeskVR", 18, bold=True).pack(fill="x", padx=16, pady=(14, 0))
+        self.status = self._label(r, "Starting…", 10, MUTED)
+        self.status.pack(fill="x", padx=16)
+
+        card = tk.Frame(r, bg=CARD)
+        card.pack(fill="x", padx=16, pady=10)
+        self._label(card, "Pair your phone", 12, bold=True).pack(fill="x", padx=12, pady=(10, 0))
+        self._label(card, "In DeskVR on the phone: Settings > Pair with PC > scan this code.", 10, MUTED).pack(
+            fill="x", padx=12)
+        self.qr = tk.Label(card, bg=CARD)
+        self.qr.pack(pady=8)
+        self.addr = self._label(card, "", 10, MUTED)
+        self.addr.pack(fill="x", padx=12, pady=(0, 10))
+        ttk.Button(card, text="Get the phone app (QR page)", command=self.open_app_page).pack(pady=(0, 10))
+
+        share = tk.Frame(r, bg=BG)
+        share.pack(fill="x", padx=16)
+        self._label(share, "What the phone can show", 12, bold=True).pack(fill="x")
+        self.mon_frame = tk.Frame(share, bg=BG)
+        self.mon_frame.pack(fill="x")
+        self.win_var = tk.BooleanVar(value=self.srv.cfg.share_windows)
+        ttk.Checkbutton(share, text="Single app windows (no driver needed)", variable=self.win_var,
+                        command=self.save_sharing).pack(anchor="w")
+        self.ctl_var = tk.BooleanVar(value=self.srv.cfg.allow_control)
+        ttk.Checkbutton(share, text="Allow mouse and keyboard control from VR (off by default)",
+                        variable=self.ctl_var, command=self.toggle_control).pack(anchor="w", pady=(6, 0))
+
+        vm = tk.Frame(r, bg=BG)
+        vm.pack(fill="x", padx=16, pady=10)
+        self._label(vm, "Extra virtual monitors (optional)", 12, bold=True).pack(fill="x")
+        row = tk.Frame(vm, bg=BG)
+        row.pack(fill="x", pady=4)
+        self._label(row, "How many:", 10).pack(side="left")
+        self.vm_count = tk.Spinbox(row, from_=1, to=common.MAX_VIRTUAL_MONITORS, width=4,
+                                   bg=CARD, fg=FG, buttonbackground=CARD)
+        self.vm_count.delete(0, "end")
+        self.vm_count.insert(0, str(self.srv.cfg.virtual_monitors))
+        self.vm_count.pack(side="left", padx=6)
+        ttk.Button(row, text="Add virtual monitors", command=self.add_virtual).pack(side="left", padx=6)
+        ttk.Button(vm, text="Remove virtual monitors", command=self.remove_virtual).pack(anchor="w")
+
+        bottom = tk.Frame(r, bg=BG)
+        bottom.pack(fill="x", padx=16, pady=10)
+        self.sw_var = tk.BooleanVar(value=self.srv.cfg.start_with_windows)
+        ttk.Checkbutton(bottom, text="Start with Windows", variable=self.sw_var,
+                        command=self.toggle_startup).pack(anchor="w")
+        ttk.Button(bottom, text="Quit DeskVR", command=self.quit).pack(anchor="e", pady=8)
+        self._label(r, "Only use DeskVR on a network you trust: anyone with the pairing code can see your "
+                       "shared screens.", 9, MUTED).pack(fill="x", padx=16, pady=(0, 10))
+
+    # ------------------------------------------------------------------ state
+
+    def refresh_static(self):
+        img = qr_image(self.srv.pairing_uri)
+        from PIL import ImageTk
+        self._qr_img = ImageTk.PhotoImage(img)
+        self.qr.configure(image=self._qr_img)
+        self.addr.configure(text=f"Or type it in: address {self.srv.host}  port {self.srv.cfg.port}  "
+                                 f"code {self.srv.cfg.token}")
+        for w in self.mon_frame.winfo_children():
+            w.destroy()
+        self.mon_vars = {}
+        try:
+            mons = capture.list_monitors()
+        except Exception:  # noqa: BLE001
+            mons = []
+        for i, m in enumerate(mons, start=1):
+            v = tk.BooleanVar(value=i not in self.srv.cfg.disabled_monitors)
+            self.mon_vars[i] = v
+            tag = " (virtual)" if m.get("virtual") else ""
+            ttk.Checkbutton(self.mon_frame, text=f"Monitor {i}: {m['width']}×{m['height']}{tag}", variable=v,
+                            command=self.save_sharing).pack(anchor="w")
+
+    def tick(self):
+        from server import STATUS
+        viewers = STATUS.snapshot()
+        enc = STATUS.encoder or "MJPEG only"
+        if self.srv.error:
+            text = self.srv.error
+        else:
+            text = (f"Running on {self.srv.host}:{self.srv.cfg.port} · video: {enc} · "
+                    f"{len(viewers)} stream(s) open")
+            if viewers:
+                text += "\n" + "\n".join(viewers[:8])
+        self.status.configure(text=text)
+        self.root.after(1000, self.tick)
+
+    def save_sharing(self):
+        cfg = self.srv.cfg
+        cfg.disabled_monitors = [i for i, v in self.mon_vars.items() if not v.get()]
+        cfg.share_windows = bool(self.win_var.get())
+        self.srv.save()
+
+    def toggle_control(self):
+        on = bool(self.ctl_var.get())
+        if on and not messagebox.askyesno(
+                "DeskVR", "Let the phone move your mouse and type on this PC?\n\n"
+                          "Anyone with the pairing code could then control this PC. Restart DeskVR to apply."):
+            self.ctl_var.set(False)
+            return
+        self.srv.cfg.allow_control = on
+        self.srv.save()
+        messagebox.showinfo("DeskVR", "Saved. Quit and start DeskVR again to apply.")
+
+    def toggle_startup(self):
+        on = bool(self.sw_var.get())
+        try:
+            set_start_with_windows(on)
+            self.srv.cfg.start_with_windows = on
+            self.srv.save()
+        except OSError as e:
+            self.sw_var.set(not on)
+            messagebox.showerror("DeskVR", f"Could not change the startup setting: {e}")
+
+    def add_virtual(self):
+        try:
+            n = max(1, min(int(self.vm_count.get()), common.MAX_VIRTUAL_MONITORS))
+        except ValueError:
+            n = 4
+        # The ONE explicit confirmation required before any driver is installed.
+        if not messagebox.askokcancel("Add virtual monitors - please read", vdd.plan(n) + "\n\nInstall now?",
+                                      icon="warning", default="cancel"):
+            return
+        self.srv.cfg.virtual_monitors = n
+        self.srv.save()
+        self.status.configure(text="Downloading and checking the driver…")
+
+        def work():
+            try:
+                msg = vdd.install(n, confirmed=True)
+            except Exception as e:  # noqa: BLE001 - shown to the user
+                msg = f"Not installed: {e}"
+            self.root.after(0, lambda: (messagebox.showinfo("DeskVR", msg), self.refresh_static()))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def remove_virtual(self):
+        if not messagebox.askokcancel("DeskVR", "Remove the virtual monitors and their driver?"):
+            return
+
+        def work():
+            msg = vdd.uninstall()
+            self.root.after(0, lambda: (messagebox.showinfo("DeskVR", msg), self.refresh_static()))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def open_app_page(self):
+        webbrowser.open(f"http://{self.srv.host}:{self.srv.cfg.port}/")
+
+    # ------------------------------------------------------------------ tray
+
+    def start_tray(self):
+        try:
+            import pystray
+        except ImportError:
+            return
+        icon_img = qr_image("DeskVR", 2).resize((64, 64))
+        try:
+            from PIL import Image
+            path = os.path.join(getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__))), "deskvr.ico")
+            if os.path.exists(path):
+                icon_img = Image.open(path)
+        except OSError:
+            pass
+        menu = pystray.Menu(
+            pystray.MenuItem("Show DeskVR", lambda *_: self.root.after(0, self.show), default=True),
+            pystray.MenuItem("Get the phone app", lambda *_: self.open_app_page()),
+            pystray.MenuItem("Quit", lambda *_: self.root.after(0, self.quit)),
+        )
+        self.tray = pystray.Icon("DeskVR", icon_img, "DeskVR", menu)
+        threading.Thread(target=self.tray.run, daemon=True).start()
+
+    def hide(self):
+        if self.tray is None:
+            self.quit()
+        else:
+            self.root.withdraw()
+
+    def show(self):
+        self.root.deiconify()
+        self.root.lift()
+
+    def quit(self):
+        try:
+            self.srv.stop()
+        finally:
+            if self.tray is not None:
+                self.tray.stop()
+            self.root.destroy()
+
+
+def run(srv) -> int:
+    ui = App(srv)
+    try:
+        srv.start()
+    except OSError:
+        messagebox.showerror("DeskVR", srv.error or "Could not start.")
+        return 2
+    ui.refresh_static()
+    ui.start_tray()
+    ui.tick()
+    ui.root.mainloop()
+    return 0

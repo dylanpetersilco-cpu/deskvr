@@ -32,7 +32,8 @@ jobs:
           fi
           ./gradlew assembleRelease --stacktrace
       - name: Lint
-        run: ./gradlew lint --stacktrace
+        run: |
+          ./gradlew lint || { find app/build -name 'lint-results*.txt' -exec cat {} \; ; exit 1; }
       - name: Upload APK
         if: always()
         uses: actions/upload-artifact@v4

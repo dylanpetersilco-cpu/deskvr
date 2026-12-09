@@ -198,11 +198,13 @@ class QuickSettingsPanel(private val status: SystemStatus) : GlassPanel(760f, 40
 // Layouts popover
 // =====================================================================================================
 
-class LayoutsPanel : GlassPanel(600f, 140f) {
+class LayoutsPanel : GlassPanel(860f, 140f) {
     private val items = listOf(
         Triple(SnapLayout.ROW_OF_3.name, "Row of 3", "rowOf3"),
         Triple(SnapLayout.GRID_2X2.name, "2 × 2 grid", "grid2x2"),
         Triple(SnapLayout.CENTER_PLUS_SIDES.name, "Centre + sides", "centerSides"),
+        Triple(SnapLayout.DESK_GRID_2X3.name, "Desk 2 × 3", "grid2x2"),
+        Triple(SnapLayout.DESK_ARC.name, "Desk arc", "rowOf3"),
         Triple("gather", "Gather", "gather"),
         Triple("test", "Test pattern", "testPattern"),
     )
