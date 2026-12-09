@@ -160,6 +160,58 @@ The brief changed: the Windows PC is the computer, the phone is the display clie
     plugged into the PC, or the phone's Bluetooth keyboard, types into the screen you're working on. Needs
     mouse/keyboard control turned on in the PC app, like all input.
 
+## Pass 4 (December 2026): ghost hands, thin client, cable first, keyboard-and-mouse mode
+
+70. **Ghost hands are the default look.** White, see-through hands with a brighter outline and faint lines
+    where fingers lie over each other or the palm (so a fist still reads as fingers), the look of headset
+    "passthrough hands". Built from the same 21 tracked points as the camera cut-out, so it needs no camera
+    picture and shows with passthrough off too. One shader branch; the formula lives in core
+    (`HandMaskShape.ghostAlpha`) and is unit-tested. A held window makes the hand a little more solid.
+    Real / Skeleton / Both / Off stay in Settings. No Meta assets or code are used: it is drawn from scratch.
+71. **The hand model runs on the PC (thin client).** The phone sends each 640 x 480 camera picture as a JPEG
+    (about 35 KB) over the same encrypted link to `wss://PC:8766/hands`; the PC runs MediaPipe's hand
+    landmarker (Apache-2.0, `mediapipe==1.3.0`, model bundled in the exe) in VIDEO mode and answers with the
+    21 points per hand. The phone then does exactly what it did with its own results. At most 2 pictures are
+    in flight; a newer one replaces an unprocessed older one on the PC. If the PC can't (old PC app, no
+    model, PC stops answering for 1 s) the phone loads its own model and carries on; it tries the PC again
+    later. While first connecting the phone waits up to 3 s rather than loading its model for nothing.
+    This changes the brief's split (it put MediaPipe on the phone); Dylan asked on 9 Dec 2026 that the PC
+    do the heavy work. Rendering, video decode, head tracking and passthrough must stay on the phone: they
+    are what a headset display has to do locally.
+72. **Browser, Claude and YouTube open on the PC.** Picking them from the menu opens the page in the PC's
+    default browser, moves that window onto the PC display you are using (or the first shared one, which is
+    then opened in the headset) and maximises it there. Only http(s) addresses are accepted. The phone's
+    own web engine is still there (Settings > "apps on PC" off) and is used if the PC can't be reached.
+73. **The USB-C cable is the default connection.** New settings key (`pc_connection_v2`), so existing phones
+    switch too. Pairing tries the cable (127.0.0.1 through `adb reverse`) first and Wi-Fi only if no cable
+    answers. The PC window has a "USB-C cable" card with live status and a **Get USB tools** button that
+    downloads Google's free platform-tools (adb) into `%LOCALAPPDATA%\DeskVR\platform-tools` after you agree
+    to Google's terms; the zip is unpacked defensively (only `platform-tools/` files, no paths outside).
+    adb is not bundled because Google's SDK licence restricts redistribution.
+74. **Keyboard-and-mouse mode.** Hand tracking can be turned off (Settings, or Ctrl+Alt+Shift+H on the PC);
+    the camera then only shows passthrough. The PC's own keyboard and mouse drive the screens. Three things
+    make that usable: (a) the PC now **draws the mouse pointer into the video** (Desktop Duplication and
+    GDI leave it out, so it was invisible in the headset; a pointer move alone now sends a frame); (b) the
+    screen you look at steadily for 450 ms becomes active, and the PC moves its mouse pointer onto that
+    display and brings its top window forward (`/pointer/to`), so you don't have to know how Windows
+    arranged the virtual displays; (c) **PC keyboard shortcuts** for the headset, delivered by a long poll
+    (`GET /events`) so they work over the cable: Ctrl+Alt+Shift + arrows (move), Page Up/Down (distance),
+    +/- (size), Enter (press what the centre ring is on), M (menu), R (recenter), H (hands). Ctrl+Alt+arrow
+    alone was avoided because Intel graphics drivers rotate the screen with it. A headset that connects
+    later never replays old key presses.
+75. **One WebSocket server, always on.** Port 8766 now always runs (for `/hands`); `/control` (mouse and
+    keyboard injected from the headset) is still refused with 4003 unless "Allow mouse and keyboard
+    control" is ticked. Pointer-to-display and opening a web page need only the pairing token, like viewing.
+76. **Resize tool fixes.** (a) A corner grab is now measured from where the fist closed, so the screen no
+    longer jumps to the hand's position when the grab starts a few centimetres inside the corner (the hover
+    target is forgiving by design). (b) With the aspect lock on, the old maths took the larger of the width
+    and height changes, so moving the hand only sideways (or only up/down) inward could never make a screen
+    smaller; the change is now measured along the corner's diagonal. (c) Free (unlocked) resize follows width
+    and height separately from the same anchor. Unit tests cover all three.
+77. **Steadier camera for tracking.** The camera is held at 30 fps when it offers a fixed 30 fps range (in a
+    dim room auto-exposure otherwise drops to ~15 fps with long, blurry exposures), and digital video
+    stabilisation is forced off (it shifts the picture, which would misplace hands).
+
 ## Things deliberately left out
 
 39. **No position tracking (6DoF)**, per the original brief: seated, rotation only. Still true; see 54.

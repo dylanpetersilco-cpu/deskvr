@@ -3,7 +3,20 @@
 **Every day**
 1. Start `DeskVR-PC.exe` on the PC (or tick **Start with Windows** once). It sits in the tray
    (the DeskVR icon near the clock). Closing its window only hides it; use **Quit DeskVR** to stop.
-2. Open DeskVR on the phone and put it in the headset. Your screens come back where you left them.
+2. Plug the phone into the PC with a USB-C cable (the default connection; it works on school Wi-Fi).
+3. Open DeskVR on the phone and put it in the headset. Your screens come back where you left them.
+
+**USB-C cable, once**
+1. In the DeskVR window on the PC, press **Get USB tools (adb) from Google** (about 7 MB, free).
+2. On the phone: Settings > About phone > Software information > tap **Build number** 7 times, then
+   Settings > Developer options > turn on **USB debugging**.
+3. Plug in the cable. On the phone tap **Allow** (tick "Always allow from this computer").
+   The DeskVR window then says "Phone connected by cable".
+4. Pair: DeskVR on the phone > Settings > **Pair with PC** > scan the QR code. The cable is tried first.
+
+**Your hands** look like white, see-through "ghost" hands with a bright outline. The hand-tracking
+model runs on the PC; if the PC can't, the phone takes over by itself. Settings > Hands changes the look
+(Ghost, Real, Skeleton, Off) and where tracking runs.
 
 **Hands (no controllers)**
 | To do this | Do this |
@@ -17,6 +30,25 @@
 | Drag a window to another PC screen | Pinch, hold, move onto the other PC screen, release |
 | Open the menu | "Web" hand: thumb, index and little finger out, middle and ring curled, held briefly |
 | Recenter | Hold your open palm facing the camera until the ring fills (or press volume-down) |
+
+**Keyboard and mouse only (hand tracking off)**
+- Settings > Hands > turn **Hand tracking** off, or press **Ctrl + Alt + Shift + H** on the PC.
+- Use the PC's own keyboard and mouse. The mouse pointer is drawn on the screens in the headset.
+- Look at a screen for half a second to make it the active one; the mouse pointer jumps onto it.
+- PC shortcuts, all with **Ctrl + Alt + Shift** held:
+
+| Key | Does |
+|---|---|
+| Arrows | Move the screen you look at |
+| Page Up / Page Down | Bring it nearer / push it away |
+| + / - | Bigger / smaller |
+| Enter | Press the button you are looking at (the small ring in the middle of your view) |
+| M | Open or close the menu |
+| R | Recenter |
+| H | Hand tracking on / off |
+
+**Browser, Claude and YouTube** from the menu open in the PC's browser, on a PC screen, so the PC does
+the work (Settings can turn this off).
 
 **PC screens**
 - Dock > **PC** shows every display and app window the PC shares. **Add all monitors** opens all
@@ -34,10 +66,10 @@
 - **Minimize** hides a screen (Home brings it back); **Maximize** makes it big in front of you, again to undo.
 - Dock > **Layouts**: **Save 1-3** keeps the whole arrangement; **Open 1-3** brings it back.
 
-**Wired instead of Wi-Fi (optional)**
-- *USB debugging* way: Settings > PC > **USB cable** (needs Developer options on the phone).
-- *USB tethering* way (no developer options): plug in, turn on **USB tethering** on the phone, then
-  **Find my PC**. Turn mobile data off if you don't want the PC to use it for its internet.
+**Wi-Fi instead of the cable (optional, at home)**
+- Settings > PC > Connection > **Wi-Fi**, then **Find my PC**. School and office Wi-Fi often block it.
+- *USB tethering* also works without developer options: plug in, turn on **USB tethering** on the phone,
+  choose Wi-Fi in DeskVR, then **Find my PC**. Turn mobile data off if you don't want the PC to use it.
 
 **Security**: the link to your PC is encrypted. After pairing the phone shows a short security code;
 the PC window shows the same one.
