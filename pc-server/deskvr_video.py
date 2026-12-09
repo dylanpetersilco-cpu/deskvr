@@ -28,8 +28,11 @@ ENCODER_ORDER = ["h264_nvenc", "h264_qsv", "h264_amf", "h264_mf", "libx264"]
 # Low-latency options per encoder: no B-frames, no lookahead, SPS/PPS repeated on every keyframe
 # so a decoder can (re)start at any keyframe.
 ENCODER_OPTIONS = {
-    "h264_nvenc": {"preset": "p1", "tune": "ull", "zerolatency": "1", "rc": "cbr", "delay": "0"},
-    "h264_qsv": {"preset": "veryfast", "look_ahead": "0", "async_depth": "1"},
+    "h264_nvenc": {"preset": "p1", "tune": "ull", "zerolatency": "1", "rc": "cbr", "delay": "0",
+                   "forced-idr": "1"},
+    # forced_idr: without it QSV turns a requested keyframe into a non-IDR I-frame, which a
+    # decoder cannot start from (found on an Intel Iris Xe laptop: the phone would never get a picture).
+    "h264_qsv": {"preset": "veryfast", "look_ahead": "0", "async_depth": "1", "forced_idr": "1"},
     "h264_amf": {"usage": "ultralowlatency", "quality": "speed", "rc": "cbr"},
     "h264_mf": {"rate_control": "cbr", "scenario": "display_remoting", "hw_encoding": "1"},
     "libx264": {"preset": "ultrafast", "tune": "zerolatency", "x264-params": "repeat-headers=1:keyint=120:min-keyint=30"},
@@ -166,8 +169,10 @@ class H264Encoder:
         out = []
         for pkt in self.ctx.encode(frame):
             data = bytes(pkt)
-            flags = FLAG_KEYFRAME if pkt.is_keyframe else 0
-            if 7 in nal_types(data[:256]):
+            head = nal_types(data[:256])
+            # Some hardware encoders leave the key flag off an IDR packet; an IDR slice (type 5) is a keyframe.
+            flags = FLAG_KEYFRAME if (pkt.is_keyframe or 5 in head) else 0
+            if 7 in head:
                 flags |= FLAG_CONFIG
             out.append((flags, data))
         return out
