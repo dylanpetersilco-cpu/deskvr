@@ -187,6 +187,8 @@ def test_adb_output_parsing():
     assert u.parse_devices(out) == ["R5CW123ABC"]
     rev = "R5CW123ABC tcp:8765 tcp:8765\nR5CW123ABC tcp:8766 tcp:8766\n"
     assert u.parse_reverse_list(rev) == {("R5CW123ABC", 8765), ("R5CW123ABC", 8766)}
+    # A Galaxy S23 over USB names the link "UsbFfs", not its serial: the ports must still count.
+    assert u.reverse_ports("UsbFfs tcp:8765 tcp:8765\nUsbFfs tcp:8766 tcp:8766\n") == {8765, 8766}
 
 
 def test_key_names_cover_navigation_and_function_keys():

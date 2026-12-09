@@ -55,6 +55,9 @@ import deskvr_usb as usb
 import deskvr_video as video
 import deskvr_windows as capture_windows
 
+# A viewer going away: plain sockets raise the first three; over TLS it is an SSL EOF.
+DISCONNECTED = (ConnectionResetError, BrokenPipeError, ConnectionAbortedError, ssl.SSLEOFError, ssl.SSLZeroReturnError)
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 # config.json lives next to DeskVR-PC.exe when frozen (not in the temporary unpack folder).
 APP_DIR = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else HERE
@@ -400,7 +403,7 @@ class Handler(BaseHTTPRequestHandler):
                 finally:
                     cap.close()
                     enc.close()
-        except (ConnectionResetError, BrokenPipeError, ConnectionAbortedError):
+        except DISCONNECTED:
             print(f"Video viewer {self.client_address[0]} disconnected (display {index})")
         finally:
             Stats.remove(key)
@@ -448,7 +451,7 @@ class Handler(BaseHTTPRequestHandler):
                     dt = time.perf_counter() - t0
                     if dt < frame_time:
                         time.sleep(frame_time - dt)
-        except (ConnectionResetError, BrokenPipeError, ConnectionAbortedError):
+        except DISCONNECTED:
             print(f"Viewer {self.client_address[0]} disconnected")
 
 
@@ -486,7 +489,7 @@ class Handler(BaseHTTPRequestHandler):
                 dt = time.perf_counter() - t0
                 if dt < frame_time:
                     time.sleep(frame_time - dt)
-        except (ConnectionResetError, BrokenPipeError, ConnectionAbortedError):
+        except DISCONNECTED:
             pass
 
     # ------------------------------------------------------------ "Get the phone app" page
