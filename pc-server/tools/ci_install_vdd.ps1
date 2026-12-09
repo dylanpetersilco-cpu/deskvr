@@ -49,5 +49,11 @@ public static class DevInstall {
 }
 "@
 Write-Host "Install: $([DevInstall]::Install($inf, 'Root\MttVDD'))"
+# If the direct driver update didn't bind, let pnputil stage the driver and install it on the new device.
+pnputil /add-driver $inf /install
+Start-Sleep -Seconds 5
+Get-PnpDevice | Where-Object { $_.InstanceId -like "ROOT\DISPLAY\*" -or $_.FriendlyName -match "Virtual" } |
+    ForEach-Object { Write-Host "Device: $($_.InstanceId) $($_.FriendlyName) $($_.Status)"; Get-PnpDeviceProperty -InstanceId $_.InstanceId -KeyName DEVPKEY_Device_HardwareIds | ForEach-Object { Write-Host "  hwid: $($_.Data)" } }
+pnputil /scan-devices
 Start-Sleep -Seconds 8
 Get-PnpDevice -Class Display | Format-Table -AutoSize Status, FriendlyName, InstanceId
