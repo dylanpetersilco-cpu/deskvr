@@ -48,7 +48,7 @@ The brief's four categories, for every acceptance criterion:
 | Wi-Fi connection | **Implemented, not hardware-verified** | |
 | Encrypted link | **Verified (tests over real TLS sockets)** | HTTPS, pinning, 426 for plain requests, WSS control |
 | Performance measurements | **Partially implemented** | PC-side capture/encode measured on VMs; phone decode and capture-to-decoded latency are now measured live in the headset overlay but have never been run |
-| Display resolution / count from the headset | **Implemented, not verified** | mode choice unit-tested; reading modes runs on the Windows VM; no mode was actually changed in CI |
+| Display resolution / count from the headset | **Resolution: verified on the CI Windows VM. Count: implemented, not verified** | on a real virtual display the CI runner changed 1920x1080 to the next size, then to portrait 1440x2560, and Windows reported the new mode back ("DISPLAY MODE CHANGE OK", "PORTRAIT OK"); never tried from a phone or on Dylan's PC; changing the count needs UAC, so it isn't run in CI |
 | Regression testing | **Verified (CI)** | every push runs all Android, core and PC tests plus Windows smoke tests |
 | Arbitrary Android apps as screens | **Blocked (platform)** | Android only lets system apps host other apps' windows (DECISIONS 55) |
 
