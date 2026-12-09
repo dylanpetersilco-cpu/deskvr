@@ -849,6 +849,7 @@ class VrScene(
         val wins = info.windows.map { PcPickItem("src:${it.id}", it.title.take(28), "App window", "window", it.id in open) }
         pcPicker.items = (mons + wins).take(PcPickerPanel.MAX_TILES)
         pcPicker.gridLayout = settings.desktopLayoutPreset == SnapLayout.DESK_GRID_2X3.name
+        pcPicker.virtualCount = info.virtualCount
         pcPicker.message = when {
             info.windowsSupported && info.windows.isEmpty() -> "No app windows open on the PC."
             !info.windowsSupported -> "Window sharing needs the new DeskVR-PC app."
@@ -926,6 +927,18 @@ class VrScene(
         }
     }
 
+    /** Runs a PC request off the GL thread and shows its answer (or the PC's reason it refused) as a toast. */
+    private fun pcBackground(pending: String, nowMs: Long, work: () -> String) {
+        showMessage(pending, nowMs, icon = "pcLink")
+        Thread {
+            val msg = try { work() } catch (e: Exception) { PcApi.explain(e) }
+            post {
+                showMessage(msg, SystemClock.uptimeMillis(), icon = "pc")
+                refreshPcInfo { info, _ -> if (info != null && pcPicker.visible) fillPcPicker(info) }
+            }
+        }.start()
+    }
+
     /** Fetches PC info on a background thread; [done] runs on the GL thread. */
     private fun refreshPcInfo(done: ((PcInfo?, String?) -> Unit)?) {
         if (!pcApi.configured) { done?.invoke(null, "Set the PC address in Settings"); return }
@@ -968,6 +981,24 @@ class VrScene(
                 e.state = ScreenOrientation.next(e.state.copy(curved = false))
                 showMessage(ScreenOrientation.of(e.state).label, nowMs, icon = "orient")
                 layoutDirty = true
+            }
+            "res" -> {
+                val pc = e.content as? PcScreenContent
+                val mon = pc?.monitor ?: 0
+                val info = pcInfo
+                if (pc == null || mon <= 0) { showMessage("Only whole Windows displays have a resolution to change", nowMs, icon = "alert"); return }
+                if (info != null && !info.canChange(mon)) {
+                    showMessage("The PC only lets the headset change virtual displays (display_changes in the PC's config.json)", nowMs, icon = "alert"); return
+                }
+                val ca = pc.contentAspect
+                val pa = e.state.size.aspect
+                // A screen whose shape no longer matches the picture (freeform or rotated to portrait):
+                // make the Windows display that shape (turned 90 degrees for portrait). Otherwise: next size.
+                val match = ca != null && kotlin.math.abs(ca / pa - 1f) > 0.03f
+                pcBackground(if (match) "Matching display $mon to this screen's shape…" else "Next resolution for display $mon…", nowMs) {
+                    val wh = if (match) pcApi.setDisplayMode(mon, aspect = pa) else pcApi.setDisplayMode(mon, next = true)
+                    "Display $mon is now $wh"
+                }
             }
             "lock" -> {
                 e.state = e.state.copy(aspectLocked = !e.state.aspectLocked)
@@ -1044,6 +1075,13 @@ class VrScene(
             }
             pcPicker -> when {
                 id == "pc.all" -> { addAllMonitors(nowMs); pcPicker.visible = false }
+                id == "pc.vless" || id == "pc.vmore" -> {
+                    val cur = pcInfo?.virtualCount ?: 0
+                    val n = if (id == "pc.vmore") (if (cur == 0) 3 else cur + 1) else cur - 1
+                    if (n < 1 || n > 8) { showMessage(if (n < 1) "Use Remove virtual monitors in the PC app to remove the last one" else "8 virtual monitors is the most", nowMs, icon = "alert"); return }
+                    pcBackground("Asking the PC for $n virtual monitor(s)…", nowMs) { pcApi.requestVirtualCount(n) +
+                        " You may need to lift the headset: Windows shows its permission prompt on a screen DeskVR can't stream." }
+                }
                 id == "pc.grid" || id == "pc.arc" -> {
                     val preset = if (id == "pc.grid") SnapLayout.DESK_GRID_2X3 else SnapLayout.DESK_ARC
                     updateSettings(settings.copy(desktopLayoutPreset = preset.name), persist = true)

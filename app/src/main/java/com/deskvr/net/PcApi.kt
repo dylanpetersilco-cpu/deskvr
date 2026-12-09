@@ -43,7 +43,17 @@ data class PcInfo(
     val video: Boolean = false,
     val windowsSupported: Boolean = false,
     val windows: List<PcWindow> = emptyList(),
+    /** Which displays the headset may change: "virtual" (default), "all" or "off". */
+    val displayChanges: String = "virtual",
+    /** Virtual Display Driver monitors on the PC (0 = not installed). */
+    val virtualCount: Int = 0,
 ) {
+    fun canChange(monitor: Int): Boolean = when (displayChanges) {
+        "all" -> true
+        "virtual" -> monitors.firstOrNull { it.index == monitor }?.virtual == true
+        else -> false
+    }
+
     /** Aspect ratio of a source id ("monitor:N", "window:H" or a bare monitor number), 16:9 if unknown. */
     fun aspectOf(source: String): Float {
         val id = normalizeSource(source)
@@ -186,7 +196,8 @@ class PcApi(
                 PcWindow(w.getString("id"), w.optString("title", "Window"), w.optInt("width"), w.optInt("height"))
             }
             return PcInfo(list, json.optBoolean("control_enabled", false), json.optInt("control_port", port() + 1),
-                json.optBoolean("video", false), json.optBoolean("windows_supported", false), windows)
+                json.optBoolean("video", false), json.optBoolean("windows_supported", false), windows,
+                json.optString("display_changes", "virtual"), json.optInt("virtual_count", 0))
         }
     }
 
@@ -203,6 +214,36 @@ class PcApi(
             if (r.code == 426) throw IllegalStateException("The PC app is older or newer than this phone app. Update both from the same DeskVR download.")
             if (!r.isSuccessful) throw IllegalStateException("PC companion answered ${r.code}")
             return JSONObject(r.body.string()).getString("token")
+        }
+    }
+
+    /**
+     * Blocking: changes a Windows display's mode. Exactly one of: [next] (next bigger resolution),
+     * [aspect] (the listed mode closest to that width/height, e.g. a freeform-resized screen), or [width]x[height].
+     * Returns the new "WxH" or throws with the PC's reason.
+     */
+    fun setDisplayMode(monitor: Int, next: Boolean = false, aspect: Float = 0f, width: Int = 0, height: Int = 0): String {
+        val b = baseUrl("display/set").newBuilder().addQueryParameter("monitor", monitor.toString())
+        when {
+            next -> b.addQueryParameter("next", "1")
+            aspect > 0f -> b.addQueryParameter("aspect", "%.4f".format(java.util.Locale.ROOT, aspect))
+            else -> b.addQueryParameter("w", width.toString()).addQueryParameter("h", height.toString())
+        }
+        client.newCall(Request.Builder().url(b.build()).build()).execute().use { r ->
+            val text = r.body.string()
+            if (!r.isSuccessful) throw IllegalStateException(text.ifBlank { "PC answered ${r.code}" })
+            val m = JSONObject(text).getJSONObject("mode")
+            return "${m.getInt("width")}x${m.getInt("height")}"
+        }
+    }
+
+    /** Blocking: asks the PC for [count] virtual monitors. The PC window asks the user, then Windows asks (UAC). */
+    fun requestVirtualCount(count: Int): String {
+        val url = baseUrl("display/count").newBuilder().addQueryParameter("n", count.toString()).build()
+        client.newCall(Request.Builder().url(url).build()).execute().use { r ->
+            val text = r.body.string()
+            if (!r.isSuccessful) throw IllegalStateException(text.ifBlank { "PC answered ${r.code}" })
+            return JSONObject(text).optString("message", "Confirm on your PC.")
         }
     }
 

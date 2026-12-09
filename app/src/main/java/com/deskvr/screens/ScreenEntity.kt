@@ -50,6 +50,8 @@ class ScreenEntity(var state: ScreenState, val content: ScreenContent, val creat
     fun spawnProgress(nowMs: Long) = if (createdMs == 0L) 1f else ((nowMs - createdMs) / GlassTokens.Motion.slowMs).coerceIn(0f, 1f)
 
     fun topIds(): List<String> = if (state.isWeb) listOf("back", "reload", "address", "rotate", "size", "lock", "curve", "orient", "min", "max")
+    else if (state.kind == com.deskvr.core.screens.ScreenKind.PC_MONITOR && state.source.removePrefix("monitor:").all { it.isDigit() })
+        listOf("title", "rotate", "size", "lock", "res", "curve", "orient", "min", "max")
     else listOf("title", "rotate", "size", "lock", "curve", "orient", "min", "max")
 
     fun chrome(): ChromeGeometry {

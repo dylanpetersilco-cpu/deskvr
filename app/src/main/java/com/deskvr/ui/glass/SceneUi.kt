@@ -106,7 +106,7 @@ object WindowChrome {
                 val icon = when (id) {
                     "back" -> "back"; "reload" -> "reload"; "rotate" -> "rotate"; "size" -> "size"; "curve" -> "curve"
                     "lock" -> if (e.state.aspectLocked) "lock" else "unlock"
-                    "orient" -> "orient"; "min" -> "minimize"; "max" -> "maximize"
+                    "orient" -> "orient"; "min" -> "minimize"; "max" -> "maximize"; "res" -> "pc"
                     else -> "more"
                 }
                 val st = Controls.State(ctx.anim.hover(key + id, e.hoveredButton == id, nowMs), 0f, false, false)

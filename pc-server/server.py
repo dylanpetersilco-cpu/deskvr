@@ -20,6 +20,9 @@ Endpoints (all need the token, as X-DeskVR-Token or ?token=..., except /pair, /h
   GET /stream?monitor=1&w=1280&h=720&fps=30 -> multipart/x-mixed-replace MJPEG (fallback)
   GET /stats      -> JSON encoder/capture timings per open stream
   GET /time       -> {"now_us": PC wall clock}; the headset uses it to measure end-to-end video latency
+  GET /display/modes?monitor=N -> current mode and the modes Windows lists for that display
+  GET /display/set?monitor=N&next=1 | &aspect=1.78 | &w=..&h=..[&hz=..] -> change it (virtual displays by default)
+  GET /display/count?n=4 -> ask for more/fewer virtual monitors; confirmed in the PC window (+ Windows UAC)
   GET /health     -> "ok"
 UDP 47620: answers "DESKVR-FIND 1" so the headset can find this PC on Wi-Fi.
 USB: run with adb installed and the phone plugged in; ports are forwarded with adb reverse.
@@ -45,6 +48,7 @@ import deskvr_apppage as apppage
 import deskvr_capture as capture
 import deskvr_common as common
 import deskvr_displays as displays
+import deskvr_modes as modes
 import deskvr_pairing as pairing
 import deskvr_tls as tls
 import deskvr_usb as usb
@@ -123,6 +127,9 @@ class Handler(BaseHTTPRequestHandler):
     pair: pairing.Pairing | None = None
     # This PC's certificate. None = TLS unavailable (then plain HTTP serves everything, as before).
     identity: tls.Identity | None = None
+    # Set by the PC window: asks you to confirm a virtual monitor count requested from the headset.
+    # None in console mode, where the request is refused (the driver is never changed unconfirmed).
+    count_request = None
     server_version = "DeskVR/1.0"
     protocol_version = "HTTP/1.1"
 
@@ -163,12 +170,22 @@ class Handler(BaseHTTPRequestHandler):
         token = (q.get("token") or [self.headers.get("X-DeskVR-Token")])[0]
         if not common.token_ok(self.cfg.token, token):
             return self._deny(401, "bad token")
+        if url.path in ("/video", "/stream") and (q.get("monitor") or [None])[0]:
+            try:
+                if int(q["monitor"][0]) in self.cfg.disabled_monitors:
+                    return self._deny(403, "this display is not shared (ticked off in the DeskVR window)")
+            except ValueError:
+                pass
         if url.path == "/monitors":
             mons = list_monitors()
             data = json.loads(common.monitors_json(mons, self.cfg))
             for entry, m in zip(data["monitors"], mons):
                 entry["name"] = m.get("name", "")
                 entry["virtual"] = bool(m.get("virtual", False))
+            # Keep Windows numbering (the index), but leave out displays you chose not to share.
+            data["monitors"] = [e for e in data["monitors"] if e["index"] not in self.cfg.disabled_monitors]
+            data["display_changes"] = self.cfg.display_changes
+            data["virtual_count"] = displays.vdd_status().get("count", 0)
             data["video"] = True
             data["vdd"] = displays.vdd_status()
             # Single app windows (PrintWindow, no driver). MJPEG only for now.
@@ -181,11 +198,91 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"streams": Stats.snapshot()})
         if url.path == "/time":
             return self._json({"now_us": video.now_us()})
+        if url.path == "/display/modes":
+            return self._display_modes(q)
+        if url.path == "/display/set":
+            return self._display_set(q)
+        if url.path == "/display/count":
+            return self._display_count(q)
         if url.path == "/stream":
             return self._stream(q)
         if url.path == "/video":
             return self._video(q)
         return self._deny(404, "not found")
+
+    # ------------------------------------------------------------ display management from the headset
+
+    def _monitor(self, q) -> dict | None:
+        try:
+            idx = int((q.get("monitor") or ["0"])[0])
+        except ValueError:
+            return None
+        mons = list_monitors()
+        return mons[idx - 1] if 1 <= idx <= len(mons) else None
+
+    def _display_modes(self, q):
+        mon = self._monitor(q)
+        if mon is None:
+            return self._deny(404, "no such display")
+        device = mon.get("device", "")
+        cur = modes.current_mode(device) if device else None
+        listed = modes.list_modes(device) if device else []
+        return self._json({
+            "device": device, "virtual": bool(mon.get("virtual")),
+            "changeable": modes.can_change(self.cfg.display_changes, bool(mon.get("virtual"))) and bool(device),
+            "current": cur[0].as_dict() | {"orientation": cur[1]} if cur else None,
+            "resolutions": [{"width": w, "height": h, "hz": modes.best_hz(listed, w, h)} for (w, h) in modes.resolutions(listed)],
+        })
+
+    def _display_set(self, q):
+        mon = self._monitor(q)
+        if mon is None:
+            return self._deny(404, "no such display")
+        if not modes.can_change(self.cfg.display_changes, bool(mon.get("virtual"))):
+            return self._deny(403, "changing this display from the headset is off (display_changes in config.json)")
+        device = mon.get("device", "")
+        cur = modes.current_mode(device) if device else None
+        if cur is None:
+            return self._deny(503, "Windows did not report this display's mode")
+        listed = modes.list_modes(device)
+
+        def num(name, kind=float):
+            v = (q.get(name) or [None])[0]
+            try:
+                return kind(v) if v is not None else None
+            except ValueError:
+                return None
+        if q.get("next"):
+            target = modes.next_mode(listed, cur[0])
+        elif num("aspect"):
+            target = modes.mode_for_aspect(listed, num("aspect"), cur[0])
+        elif num("w", int) and num("h", int):
+            w, h = num("w", int), num("h", int)
+            land = (w, h) if w >= h else (h, w)
+            target = modes.Mode(w, h, num("hz", int) or modes.best_hz(listed, *land) or cur[0].hz)
+        else:
+            return self._deny(400, "say next=1, aspect=..., or w=..&h=..")
+        if target is None:
+            return self._deny(404, "no matching mode")
+        result = modes.set_mode(device, target)
+        print(f"Display {device}: {target.width}x{target.height}@{target.hz} requested from the headset -> {result}")
+        if result != "ok":
+            return self._deny(409, f"Windows refused {target.width}x{target.height}: {result}")
+        return self._json({"ok": True, "mode": target.as_dict()})
+
+    def _display_count(self, q):
+        try:
+            n = int((q.get("n") or ["0"])[0])
+        except ValueError:
+            n = 0
+        if not 1 <= n <= common.MAX_VIRTUAL_MONITORS:
+            return self._deny(400, f"n must be 1..{common.MAX_VIRTUAL_MONITORS}")
+        ask = type(self).count_request
+        if ask is None:
+            return self._deny(409, "open the DeskVR window on the PC to change the number of virtual monitors")
+        ask(n)
+        return self._json({"pending": True, "count": n,
+                           "message": "Confirm on your PC: DeskVR asks first, then Windows asks for permission."})
 
     def _json(self, obj) -> None:
         body = json.dumps(obj).encode()

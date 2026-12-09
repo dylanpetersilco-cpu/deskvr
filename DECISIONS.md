@@ -134,6 +134,26 @@ The brief changed: the Windows PC is the computer, the phone is the display clie
     and the release lands there, so Windows itself carries the window, file or text across. Works for
     whole displays, not single shared app windows.
 
+## Pass 3: display management from the headset
+
+66. **Resolution, refresh rate and portrait orientation of a Windows display are set from the headset**
+    (the *display* button on a PC display's top pill). If the screen's shape no longer matches the picture
+    (freeform-resized or rotated to portrait), it asks Windows for the listed mode closest to that shape,
+    turning the display 90° for portrait; otherwise it steps to the next bigger listed resolution. Refresh
+    prefers 60 Hz (the stream never exceeds 60 fps). The companion uses the documented
+    `ChangeDisplaySettingsExW` with a `CDS_TEST` dry run first, only modes the driver lists, sizes capped at
+    4K. No admin rights needed. **Only virtual displays by default** (`display_changes` in config.json:
+    `virtual`/`all`/`off`) so the headset can never blank your real monitor. Verified in CI only as far as
+    reading modes on a GitHub Windows VM; actually changing a mode was not run there.
+67. **Virtual monitor count from the headset** (PC picker: *Fewer virtual* / *More virtual*). The headset only
+    *asks*: the PC window shows the same install plan as its own button and needs your OK, then Windows asks
+    for administrator permission. Console mode refuses. Honest limit: UAC appears on Windows' secure desktop,
+    which screen capture cannot see, so you have to lift the headset to answer it.
+68. **Unticked monitors are now really unshared.** The PC window's "What the phone can show" checkboxes were
+    saved but not enforced, and the window crashed on start (`MAX_VIRTUAL_MONITORS` and `disabled_monitors`
+    were referenced but never defined; CI only started the exe headless). Both fixed; `/monitors` hides and
+    `/video`/`/stream` refuse an unticked display, and CI now builds the PC window on a Windows VM.
+
 ## Things deliberately left out
 
 39. **No position tracking (6DoF)**, per the original brief: seated, rotation only. Still true; see 54.

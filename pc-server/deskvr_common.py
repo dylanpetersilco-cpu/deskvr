@@ -9,6 +9,8 @@ import secrets
 from dataclasses import asdict, dataclass, field
 
 BOUNDARY = "deskvrframe"
+# Most virtual monitors DeskVR asks the Virtual Display Driver for (its settings allow 1..8).
+MAX_VIRTUAL_MONITORS = 8
 
 
 @dataclass
@@ -33,6 +35,11 @@ class Config:
     start_with_windows: bool = False
     # How many virtual monitors "Add virtual monitors" asks the driver for.
     virtual_monitors: int = 3
+    # Which displays the headset may change resolution/orientation of: "virtual" (default: only
+    # Virtual Display Driver monitors, never your real screen), "all", or "off".
+    display_changes: str = "virtual"
+    # Displays (1-based, Windows order) the PC window's "What the phone can show" has unticked.
+    disabled_monitors: list[int] = field(default_factory=list)
     token: str = field(default_factory=lambda: secrets.token_urlsafe(9))
 
 
