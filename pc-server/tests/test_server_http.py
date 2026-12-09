@@ -56,6 +56,7 @@ def running(monkeypatch):
     cfg = c.Config(token="tok123", default_fps=30)
     server.Handler.cfg = cfg
     server.Handler.pair = p.Pairing()
+    server.Handler.identity = None  # plain HTTP here; test_tls.py covers the encrypted path
     srv = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
     srv.daemon_threads = True
     threading.Thread(target=srv.serve_forever, daemon=True).start()

@@ -71,7 +71,11 @@ class VrActivity : ComponentActivity(), SceneHost {
 
         head = HeadTracker(this) { displayRotation }
         hands = HandTracker(applicationContext)
-        val pcApi = PcApi({ settings.pcEffectiveHost }, { settings.pcPort }, { settings.pcToken })
+        val pcApi = PcApi({ settings.pcEffectiveHost }, { settings.pcPort }, { settings.pcToken }, { settings.pcCertPin }) { fp ->
+            // Paired before the encrypted link existed (or by typing a token): keep the PC's key from now on.
+            settings = settings.copy(pcCertPin = fp)
+            lifecycleScope.launch(Dispatchers.IO) { repo.savePcCertPin(fp) }
+        }
         val feedback = Feedback(this)
         scene = VrScene(this, settings, head, hands, passthrough, feedback, pcApi, this)
         if (intent?.getBooleanExtra(EXTRA_CALIBRATE, false) == true) scene.startCalibration()

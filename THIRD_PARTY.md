@@ -41,6 +41,7 @@ The hand-landmark model file comes from Google's MediaPipe model card (Apache-2.
 | NumPy | 2.5.5 | BSD-3-Clause | |
 | PyAV | 19.0.2 | BSD-3-Clause | **its wheels bundle FFmpeg (LGPL-2.1+) and x264 (GPL-2.0+)**, see below |
 | websockets | 17.4 | BSD-3-Clause | input bridge |
+| cryptography | 51.0.1 | Apache-2.0 OR BSD-3-Clause | makes the PC's TLS certificate once (encrypted link) |
 | pynput | 1.8.2 | LGPL-3.0 | mouse/keyboard (used unmodified) |
 | qrcode | 8.2 | BSD-3-Clause | pairing QR |
 | pystray | 0.19.5 | LGPL-3.0 | tray icon (used unmodified) |

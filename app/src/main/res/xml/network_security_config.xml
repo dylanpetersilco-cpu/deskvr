@@ -1,13 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Cleartext (http://) is needed only for the PC companion on the local network.
-  Android's config cannot list an IP address typed by the user at runtime, so cleartext is
-  permitted here and the app enforces the narrow rule in code: LanOnlyCleartextInterceptor
-  refuses any http:// request whose host is not the configured PC address on a private LAN range.
-  Web pages are rendered by GeckoView, which does not use this configuration.
+  No cleartext at all. The PC companion is reached over HTTPS/WSS with its own certificate, which
+  PcApi pins by SHA-256 (from the pairing QR code, or learned on first connection after pairing by
+  code), so it does not need a certificate authority. LanOnlyCleartextInterceptor stays as a second
+  guard. Web pages are rendered by GeckoView, which does not use this configuration.
 -->
 <network-security-config>
-    <base-config cleartextTrafficPermitted="true">
+    <base-config cleartextTrafficPermitted="false">
         <trust-anchors>
             <certificates src="system" />
         </trust-anchors>

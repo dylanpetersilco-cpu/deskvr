@@ -132,7 +132,10 @@ class App:
         self._qr_img = ImageTk.PhotoImage(img)
         self.qr.configure(image=self._qr_img)
         self.addr.configure(text=f"Or use Find my PC in the headset and type the code {self.srv.pair.code} "
-                                 f"(valid 10 minutes). Address {self.srv.hosts[0]}  port {self.srv.cfg.port}.")
+                                 f"(valid 10 minutes). Address {self.srv.hosts[0]}  port {self.srv.cfg.port}.\n"
+                                 + (f"Encrypted link. Security check code: {self.srv.identity.check_code} "
+                                    "(the headset shows the same after pairing)." if self.srv.identity else
+                                    f"Encryption unavailable: {self.srv.tls_error}"))
         for w in self.mon_frame.winfo_children():
             w.destroy()
         self.mon_vars = {}

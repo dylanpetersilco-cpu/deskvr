@@ -68,6 +68,7 @@ time.sleep(1.0)
 
 server.Handler.cfg = common.Config(token="ci-token")
 server.Handler.pair = pairing.Pairing()
+server.Handler.identity = None  # plain HTTP on loopback for this check
 srv = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
 srv.daemon_threads = True
 threading.Thread(target=srv.serve_forever, daemon=True).start()

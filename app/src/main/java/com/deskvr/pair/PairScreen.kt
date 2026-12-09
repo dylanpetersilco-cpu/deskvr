@@ -46,6 +46,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import com.deskvr.core.config.PcConnection
+import com.deskvr.core.net.CertPin
 import com.deskvr.core.net.PairingCode
 import com.deskvr.net.FoundPc
 import com.deskvr.net.PcApi
@@ -82,21 +83,27 @@ fun PairScreen(
     var code by remember { mutableStateOf("") }
 
     /** Trades the 6-digit [code] for the PC's token (GET /pair), saves the connection, then checks it. */
-    fun pair(host: String, port: Int, code: String, name: String) {
+    fun pair(host: String, port: Int, code: String, name: String, fingerprint: String = "") {
         scope.launch {
             val label = name.ifBlank { host }
             status = "Pairing with $label…"
             val msg = withContext(Dispatchers.IO) {
                 try {
-                    val token = PcApi({ host }, { port }, { "" }).pair(code, android.os.Build.MODEL ?: "headset")
+                    // From the QR code the PC's certificate is pinned before the first byte; by typed code it is
+                    // learned on this connection and shown as a check code to compare with the PC window.
+                    val api = PcApi({ host }, { port }, { "" }, { fingerprint })
+                    val token = api.pair(code, android.os.Build.MODEL ?: "headset")
+                    val pin = fingerprint.ifEmpty { api.learnedPin }
                     val cur = repo.settings.first()
-                    repo.save(cur.copy(pcHost = host, pcPort = port, pcToken = token, pcConnection = PcConnection.WIFI))
-                    val info = PcApi({ host }, { port }, { token }).fetchInfo()
+                    repo.save(cur.copy(pcHost = host, pcPort = port, pcToken = token, pcCertPin = pin, pcConnection = PcConnection.WIFI))
+                    val info = PcApi({ host }, { port }, { token }, { pin }).fetchInfo()
                     paired = true
-                    "Paired with $label: ${info.monitors.size} display(s)" +
-                        (if (info.windows.isNotEmpty()) " and ${info.windows.size} window(s)" else "") + "."
+                    "Paired with $label over an encrypted link: ${info.monitors.size} display(s)" +
+                        (if (info.windows.isNotEmpty()) " and ${info.windows.size} window(s)" else "") +
+                        ". Security check code ${CertPin.checkCode(pin)}" +
+                        (if (fingerprint.isNotEmpty()) " (verified from the QR code)." else ": the PC window should show the same.")
                 } catch (e: Exception) {
-                    "Couldn't pair with $label: ${e.message}. Is DeskVR running on the PC, and are both on the same Wi-Fi?"
+                    "Couldn't pair with $label: ${PcApi.explain(e)}. Is DeskVR running on the PC, and are both on the same Wi-Fi?"
                 }
             }
             status = msg
@@ -124,7 +131,7 @@ fun PairScreen(
                 QrPreview(lifecycleOwner, Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(24.dp))) { text ->
                     val p = PairingCode.parse(text)
                     if (p == null) { status = "That QR code isn't from DeskVR-PC."; false }
-                    else { pair(p.host, p.port, p.code, p.name); true }
+                    else { pair(p.host, p.port, p.code, p.name, p.fingerprint); true }
                 }
             } else if (!hasCam) {
                 OutlinedButton(onClick = { askCam.launch(Manifest.permission.CAMERA) }, shape = CircleShape) { Text("Allow the camera to scan") }

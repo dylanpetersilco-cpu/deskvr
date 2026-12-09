@@ -41,6 +41,7 @@ import com.deskvr.core.config.PcVideoMode
 import com.deskvr.core.screens.AspectPreset
 import com.deskvr.core.screens.ResizeMode
 import com.deskvr.net.FoundPc
+import com.deskvr.core.net.CertPin
 import com.deskvr.net.PcApi
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
@@ -239,8 +240,10 @@ private fun PcSetup(cur: DeskVrSettings, deviceModel: String, update: (DeskVrSet
     var code by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var showAdvanced by remember { mutableStateOf(false) }
-    val api = remember(cur.pcConnection, cur.pcHost, cur.pcPort, cur.pcToken) {
-        PcApi({ cur.pcEffectiveHost }, { cur.pcPort }, { cur.pcToken })
+    // Pairing by code here starts a new trust: the PC's key is learned on this connection (trust on first use).
+    var learnedPin by remember { mutableStateOf("") }
+    val api = remember(cur.pcConnection, cur.pcHost, cur.pcPort, cur.pcToken, cur.pcCertPin) {
+        PcApi({ cur.pcEffectiveHost }, { cur.pcPort }, { cur.pcToken }, { cur.pcCertPin }) { learnedPin = it }
     }
 
     ChoiceRow("Connection", listOf("Wi-Fi" to PcConnection.WIFI, "USB cable" to PcConnection.USB), cur.pcConnection) {
@@ -278,10 +281,13 @@ private fun PcSetup(cur: DeskVrSettings, deviceModel: String, update: (DeskVrSet
             busy = true; message = "Pairing…"
             scope.launch {
                 message = try {
-                    val token = withContext(Dispatchers.IO) { api.pair(code, deviceModel) }
-                    update(cur.copy(pcToken = token)); code = ""
-                    "Paired. Open PC displays from the dock in VR."
-                } catch (e: Exception) { e.message ?: "Pairing failed" }
+                    val fresh = PcApi({ cur.pcEffectiveHost }, { cur.pcPort }, { "" })
+                    val token = withContext(Dispatchers.IO) { fresh.pair(code, deviceModel) }
+                    val pin = fresh.learnedPin
+                    update(cur.copy(pcToken = token, pcCertPin = pin)); code = ""
+                    "Paired over an encrypted link. Security check code ${CertPin.checkCode(pin)}: the PC window shows " +
+                        "the same one. Open PC displays from the dock in VR."
+                } catch (e: Exception) { PcApi.explain(e) }
                 busy = false
             }
         }) { Text("Pair") }
@@ -296,7 +302,7 @@ private fun PcSetup(cur: DeskVrSettings, deviceModel: String, update: (DeskVrSet
                     "Connected: ${info.monitors.size} display(s)" + (if (virt > 0) ", $virt virtual" else "") +
                         (if (info.video) ", H.264 video" else ", MJPEG only (update the PC companion)") +
                         (if (info.controlEnabled) ", mouse/keyboard on." else ", mouse/keyboard off (allow_control in the PC's config.json).")
-                } catch (e: Exception) { e.message ?: "Couldn't reach the PC" }
+                } catch (e: Exception) { PcApi.explain(e) }
                 busy = false
             }
         }) { Text("Test connection") }
@@ -313,6 +319,10 @@ private fun PcSetup(cur: DeskVrSettings, deviceModel: String, update: (DeskVrSet
     if (showAdvanced) {
         if (cur.pcConnection == PcConnection.WIFI) TextRow("PC address (e.g. 192.168.1.20)", cur.pcHost) { update(cur.copy(pcHost = it)) }
         TextRow("Port", cur.pcPort.toString(), number = true) { v -> v.toIntOrNull()?.let { update(cur.copy(pcPort = it)) } }
-        TextRow("Token (instead of a pairing code)", cur.pcToken) { update(cur.copy(pcToken = it)) }
+        TextRow("Token (instead of a pairing code)", cur.pcToken) { update(cur.copy(pcToken = it, pcCertPin = "")) }
+        val pin = cur.pcCertPin.ifEmpty { learnedPin }
+        Text(if (pin.isEmpty()) "PC security key: learned on the next connection"
+            else "PC security check code: ${CertPin.checkCode(pin)} (compare with the PC window)",
+            style = MaterialTheme.typography.bodySmall)
     }
 }

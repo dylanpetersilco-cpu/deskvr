@@ -33,7 +33,8 @@
 | Mode | How the phone reaches the PC | Notes |
 |---|---|---|
 | Wi-Fi | The PC's LAN address (found with *Find my PC*, UDP broadcast on port 47620) | Companion binds the LAN address only, plus loopback; private-network clients only |
-| USB cable | `127.0.0.1` on the phone, forwarded to the PC by `adb reverse` (the companion keeps it set up) | Needs USB debugging and adb on the PC. The cable carries data; the S23 cannot take video **in** over USB-C |
+| USB cable (adb) | `127.0.0.1` on the phone, forwarded to the PC by `adb reverse` (the companion keeps it set up) | Needs USB debugging and adb on the PC. The cable carries data; the S23 cannot take video **in** over USB-C |
+| USB cable (tethering) | The PC's address on the phone's USB-tethering network, found by *Find my PC* (the phone broadcasts on every interface) | No developer mode or adb. Windows has the RNDIS/NCM driver built in. Windows may also route its internet through the phone while it is on (see DECISIONS 59). Not tried with a real phone |
 
 Bluetooth is not used for video (too slow). Samsung DeX is not part of the design.
 
@@ -49,6 +50,12 @@ Each headset screen opens its own `/video?monitor=N` stream. The companion captu
 
 ## Security
 
+- **Encrypted link (TLS 1.2+).** The companion makes its own EC P-256 certificate once (`deskvr_tls.py`,
+  kept next to `config.json`) and serves HTTPS and WSS. The headset **pins** the certificate's SHA-256:
+  from the pairing QR (`fp=`), or learned on the first connection after pairing by typed code, with a
+  12-character security check code shown on both screens to compare. A different certificate is refused.
+  Plain HTTP on the same port only serves the "get the phone app" page, the APK and `/health` (HTTP 426
+  for everything else). The phone app allows no cleartext traffic at all.
 - Every endpoint except `/health` and `/pair` needs the token (constant-time compare).
 - Pairing: 6-digit code printed on the PC, changes each start, closes after 10 minutes or 5 wrong codes.
 - Only private/loopback clients are answered; the phone only allows cleartext to the configured PC on a private address.

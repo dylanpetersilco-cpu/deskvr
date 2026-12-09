@@ -68,6 +68,12 @@ class PcVideoContent(
     @Volatile private var statFps = 0f
     @Volatile private var statMbit = 0f
     @Volatile private var statDecodeMs = 0f
+    /** Capture on the PC to decoded on the phone, from the PC clock offset (ms; -1 = not measured). */
+    @Volatile private var statLatencyMs = -1f
+    @Volatile private var statLatencyErrMs = 0f
+    private var lastPtsUs = Long.MIN_VALUE
+    private var latencySumUs = 0L
+    private var latencyCount = 0
 
     override fun initGl(draw: Draw, resolution: ContentResolution) {
         this.draw = draw
@@ -90,6 +96,7 @@ class PcVideoContent(
             var codec: MediaCodec? = null
             try {
                 val res = requested
+                try { api.ensureClockSynced() } catch (_: Exception) {}
                 val url = api.videoUrl(monitor, res.width, res.height, fps, kbps)
                 statusText = "Connecting to PC…"
                 val call = api.client.newBuilder().readTimeout(java.time.Duration.ofSeconds(8)).build()
@@ -134,6 +141,11 @@ class PcVideoContent(
                             val secs = (now - tReport) / 1e9f
                             statFps = frames / secs; statMbit = bytes * 8 / secs / 1e6f
                             statDecodeMs = if (frames > 0) decodeNs / 1e6f / frames else 0f
+                            if (latencyCount > 0) {
+                                statLatencyMs = latencySumUs / 1000f / latencyCount
+                                statLatencyErrMs = (api.clock.errorUs ?: 0L) / 1000f
+                            }
+                            latencySumUs = 0; latencyCount = 0
                             frames = 0; bytes = 0; decodeNs = 0; tReport = now
                         }
                     }
@@ -186,7 +198,15 @@ class PcVideoContent(
         while (true) {
             val out = codec.dequeueOutputBuffer(info, 0)
             when {
-                out >= 0 -> codec.releaseOutputBuffer(out, true) // straight to the SurfaceTexture
+                out >= 0 -> {
+                    // pts is the PC's capture time. Repeated keep-alive frames reuse an old pts: skip them.
+                    if (info.presentationTimeUs > lastPtsUs) {
+                        lastPtsUs = info.presentationTimeUs
+                        api.clock.ageUs(info.presentationTimeUs, System.currentTimeMillis() * 1000)
+                            ?.takeIf { it in 0..5_000_000 }?.let { latencySumUs += it; latencyCount++ }
+                    }
+                    codec.releaseOutputBuffer(out, true) // straight to the SurfaceTexture
+                }
                 out == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                     val f = codec.outputFormat
                     pendingSize = Pair(f.getInteger(MediaFormat.KEY_WIDTH), f.getInteger(MediaFormat.KEY_HEIGHT))
@@ -251,7 +271,11 @@ class PcVideoContent(
 
     fun diagnostics(): String = if (decoderName.isEmpty()) "H.264: connecting" else
         "H.264 ${streamSize.first}x${streamSize.second} · %.0f fps · %.1f Mbit/s · decode %.1f ms · %s"
-            .format(statFps, statMbit, statDecodeMs, decoderName.substringAfterLast('.'))
+            .format(statFps, statMbit, statDecodeMs, decoderName.substringAfterLast('.')) +
+            (if (statLatencyMs >= 0) " · PC→decoded %.0f ms (±%.0f)".format(statLatencyMs, statLatencyErrMs) else "")
+
+    /** Latest capture-to-decoded latency in ms, or -1 before it is measured (for the performance HUD). */
+    val latencyMs: Float get() = statLatencyMs
 
     override fun releaseGl() {
         running = false

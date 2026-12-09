@@ -82,6 +82,34 @@ The brief changed: the Windows PC is the computer, the phone is the display clie
 55. **Arbitrary Android apps can't be embedded as screens.** Android only lets system apps host other apps' windows; MediaProjection mirrors the whole phone screen. Windows apps on virtual displays cover the "many apps, many screens" need instead.
 56. **No GPL/AGPL code was copied** (Sunshine, Moonlight, Apollo, Pocket XR, Deskreen), so DeskVR's own licence stays open. PyAV is installed by pip on the user's PC and not redistributed by DeskVR.
 
+## Pass 3 (December 2026): encrypted link, USB tethering, latency
+
+57. **TLS with a pinned self-made certificate, not plain HTTP.** Screens, the token and every key typed into
+    Windows (passwords included) crossed the Wi-Fi in the clear. A certificate authority is useless for a PC on
+    a home network with no domain name, so the companion makes one EC P-256 certificate (20 years, `cryptography`,
+    Apache-2.0/BSD) and the headset pins its SHA-256. The QR code carries the fingerprint, so QR pairing is safe
+    from a fake PC from the first byte. Pairing by typed code is trust-on-first-use, made checkable by a short
+    security code shown on both screens (a 6-digit code can't authenticate a key on its own: it can be brute-forced
+    offline, so it is not used for that). Phones paired before this change learn the key on their next
+    connection. One port serves both: the server peeks at the first byte (0x16 = TLS handshake) so the
+    browser download page keeps working over plain HTTP, and nothing else does (HTTP 426).
+58. **No cleartext at all on the phone** (`cleartextTrafficPermitted="false"`); the LAN-only interceptor stays as
+    a second guard.
+59. **USB tethering is a second wired option, alongside `adb reverse`.** Researched facts: the S23's USB-C port is
+    USB 3.2 Gen 1 with DisplayPort **output** only, so it can't be a monitor input; but it can be a network
+    adapter. With *USB tethering* on, Windows sees an RNDIS/NCM network adapter (driver built in) and the
+    companion now listens on every private IPv4 address of the PC, not just the Wi-Fi one, while the phone's
+    *Find my PC* broadcasts on every interface. This needs no developer mode or adb, which is simpler for a
+    beginner than USB debugging. Cost: while tethering is on, Windows may send its own internet traffic
+    through the phone (mobile data); turning mobile data off on the phone avoids that. `adb reverse` stays
+    the recommended wired mode because it doesn't touch Windows' routing. Neither has been tried with a real
+    phone and cable; throughput and latency over the cable are unmeasured.
+60. **End-to-end latency is measured, not guessed.** Each video frame's timestamp is now the PC's capture
+    time. The headset learns the PC clock offset from `/time` round trips (shortest round trip wins; error
+    ≤ half of it, shown) and reports capture-to-decoded latency per screen in the diagnostics overlay.
+    Keep-alive repeats of an unchanged screen carry the old timestamp and are skipped. Display scan-out
+    (one more frame, 8-17 ms) is not included.
+
 ## Things deliberately left out
 
 39. **No position tracking (6DoF)**, per the original brief: seated, rotation only. Still true; see 54.
