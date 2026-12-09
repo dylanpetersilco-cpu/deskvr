@@ -424,3 +424,48 @@ fun billboard(center: Vec3, widthDp: Float, heightDp: Float, m: Float, scale: Fl
     val up = toHead.cross(right)
     return Frame(center, right, up, widthDp, heightDp, m, scale, alpha)
 }
+
+// =====================================================================================================
+// PC picker: "Add all monitors", desk layout preset, then one tile per monitor / app window
+// =====================================================================================================
+
+/** One choosable PC source. [open] = already shown in VR. */
+data class PcPickItem(val id: String, val title: String, val sub: String, val icon: String, val open: Boolean)
+
+class PcPickerPanel : GlassPanel(760f, 400f) {
+    var items: List<PcPickItem> = emptyList()
+    var gridLayout = false
+    var message: String = ""
+
+    override fun content(ctx: UiCtx, f: Frame) {
+        val pad = S.lg
+        val b = ctx.batch
+        val cols = 3
+        val tileH = 68f
+        val shown = items.take(MAX_TILES)
+        val rows = (shown.size + cols - 1) / cols
+        val top = pad + 30f + S.md
+        heightDp = top + GlassTokens.Size.targetPrimary + S.md + rows * (tileH + S.sm) + (if (message.isNotEmpty()) 28f else 0f) + pad
+        glassBackground(ctx, f)
+        b.text(f, "Show from your PC", pad, pad + 15f, TextStyle.TITLE, C.textPrimary)
+        // Top row: Add all monitors + layout preset toggle + close
+        val bw = (widthDp - 2 * pad - 2 * S.sm) / 3f
+        val rAll = Rect2(pad, top, bw, GlassTokens.Size.targetPrimary)
+        val rGrid = Rect2(pad + bw + S.sm, top, bw, GlassTokens.Size.targetPrimary)
+        val rArc = Rect2(pad + 2 * (bw + S.sm), top, bw, GlassTokens.Size.targetPrimary)
+        button("pc.all", rAll, "Add all monitors"); button("pc.grid", rGrid, "Desk 2 × 3"); button("pc.arc", rArc, "Desk arc")
+        Controls.button(ctx, f, rAll, Controls.state(ctx, this, "pc.all"), ControlStyle.PRIMARY, icon = "plus", label = "Add all monitors")
+        Controls.button(ctx, f, rGrid, Controls.state(ctx, this, "pc.grid"), if (gridLayout) ControlStyle.SELECTED else ControlStyle.DEFAULT, icon = "grid2x2", label = "Desk 2 × 3")
+        Controls.button(ctx, f, rArc, Controls.state(ctx, this, "pc.arc"), if (!gridLayout) ControlStyle.SELECTED else ControlStyle.DEFAULT, icon = "rowOf3", label = "Desk arc")
+        val y0 = top + GlassTokens.Size.targetPrimary + S.md
+        val tileW = (widthDp - 2 * pad - (cols - 1) * S.sm) / cols
+        shown.forEachIndexed { i, it ->
+            val r = Rect2(pad + (i % cols) * (tileW + S.sm), y0 + (i / cols) * (tileH + S.sm), tileW, tileH)
+            button(it.id, r, it.title)
+            Controls.tile(ctx, f, r, Controls.state(ctx, this, it.id), it.open, it.icon, it.title, if (it.open) "Showing" else it.sub, null)
+        }
+        if (message.isNotEmpty()) b.text(f, message, pad, heightDp - pad - 6f, TextStyle.CAPTION, ctx.textSecondary, maxW = widthDp - 2 * pad)
+    }
+
+    companion object { const val MAX_TILES = 12 }
+}

@@ -30,6 +30,8 @@ class ScreenEntity(var state: ScreenState, val content: ScreenContent, val creat
     var addressEditing = false
     var addressBuffer = ""
     var hoveredButton: String? = null
+    /** Inside the field of view this frame (drives the stream performance manager). */
+    var inView = true
     var uiScale = 1f
     /** 0..1 focus emphasis (animated by the scene). */
     val focusAnim = AnimValue(1f, GlassTokens.Motion.baseMs)

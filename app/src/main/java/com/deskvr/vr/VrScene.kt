@@ -59,6 +59,12 @@ import com.deskvr.core.screens.ScreenSize
 import com.deskvr.core.screens.ScreenState
 import com.deskvr.core.screens.SizePresets
 import com.deskvr.core.screens.SnapLayout
+import com.deskvr.core.net.CodecChoice
+import com.deskvr.core.stream.LowPowerAdvisor
+import com.deskvr.core.stream.StreamDemand
+import com.deskvr.core.stream.StreamPlanner
+import com.deskvr.ui.glass.PcPickItem
+import com.deskvr.ui.glass.PcPickerPanel
 import com.deskvr.core.screens.WorldRect
 import com.deskvr.feedback.Feedback
 import com.deskvr.gl.Draw
@@ -157,12 +163,20 @@ class VrScene(
     private val dock = Dock(sysStatus)
     private val quick = QuickSettingsPanel(sysStatus)
     private val layoutsPanel = LayoutsPanel()
+    private val pcPicker = PcPickerPanel()
+    private val streamPlanner = StreamPlanner()
+    private val lowPowerAdvisor = LowPowerAdvisor()
+    /** When each PC screen last left the view (for slow-then-pause). */
+    private val outOfViewSince = HashMap<Int, Long>()
+    private var lastPlanMs = 0L
+    /** Sources whose H.264 failed this session: they reopen as MJPEG. */
+    private val h264Failed = HashSet<String>()
     private val keyboardPanel = KeyboardPanel()
     private val dialog = DialogPanel()
     private val toasts = ToastStack()
     private val hud = HudCard()
     /** Front-most first (hit-testing order). */
-    private val panels: List<Panel> get() = listOf(dialog, keyboardPanel, quick, layoutsPanel, dock)
+    private val panels: List<Panel> get() = listOf(dialog, keyboardPanel, quick, layoutsPanel, pcPicker, dock)
     private var glass: GlassRenderer? = null
     private var ui: UiCtx? = null
     private var worldEnd = 0
@@ -305,9 +319,11 @@ class VrScene(
             val angle = acos(fwd.dot(s.direction).coerceIn(-1f, 1f))
             val half = atan(s.state.size.widthM / 2f / s.state.pose.distance)
             val inView = angle < fovHalf + half + 0.1f
+            s.inView = inView
             s.content.updateGl(nowMs, inView)
             s.refreshChrome()
         }
+        if (nowMs - lastPlanMs > PLAN_INTERVAL_MS) { lastPlanMs = nowMs; planStreams(nowMs) }
 
         composeUi(nowMs, dt)
         render(nowMs)
@@ -759,22 +775,114 @@ class VrScene(
         }
         ScreenKind.PC_MONITOR -> {
             val info = pcInfo
-            PcMirrorContent(pcApi, s.source.toIntOrNull() ?: 1, 30, info?.controlEnabled ?: false, info?.controlPort ?: (settings.pcPort + 1))
+            val src = PcInfo.normalizeSource(s.source)
+            val codec = CodecChoice.choose(info?.codecs ?: listOf("mjpeg"), PcMirrorContent.hasAvcDecoder,
+                settings.streamCodec, src in h264Failed)
+            PcMirrorContent(pcApi, src, 30, info?.controlEnabled ?: false, info?.controlPort ?: (settings.pcPort + 1),
+                codec, info?.titleOf(src) ?: "PC monitor")
         }
         ScreenKind.TEST_PATTERN -> TestPatternContent()
     }
 
+    /** Opens the PC picker: Add all monitors, desk layout preset, and one tile per monitor / window. */
     private fun spawnPcScreen(nowMs: Long) {
-        if (!pcApi.configured) { showMessage("Set your PC's address and token in Settings first.", nowMs); return }
-        showMessage("Asking the PC for its monitors…", nowMs)
+        if (!pcApi.configured) { showMessage("Pair with your PC in Settings first.", nowMs); return }
+        showMessage("Asking the PC what it can show…", nowMs, icon = "pcLink")
         refreshPcInfo { info, error ->
             val now = SystemClock.uptimeMillis()
             if (info == null) { showMessage(error ?: "Couldn't reach the PC", now); return@refreshPcInfo }
-            val shown = screens.filter { it.state.kind == ScreenKind.PC_MONITOR }.map { it.state.source }.toSet()
-            val m = info.monitors.firstOrNull { it.index.toString() !in shown }
-            if (m == null) { showMessage("All ${info.monitors.size} PC monitors are already open.", now); return@refreshPcInfo }
-            val size = ScreenSize.fromDiagonal(settings.defaultDiagonalIn, m.width.toFloat() / m.height)
-            spawnScreen(ScreenKind.PC_MONITOR, "", size, m.index.toString())
+            fillPcPicker(info)
+            if (!pcPicker.visible) togglePopover(pcPicker)
+        }
+    }
+
+    private fun openPcSources(): Set<String> =
+        screens.filter { it.state.kind == ScreenKind.PC_MONITOR }.map { PcInfo.normalizeSource(it.state.source) }.toSet()
+
+    private fun fillPcPicker(info: PcInfo) {
+        val open = openPcSources()
+        val mons = info.monitors.map {
+            PcPickItem("src:${it.sourceId}", "Monitor ${it.index}${if (it.virtual) " (virtual)" else ""}",
+                "${it.width} × ${it.height}", "pc", it.sourceId in open)
+        }
+        val wins = info.windows.map { PcPickItem("src:${it.id}", it.title.take(28), "App window", "window", it.id in open) }
+        pcPicker.items = (mons + wins).take(PcPickerPanel.MAX_TILES)
+        pcPicker.gridLayout = settings.desktopLayoutPreset == SnapLayout.DESK_GRID_2X3.name
+        pcPicker.message = when {
+            info.windowsSupported && info.windows.isEmpty() -> "No app windows open on the PC."
+            !info.windowsSupported -> "Window sharing needs the new DeskVR-PC app."
+            else -> if (info.h264) "Video: H.264 (sharp, light on Wi-Fi)" else "Video: MJPEG (compatible mode)"
+        }
+    }
+
+    private fun openPcSource(info: PcInfo, source: String): ScreenEntity? {
+        if (source in openPcSources()) return null
+        val size = ScreenSize.fromDiagonal(settings.defaultDiagonalIn, info.aspectOf(source))
+        return spawnScreen(ScreenKind.PC_MONITOR, "", size, source)
+    }
+
+    /** "Add all monitors": opens every shared monitor and arranges all PC screens with the desk preset. */
+    private fun addAllMonitors(nowMs: Long) {
+        val info = pcInfo ?: return
+        var added = 0
+        for (m in info.monitors) {
+            if (screens.count { it.state.kind == ScreenKind.PC_MONITOR } >= ScreenLimits.MAX_PC_SCREENS) break
+            if (openPcSource(info, m.sourceId) != null) added++
+        }
+        applyDeskLayout()
+        showMessage(if (added > 0) "Added $added monitor(s)" else "All monitors are already open", nowMs, icon = "check")
+    }
+
+    /** Arranges PC screens with the remembered desk preset (monitor order first, then windows). */
+    private fun applyDeskLayout() {
+        val preset = SnapLayout.entries.firstOrNull { it.name == settings.desktopLayoutPreset } ?: SnapLayout.DESK_ARC
+        val pcStates = screens.filter { it.state.kind == ScreenKind.PC_MONITOR }.map { it.state }
+            .sortedWith(compareBy<ScreenState>({ !PcInfo.normalizeSource(it.source).startsWith("monitor:") },
+                { PcInfo.normalizeSource(it.source).substringAfter(':').toLongOrNull() ?: 0L }))
+        val laid = LayoutEngine.desk(pcStates, preset, headYaw, settings.defaultDistanceM)
+        for (st in laid) screens.firstOrNull { it.id == st.id }?.let { e ->
+            val sizeChanged = e.state.size != st.size
+            e.state = st.copy(resolution = e.state.resolution)
+            if (sizeChanged) applyResolutionAfterResize(e)
+        }
+        layoutDirty = true
+    }
+
+    /**
+     * Performance manager, a few times per second: in-view PC screens stream at full rate and at a
+     * resolution matching their apparent size; out-of-view ones slow down, then pause; the total
+     * decode load stays under the budget (lower in low-power mode). Suggests low power if frames lag.
+     */
+    private fun planStreams(nowMs: Long) {
+        val pcs = screens.filter { it.state.kind == ScreenKind.PC_MONITOR }
+        if (pcs.isEmpty()) return
+        val eff = settings.effective()
+        streamPlanner.budgetPixelsPerSec = if (settings.lowPowerMode) StreamPlanner.LOW_POWER_BUDGET
+            else (settings.streamBudgetMpps * 1_000_000).toLong()
+        streamPlanner.activeFps = if (settings.lowPowerMode) 20 else 30
+        val eyeH = leftEye?.height ?: 1080
+        val fovY = Math.toRadians(settings.fovDeg.toDouble()).toFloat()
+        val focusedPc = focusedId
+        val demands = pcs.map { e ->
+            if (e.inView) outOfViewSince.remove(e.id) else outOfViewSince.getOrPut(e.id) { nowMs }
+            val since = outOfViewSince[e.id]
+            StreamDemand(
+                e.id, e.inView,
+                StreamPlanner.apparentHeightPx(e.state.size.heightM, e.state.pose.distance, eyeH, fovY),
+                e.state.size.widthM / e.state.size.heightM,
+                focused = e.id == focusedPc || grabs.isHeld(e.id),
+                outOfViewSec = if (since == null) 0f else (nowMs - since) / 1000f,
+            )
+        }
+        for (plan in streamPlanner.plan(demands)) {
+            val e = pcs.firstOrNull { it.id == plan.id } ?: continue
+            val c = e.content as? PcMirrorContent ?: continue
+            c.applyPlan(plan)
+            if (c.h264Failed) h264Failed += c.source
+        }
+        outOfViewSince.keys.retainAll(pcs.map { it.id }.toSet())
+        if (lowPowerAdvisor.onFrame(nowMs, frameMsAvg, eff.refreshHz, settings.lowPowerMode) && pcs.size >= 3) {
+            showMessage("Lots of screens: turn on Low power in Quick settings for smoother frames.", nowMs, icon = "lowPower")
         }
     }
 
@@ -836,6 +944,22 @@ class VrScene(
                 id == "status" -> { syncSliders(); togglePopover(quick) }
             }
             layoutsPanel -> { applyLayout(id); layoutsPanel.visible = false }
+            pcPicker -> when {
+                id == "pc.all" -> { addAllMonitors(nowMs); pcPicker.visible = false }
+                id == "pc.grid" || id == "pc.arc" -> {
+                    val preset = if (id == "pc.grid") SnapLayout.DESK_GRID_2X3 else SnapLayout.DESK_ARC
+                    updateSettings(settings.copy(desktopLayoutPreset = preset.name), persist = true)
+                    pcPicker.gridLayout = preset == SnapLayout.DESK_GRID_2X3
+                    applyDeskLayout()
+                }
+                id.startsWith("src:") -> {
+                    val info = pcInfo ?: return
+                    val src = id.removePrefix("src:")
+                    val existing = screens.firstOrNull { it.state.kind == ScreenKind.PC_MONITOR && PcInfo.normalizeSource(it.state.source) == src }
+                    if (existing != null) closeScreen(existing) else openPcSource(info, src)
+                    fillPcPicker(info)
+                }
+            }
             quick -> when (id) {
                 "tile.passthrough" -> setPassthrough(!settings.passthroughEnabled, nowMs)
                 "tile.lowpower" -> setLowPower(!settings.lowPowerMode, nowMs)
@@ -906,7 +1030,7 @@ class VrScene(
     /** Popovers open just above the dock, facing the user. */
     private fun togglePopover(p: Panel) {
         if (p.visible) { p.visible = false; feedback.panelClosed(); return }
-        for (o in listOf(quick, layoutsPanel)) if (o !== p) o.visible = false
+        for (o in listOf(quick, layoutsPanel, pcPicker)) if (o !== p) o.visible = false
         val pitch = dock.placement.pitch + Math.toRadians(14.0).toFloat()
         p.placeAt(dock.placement.yaw, pitch, GlassTokens.Layout.panelDistanceM)
         p.visible = true
@@ -1301,6 +1425,8 @@ class VrScene(
     }
 
     companion object {
+        /** How often the stream performance manager runs. */
+        private const val PLAN_INTERVAL_MS = 250L
         private const val TAG = "DeskVR-Scene"
         private val FOCUS_COLOR = Draw.rgba(0x409CFFFFL)
         private val LOADING_COLOR = Draw.rgba(0x1C2230FFL)
