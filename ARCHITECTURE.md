@@ -1,0 +1,65 @@
+# DeskVR architecture (Windows-first)
+
+**Windows PC = the computer. Galaxy S23 in a headset case = the display and hand-tracking client. Windows companion = display management, streaming and input bridge.**
+
+```
+ WINDOWS PC                                                       GALAXY S23 (in headset)
+ ┌──────────────────────────────────────────────┐                 ┌──────────────────────────────────────────┐
+ │ Apps you drag onto any display               │                 │ VrScene (GL ES 3, 60/120 Hz, 2 eyes)     │
+ │                                              │                 │  ├ Screen 1 ← PcScreenContent(display 2) │
+ │ Display 1 (real)   Display 2..4 (virtual,    │                 │  ├ Screen 2 ← PcScreenContent(display 3) │
+ │                    Virtual Display Driver)   │                 │  ├ Screen 3 ← PcScreenContent(display 4) │
+ │        │                │                    │                 │  └ web screens (GeckoView)               │
+ │        ▼                ▼                    │                 │                                          │
+ │  pc-server/server.py (one process)           │   Wi-Fi or USB  │ PcVideoContent per screen:               │
+ │   /video?monitor=N  capture → H.264 encoder  │ ═══════════════▶│  HTTP → VideoStreamParser → MediaCodec   │
+ │     (NVENC/QSV/AMF/MF, else x264) per display│  DeskVR video   │  (hardware) → SurfaceTexture → mipmapped │
+ │   /stream  MJPEG fallback                    │  stream v1      │  texture (TextureCopier)                 │
+ │   /monitors names, virtual flag, VDD status  │                 │  falls back to PcMirrorContent (MJPEG)   │
+ │   /pair 6-digit code → token                 │                 │                                          │
+ │   /stats capture/encode ms, fps, Mbit/s      │                 │ Hands: CameraX → MediaPipe → HandGate →  │
+ │   UDP 47620 "Find my PC"                     │◀═══════════════ │  PinchDetector (index, middle) →         │
+ │   ws :8766 input bridge (pynput):            │  JSON input     │  PalmPredictor → knuckle ray → PcControl │
+ │     move, left/right/middle, wheel,          │                 │                                          │
+ │     keys + Ctrl/Alt/Shift/Win, text          │                 │ Bluetooth keyboard/mouse on the phone →  │
+ │   UsbLink: adb reverse tcp:8765/8766         │                 │  PcControl.key / text                    │
+ └──────────────────────────────────────────────┘                 └──────────────────────────────────────────┘
+```
+
+## Transports
+
+| Mode | How the phone reaches the PC | Notes |
+|---|---|---|
+| Wi-Fi | The PC's LAN address (found with *Find my PC*, UDP broadcast on port 47620) | Companion binds the LAN address only, plus loopback; private-network clients only |
+| USB cable | `127.0.0.1` on the phone, forwarded to the PC by `adb reverse` (the companion keeps it set up) | Needs USB debugging and adb on the PC. The cable carries data; the S23 cannot take video **in** over USB-C |
+
+Bluetooth is not used for video (too slow). Samsung DeX is not part of the design.
+
+## Why three screens are three desktops
+
+Each headset screen opens its own `/video?monitor=N` stream. The companion captures **only display N** and encodes it with **its own encoder instance**. Windows treats each Virtual Display Driver monitor as a real display: its own resolution, its own windows, its own taskbar if you want. Moving a window between headset screens is moving it between Windows displays. This is tested in CI: `tests/test_server_http.py` checks three streams carry three different pictures, and the `virtual-displays-windows` job installs the driver on a Windows runner and checks three real virtual displays.
+
+## Wire formats
+
+- **Video stream v1** (`core/.../net/VideoStream.kt`, `pc-server/deskvr_video.py`): 16-byte header `"DVRV" | 1 | codec(1=H.264) | w | h | 6×0`, then frames `len u32 | flags u8 (1 key, 2 SPS/PPS) | 3×0 | pts µs u64 | Annex-B`. Big-endian.
+- **Input** (`core/.../input/PcInput.kt`): JSON `{"type":"move|down|up|scroll|key|text", "monitor":N, "x":0..1, "y":0..1, "button":"left|right|middle", "dx", "dy", "key", "ctrl", "alt", "shift", "win"}`.
+- **Discovery**: `DESKVR-FIND 1` → `DESKVR-HERE 1 <port> <pairing 0|1> <pc name>`.
+
+## Security
+
+- Every endpoint except `/health` and `/pair` needs the token (constant-time compare).
+- Pairing: 6-digit code printed on the PC, changes each start, closes after 10 minutes or 5 wrong codes.
+- Only private/loopback clients are answered; the phone only allows cleartext to the configured PC on a private address.
+- Mouse/keyboard control stays **off** until `allow_control` is set to true on the PC.
+
+## Gestures on PC screens
+
+| Gesture | Windows action |
+|---|---|
+| Point (index knuckle ray) | Cursor follows |
+| Thumb + index pinch | Left click; hold and move = drag |
+| Thumb + middle pinch, release | Right click |
+| Thumb + middle pinch, move | Scroll wheel (drag up = scroll down, like a touchscreen) |
+| Pinch the handle bar / corner | Move / resize the floating screen (never sent to Windows) |
+| Two-hand pinch on a screen | Scale it |
+| Phone's Bluetooth keyboard | Keys and shortcuts (Ctrl/Alt/Shift/Win held) |

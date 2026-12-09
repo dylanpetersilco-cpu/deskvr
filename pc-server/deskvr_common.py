@@ -25,6 +25,8 @@ class Config:
     max_width: int = 2560
     max_height: int = 1440
     jpeg_quality: int = 75
+    # "auto" uses DXGI Desktop Duplication when it works and GDI otherwise; "gdi" forces GDI.
+    capture: str = "auto"
     token: str = field(default_factory=lambda: secrets.token_urlsafe(9))
 
 
@@ -118,3 +120,25 @@ def monitors_json(monitors: list[dict], cfg: Config) -> str:
         "control_enabled": bool(cfg.allow_control),
         "control_port": cfg.control_port,
     })
+
+
+# ---------------------------------------------------------------- discovery and keys
+
+DISCOVERY_PORT = 47620
+DISCOVERY_QUERY = b"DESKVR-FIND 1"
+
+
+def discovery_answer(http_port: int, pairing_open: int, name: str) -> bytes:
+    """Mirrors core/.../net/VideoStream.kt PcDiscovery: 'DESKVR-HERE 1 <port> <0|1> <name>'."""
+    clean = "".join(ch for ch in name if ch.isprintable())[:40] or "PC"
+    return f"DESKVR-HERE 1 {int(http_port)} {1 if pairing_open else 0} {clean}".encode("utf-8")
+
+
+# Key names the headset sends -> pynput Key attribute names.
+KEY_NAMES = {
+    "enter": "enter", "backspace": "backspace", "tab": "tab", "esc": "esc", "escape": "esc",
+    "left": "left", "right": "right", "up": "up", "down": "down", "delete": "delete",
+    "home": "home", "end": "end", "pageup": "page_up", "pagedown": "page_down", "space": "space",
+    "insert": "insert", "capslock": "caps_lock", "printscreen": "print_screen",
+    **{f"f{i}": f"f{i}" for i in range(1, 13)},
+}

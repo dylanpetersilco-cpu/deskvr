@@ -71,7 +71,7 @@ class VrActivity : ComponentActivity(), SceneHost {
 
         head = HeadTracker(this) { displayRotation }
         hands = HandTracker(applicationContext)
-        val pcApi = PcApi({ settings.pcHost }, { settings.pcPort }, { settings.pcToken })
+        val pcApi = PcApi({ settings.pcEffectiveHost }, { settings.pcPort }, { settings.pcToken })
         val feedback = Feedback(this)
         scene = VrScene(this, settings, head, hands, passthrough, feedback, pcApi, this)
         dictation = DictationController(this,
