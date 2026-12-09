@@ -774,6 +774,8 @@ class VrScene(
         if (focusedId != e.id) {
             screens.firstOrNull { it.id == focusedId }?.let { if (it.addressEditing) { it.addressEditing = false } }
             focusedId = e.id
+            // Keyboard focus on the PC follows: a keyboard plugged into the PC types into this display.
+            (e.content as? PcScreenContent)?.focusOnPc()
         }
     }
 

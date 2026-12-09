@@ -25,6 +25,8 @@ object PcInput {
     fun forWindow(msg: Map<String, Any>, window: Long?): Map<String, Any> =
         if (window == null) msg else msg + ("window" to window)
     fun text(text: String) = mapOf("type" to "text", "text" to text.take(500))
+    /** Bring the top window of a Windows display to the front (keyboard focus follows the headset's focus). */
+    fun focus(monitor: Int) = mapOf("type" to "focus", "monitor" to monitor)
     /** A key with modifiers, e.g. combo("c", ctrl = true). Names follow pc-server's KEY_NAMES. */
     fun key(name: String, ctrl: Boolean = false, alt: Boolean = false, shift: Boolean = false, win: Boolean = false) =
         mapOf("type" to "key", "key" to name, "ctrl" to ctrl, "alt" to alt, "shift" to shift, "win" to win)

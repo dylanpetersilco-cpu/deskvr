@@ -45,7 +45,7 @@ Each headset screen opens its own `/video?monitor=N` stream. The companion captu
 ## Wire formats
 
 - **Video stream v1** (`core/.../net/VideoStream.kt`, `pc-server/deskvr_video.py`): 16-byte header `"DVRV" | 1 | codec(1=H.264) | w | h | 6×0`, then frames `len u32 | flags u8 (1 key, 2 SPS/PPS) | 3×0 | pts µs u64 | Annex-B`. Big-endian.
-- **Input** (`core/.../input/PcInput.kt`): JSON `{"type":"move|down|up|scroll|key|text", "monitor":N, "x":0..1, "y":0..1, "button":"left|right|middle", "dx", "dy", "key", "ctrl", "alt", "shift", "win"}`.
+- **Input** (`core/.../input/PcInput.kt`): JSON `{"type":"move|down|up|scroll|key|text|focus", "monitor":N, "x":0..1, "y":0..1, "button":"left|right|middle", "dx", "dy", "key", "ctrl", "alt", "shift", "win"}`.
 - **Discovery**: `DESKVR-FIND 1` → `DESKVR-HERE 1 <port> <pairing 0|1> <pc name>`.
 
 ## Security
@@ -86,3 +86,14 @@ Each headset screen opens its own `/video?monitor=N` stream. The companion captu
 - **PC app:** `DeskVR-PC.exe` (PyInstaller, one file, window + tray). It shows the pairing QR
   (`deskvr://pair?host&port&code&name`, never the token), serves the phone app at `/` and `/DeskVR.apk`
   on the LAN, and installs or removes the Virtual Display Driver only after a confirmation box and UAC.
+
+## Pass 3 additions
+
+- **Encrypted link**: HTTPS/WSS with the companion's own pinned certificate (see Security).
+- **Display management**: `/display/modes`, `/display/set` (next size, closest shape, or exact size; portrait by
+  turning the display 90°), `/display/count` (the PC window confirms, then UAC). `deskvr_modes.py`.
+- **Latency**: video pts = capture time on the PC; `/time` + `ClockSync` give capture-to-decoded age per frame.
+- **Workspace**: `ScreenState` gained tilt, turn, aspect lock and minimized; `Workspace.kt` holds orientation
+  presets, letterbox fit, maximize and named workspaces; layout text format v2.
+- **Input**: `focus` message brings the display's top window forward; drags carried onto another PC screen move
+  the cursor to that display with the button held.

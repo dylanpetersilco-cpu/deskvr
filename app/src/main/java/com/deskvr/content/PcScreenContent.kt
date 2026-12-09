@@ -170,6 +170,9 @@ class PcScreenContent(
         }
     }
 
+    /** Called when the headset's focus moves to this screen: Windows keyboard focus follows. */
+    fun focusOnPc() { control?.focusDisplay() }
+
     override fun rightClick(u: Float, v: Float) {
         val (fu, fv) = fit(u, v, clamp = false) ?: return
         control?.click(fu, fv, PcInput.Button.RIGHT)

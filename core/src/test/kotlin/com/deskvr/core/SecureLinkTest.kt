@@ -38,6 +38,11 @@ class SecureLinkTest {
         assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", CertPin.fingerprint("abc".toByteArray()))
     }
 
+    @Test fun focusMessageMatchesCompanion() {
+        // pc-server/server.py run_control_server handles {"type": "focus", "monitor": N}.
+        assertEquals(mapOf("type" to "focus", "monitor" to 3), com.deskvr.core.input.PcInput.focus(3))
+    }
+
     @Test fun clockSyncUsesShortestRoundTrip() {
         val c = ClockSync()
         assertNull(c.offsetUs)

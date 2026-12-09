@@ -46,6 +46,8 @@ class PcControl(private val api: PcApi, private val monitor: Int, private val co
     fun upOn(otherMonitor: Int, u: Float, v: Float, b: PcInput.Button = PcInput.Button.LEFT) = send(PcInput.up(otherMonitor, u, v, b))
     fun scroll(u: Float, v: Float, dx: Int, dy: Int) { if (dx != 0 || dy != 0) send(PcInput.forWindow(PcInput.scroll(monitor, u, v, dx, dy), window)) }
     fun text(t: String) { if (t.isNotEmpty()) send(PcInput.text(t)) }
+    /** This display's top window to the front on the PC (no-op for a single shared window: input already focuses it). */
+    fun focusDisplay() { if (window == null) send(PcInput.focus(monitor)) }
 
     /** A key from a Bluetooth/USB keyboard on the phone, with Ctrl/Alt/Shift/Win held as pressed. */
     fun key(event: KeyEvent) {

@@ -594,6 +594,17 @@ def run_control_server(cfg: common.Config, host, ssl_context: ssl.SSLContext | N
                         mouse.press(button)
                     elif t == "up":
                         mouse.release(button)
+                elif t == "focus":
+                    # Headset focus moved to this display: bring its top window forward so a keyboard
+                    # plugged into the PC (or the headset's) types there.
+                    mons = monitors()
+                    idx = int(msg.get("monitor", 1))
+                    if 1 <= idx <= len(mons):
+                        m = mons[idx - 1]
+                        cx, cy = common.normalized_to_absolute(m, 0.5, 0.5)
+                        hwnd = capture_windows.top_window_at(cx, cy)
+                        if hwnd:
+                            capture_windows.focus(hwnd)
                 elif t == "scroll":
                     dx = max(-20, min(20, int(msg.get("dx", 0))))
                     dy = max(-20, min(20, int(msg.get("dy", 0))))

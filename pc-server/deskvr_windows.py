@@ -101,7 +101,33 @@ def focus(hwnd: int) -> bool:
         return False
     if user32.IsIconic(hwnd):
         user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+    if user32.SetForegroundWindow(hwnd):
+        return True
+    # Windows only lets the process with the latest input take the foreground. A synthetic Alt tap
+    # (the documented foreground-lock rule's usual remedy) makes this process that one.
+    user32.keybd_event(0x12, 0, 0, 0)
+    user32.keybd_event(0x12, 0, 2, 0)  # KEYEVENTF_KEYUP
     return bool(user32.SetForegroundWindow(hwnd))
+
+
+def top_window_at(x: int, y: int) -> int | None:
+    """The top-level app window you'd see at desktop point (x, y), or None for the desktop/taskbar."""
+    if not IS_WINDOWS:
+        return None
+    from ctypes import wintypes
+    user32 = ctypes.windll.user32
+    user32.WindowFromPoint.restype = wintypes.HWND
+    user32.WindowFromPoint.argtypes = [wintypes.POINT]
+    user32.GetAncestor.restype = wintypes.HWND
+    hwnd = user32.WindowFromPoint(wintypes.POINT(int(x), int(y)))
+    if not hwnd:
+        return None
+    root = user32.GetAncestor(hwnd, 2)  # GA_ROOT
+    buf = ctypes.create_unicode_buffer(64)
+    user32.GetClassNameW(root, buf, 64)
+    if buf.value in ("Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"):
+        return None
+    return int(root)
 
 
 class WindowGrabber:

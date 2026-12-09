@@ -154,6 +154,12 @@ The brief changed: the Windows PC is the computer, the phone is the display clie
     were referenced but never defined; CI only started the exe headless). Both fixed; `/monitors` hides and
     `/video`/`/stream` refuse an unticked display, and CI now builds the PC window on a Windows VM.
 
+69. **Windows keyboard focus follows the headset's focus.** When you touch or grab a PC display's screen, the
+    companion brings the window you see in the middle of that display to the front (`WindowFromPoint` +
+    `SetForegroundWindow`, with the standard Alt-tap when Windows' foreground lock refuses). So a keyboard
+    plugged into the PC, or the phone's Bluetooth keyboard, types into the screen you're working on. Needs
+    mouse/keyboard control turned on in the PC app, like all input.
+
 ## Things deliberately left out
 
 39. **No position tracking (6DoF)**, per the original brief: seated, rotation only. Still true; see 54.
