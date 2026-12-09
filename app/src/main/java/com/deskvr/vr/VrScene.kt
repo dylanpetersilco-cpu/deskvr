@@ -31,6 +31,7 @@ import com.deskvr.core.interact.TouchEvent
 import com.deskvr.core.interact.TouchPoint
 import com.deskvr.core.interact.TouchRay
 import com.deskvr.core.interact.WindowAccess
+import com.deskvr.core.interact.WindowGrabController
 import com.deskvr.core.interact.WindowPart
 import com.deskvr.core.render.RenderLayer
 import com.deskvr.core.render.RenderPlan
