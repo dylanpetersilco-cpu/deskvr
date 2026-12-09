@@ -1,0 +1,86 @@
+package com.deskvr.core.interact
+
+import com.deskvr.core.config.GestureConfig
+import com.deskvr.core.math.Vec3
+
+/** A touch point on a target, in the target's own 0..1 coordinates (u right, v down). */
+data class TouchPoint(val u: Float, val v: Float)
+
+/** What one pinch did, emitted as it happens. */
+sealed class TouchEvent {
+    /** Pinch closed over a spot (show the ripple; touch screens get "finger down"). */
+    data class Down(val at: TouchPoint) : TouchEvent()
+    /** Quick pinch-and-release without moving: a click/tap at the spot where the pinch started. */
+    data class Click(val at: TouchPoint) : TouchEvent()
+    /** Pinch held still for the long-press time. */
+    data class LongPress(val at: TouchPoint) : TouchEvent()
+    /** Pinch moved past the slop: scroll / drag starts (from the press point). */
+    data class DragStart(val from: TouchPoint, val afterLongPress: Boolean) : TouchEvent()
+    data class DragMove(val at: TouchPoint) : TouchEvent()
+    data class DragEnd(val at: TouchPoint) : TouchEvent()
+    /** Released too slowly for a click and too early for a long press, or interrupted: nothing happens. */
+    object Cancel : TouchEvent() { override fun toString() = "Cancel" }
+    /** Released after a long press without moving. */
+    data class LongPressEnd(val at: TouchPoint) : TouchEvent()
+}
+
+/**
+ * Pinch-to-touch for content, keys, buttons and sliders.
+ *  - pinch + release within [GestureConfig.clickMaxMs] and without moving -> [TouchEvent.Click]
+ *  - pinch held still for [GestureConfig.longPressMs] -> [TouchEvent.LongPress]
+ *  - pinch + move more than [GestureConfig.dragSlopDeg] -> DragStart/DragMove/DragEnd (scroll or drag)
+ *  - released between the click limit and the long press -> [TouchEvent.Cancel] (a hesitant pinch
+ *    never clicks by accident)
+ * The press position is frozen at the moment the pinch closes: closing the fingers moves the
+ * fingertip a little, and that must not move the click.
+ */
+class PinchTouch(var config: GestureConfig = GestureConfig()) {
+    enum class State { IDLE, PRESSED, LONG, DRAGGING }
+
+    var state = State.IDLE
+        private set
+    private var startMs = 0L
+    private var startDir: Vec3 = Vec3.FORWARD
+    var startPoint = TouchPoint(0f, 0f)
+        private set
+    private var afterLong = false
+
+    fun press(at: TouchPoint, dir: Vec3, nowMs: Long): TouchEvent {
+        state = State.PRESSED; startMs = nowMs; startDir = dir.normalized(); startPoint = at; afterLong = false
+        return TouchEvent.Down(at)
+    }
+
+    /** Per frame while pinched. Returns at most one event. */
+    fun move(at: TouchPoint, dir: Vec3, nowMs: Long): TouchEvent? {
+        val movedDeg = Math.toDegrees(GrabMotion.angleBetween(dir, startDir).toDouble()).toFloat()
+        return when (state) {
+            State.IDLE -> null
+            State.PRESSED, State.LONG -> when {
+                movedDeg > config.dragSlopDeg -> {
+                    afterLong = state == State.LONG
+                    state = State.DRAGGING
+                    TouchEvent.DragStart(startPoint, afterLong)
+                }
+                state == State.PRESSED && nowMs - startMs >= config.longPressMs -> { state = State.LONG; TouchEvent.LongPress(startPoint) }
+                else -> null
+            }
+            State.DRAGGING -> TouchEvent.DragMove(at)
+        }
+    }
+
+    fun release(at: TouchPoint, nowMs: Long): TouchEvent {
+        val ev = when (state) {
+            State.IDLE -> TouchEvent.Cancel
+            State.PRESSED -> if (nowMs - startMs <= config.clickMaxMs) TouchEvent.Click(startPoint) else TouchEvent.Cancel
+            State.LONG -> TouchEvent.LongPressEnd(startPoint)
+            State.DRAGGING -> TouchEvent.DragEnd(at)
+        }
+        state = State.IDLE
+        return ev
+    }
+
+    /** Hand lost or the pinch turned into a fist: abandon without clicking. */
+    fun cancel(): TouchEvent? = if (state == State.IDLE) null else { state = State.IDLE; TouchEvent.Cancel }
+
+    val active: Boolean get() = state != State.IDLE
+}

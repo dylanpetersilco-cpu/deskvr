@@ -9,6 +9,7 @@ import androidx.camera.core.ImageProxy
 import com.deskvr.core.filter.LandmarkFilter
 import com.deskvr.core.hand.Hand
 import com.deskvr.core.hand.HandLandmarks
+import com.deskvr.core.hand.HandTrackAssigner
 import com.deskvr.core.hand.Handedness
 import com.deskvr.core.hand.ImageMapping
 import com.deskvr.core.hand.LM
@@ -48,6 +49,12 @@ class HandTracker(private val context: Context) : ImageAnalysis.Analyzer {
         private set
     @Volatile var resultFps = 0f
         private set
+    /** Hands currently holding something (set by the renderer): their identity never flips. */
+    @Volatile var lockedHands: Set<Hand> = emptySet()
+    /** Frames where a hand was found (for the self-test). */
+    @Volatile var framesWithHands = 0L
+        private set
+    private val assigner = HandTrackAssigner()
 
     private var landmarker: HandLandmarker? = null
     private var lastSubmitMs = 0L
@@ -129,27 +136,39 @@ class HandTracker(private val context: Context) : ImageAnalysis.Analyzer {
         val meta = pending.remove(result.timestampMs()) ?: return
         val (uw, uh) = ImageMapping.uprightSize(meta.rawW, meta.rawH, meta.rotation)
         val tSec = meta.captureNs / 1e9
-        val hands = ArrayList<HandLandmarks>(2)
-        val seen = HashSet<Hand>()
         val all = result.landmarks()
         val handedness = result.handedness()
+        // Raw detections in upright, unmirrored image coordinates.
+        val raws = ArrayList<Pair<FloatArray, com.google.mediapipe.tasks.components.containers.Category?>>(2)
         for (i in all.indices) {
             val points = all[i]
             if (points.size < LM.COUNT) continue
-            val cat = handedness.getOrNull(i)?.firstOrNull()
-            var hand = Handedness.actualHand(cat?.categoryName() ?: "Right", imageMirrored = false)
-            if (hand in seen) hand = hand.other() // never two of the same hand
-            seen += hand
             val xyz = FloatArray(LM.COUNT * 3)
             for (j in 0 until LM.COUNT) {
                 xyz[j * 3] = points[j].x(); xyz[j * 3 + 1] = points[j].y(); xyz[j * 3 + 2] = points[j].z()
             }
             ImageMapping.landmarksToUpright(xyz, meta.rotation, mirrored = false)
-            val f = filters.getValue(hand)
+            raws += xyz to handedness.getOrNull(i)?.firstOrNull()
+        }
+        // Keep each physical hand in its slot by position continuity; labels only break ties.
+        val dets = raws.map { (xyz, cat) ->
+            val label = Handedness.actualHand(cat?.categoryName() ?: "Right", imageMirrored = false)
+            val cx = (xyz[LM.WRIST * 3] + xyz[LM.MIDDLE_MCP * 3]) / 2f
+            val cy = (xyz[LM.WRIST * 3 + 1] + xyz[LM.MIDDLE_MCP * 3 + 1]) / 2f
+            HandTrackAssigner.Detection(cx, cy, label)
+        }
+        val slots = assigner.assign(dets, meta.captureNs / 1_000_000L, lockedHands)
+        val hands = ArrayList<HandLandmarks>(2)
+        val seen = HashSet<Hand>()
+        for ((i, slot) in slots.withIndex()) {
+            val (xyz, cat) = raws[i]
+            seen += slot
+            val f = filters.getValue(slot)
             f.configure(filterMinCutoff.toDouble(), filterBeta.toDouble(), filterDCutoff.toDouble())
             f.filter(xyz, tSec)
-            hands += HandLandmarks(xyz, hand, uw, uh, cat?.score() ?: 1f)
+            hands += HandLandmarks(xyz, slot, uw, uh, cat?.score() ?: 1f)
         }
+        if (hands.isNotEmpty()) framesWithHands++
         for (h in Hand.entries) if (h !in seen) filters.getValue(h).reset()
         latest.set(HandFrame(hands, meta.captureNs, SystemClock.uptimeMillis() - meta.submitMs, uw, uh))
 

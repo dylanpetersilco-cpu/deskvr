@@ -1,0 +1,149 @@
+package com.deskvr.core.hand
+
+import com.deskvr.core.config.GestureConfig
+import kotlin.math.sqrt
+
+/**
+ * The one gesture a hand is making this frame. Exactly one is reported, so a fist can never also be
+ * a pinch, and neither can be the web pose or the recenter palm.
+ */
+enum class HandGesture {
+    /** Tracked but in no recognised pose (relaxed, half-closed, transitioning). */
+    NONE,
+    /** All fingers out, back of the hand toward the camera: the "reach and hover" hand. */
+    OPEN,
+    /** All four fingers curled into the palm: grabs windows. */
+    FIST,
+    /** Thumb tip on index tip with the index finger NOT tucked into the palm: clicks content. */
+    PINCH,
+    /** Thumb, index and pinky out, middle and ring curled ("web" pose): opens the menu. */
+    WEB,
+    /** Open palm facing the camera (toward your face): hold to recenter. */
+    PALM,
+}
+
+/**
+ * Per-frame measurements of one hand, in units of palm width so they work at any distance.
+ * Distances use MediaPipe's relative z as well as x/y, which keeps fingers that point away from the
+ * camera (the usual "reach forward" pose) from looking curled.
+ */
+data class HandShape(
+    /** Fingertip-to-palm-centre distance / palm scale, for index, middle, ring, pinky. ~0.6 curled, ~1.7 straight. */
+    val reach: FloatArray,
+    /** Thumb tip to index tip / palm scale. */
+    val pinchRatio: Float,
+    val thumbOut: Boolean,
+    val palmFacesCamera: Boolean,
+) {
+    val index get() = reach[0]
+    val middle get() = reach[1]
+    val ring get() = reach[2]
+    val pinky get() = reach[3]
+
+    override fun equals(other: Any?) = other is HandShape && reach.contentEquals(other.reach) &&
+        pinchRatio == other.pinchRatio && thumbOut == other.thumbOut && palmFacesCamera == other.palmFacesCamera
+    override fun hashCode() = reach.contentHashCode() * 31 + pinchRatio.hashCode()
+}
+
+object HandShapes {
+    private val TIPS = intArrayOf(LM.INDEX_TIP, LM.MIDDLE_TIP, LM.RING_TIP, LM.PINKY_TIP)
+
+    /** 3D pixel distance using MediaPipe's z (in units of image width). */
+    fun dist3(h: HandLandmarks, a: Int, b: Int): Float {
+        val dx = h.px(a) - h.px(b); val dy = h.py(a) - h.py(b)
+        val dz = (h.xyz[a * 3 + 2] - h.xyz[b * 3 + 2]) * h.imageWidth
+        return sqrt(dx * dx + dy * dy + dz * dz)
+    }
+
+    /** Palm scale in pixels, 3D-aware: max of index-to-pinky MCP and 0.9 x wrist-to-middle MCP. */
+    fun palmScale3(h: HandLandmarks): Float =
+        maxOf(dist3(h, LM.INDEX_MCP, LM.PINKY_MCP), dist3(h, LM.WRIST, LM.MIDDLE_MCP) * (0.085f / 0.095f))
+
+    fun measure(h: HandLandmarks, cfg: GestureConfig): HandShape {
+        val palm = palmScale3(h).coerceAtLeast(1e-3f)
+        // Palm centre in 3D (average of wrist and the four MCPs).
+        val ids = intArrayOf(LM.WRIST, LM.INDEX_MCP, LM.MIDDLE_MCP, LM.RING_MCP, LM.PINKY_MCP)
+        var cx = 0f; var cy = 0f; var cz = 0f
+        for (i in ids) { cx += h.px(i); cy += h.py(i); cz += h.xyz[i * 3 + 2] * h.imageWidth }
+        cx /= ids.size; cy /= ids.size; cz /= ids.size
+        val reach = FloatArray(4) { k ->
+            val t = TIPS[k]
+            val dx = h.px(t) - cx; val dy = h.py(t) - cy; val dz = h.xyz[t * 3 + 2] * h.imageWidth - cz
+            sqrt(dx * dx + dy * dy + dz * dz) / palm
+        }
+        val thumbOut = dist3(h, LM.THUMB_TIP, LM.INDEX_MCP) > cfg.thumbExtendPalmRatio * palm
+        return HandShape(reach, dist3(h, LM.THUMB_TIP, LM.INDEX_TIP) / palm, thumbOut, HandGeometry.palmFacesCamera(h))
+    }
+}
+
+/**
+ * Turns [HandShape]s into one stable [HandGesture] per hand.
+ *
+ * Rules (thresholds in [GestureConfig], all in palm widths):
+ *  - FIST: index, middle and ring reach below [GestureConfig.fistCurlBelow] and pinky below that + 0.15.
+ *    It stays a fist until any of index/middle/ring passes [GestureConfig.fistReleaseAbove] (hysteresis).
+ *  - PINCH: pinch ratio closes below [GestureConfig.pinchCloseRatio] (opens above pinchOpenRatio) AND
+ *    the index finger is NOT tucked (reach above [GestureConfig.pinchIndexMinReach]). A fist always wins
+ *    over a pinch, so squeezing the thumb onto a curled index never clicks.
+ *  - WEB: index and pinky out, middle and ring curled, thumb out.
+ *  - PALM: all five out with the palm facing the camera.
+ *  - OPEN: four fingers out, palm away from the camera.
+ * A new gesture must hold for its debounce time before it is reported; while it settles the previous
+ * gesture is kept, which stops one-frame flickers from firing anything.
+ */
+class GestureClassifier(var config: GestureConfig = GestureConfig()) {
+    var current = HandGesture.NONE
+        private set
+    private var candidate = HandGesture.NONE
+    private var candidateSince = -1L
+    /** Last raw (undebounced) classification, for the debug view. */
+    var raw = HandGesture.NONE
+        private set
+
+    fun reset() { current = HandGesture.NONE; candidate = HandGesture.NONE; candidateSince = -1L; raw = HandGesture.NONE }
+
+    /** Raw per-frame classification with hysteresis around the [current] state. */
+    fun classify(s: HandShape): HandGesture {
+        val c = config
+        val wasFist = current == HandGesture.FIST
+        val fist = if (wasFist) {
+            s.index < c.fistReleaseAbove && s.middle < c.fistReleaseAbove && s.ring < c.fistReleaseAbove
+        } else {
+            s.index < c.fistCurlBelow && s.middle < c.fistCurlBelow && s.ring < c.fistCurlBelow && s.pinky < c.fistCurlBelow + 0.15f
+        }
+        if (fist) return HandGesture.FIST
+        val wasPinch = current == HandGesture.PINCH
+        val pinchClosed = if (wasPinch) s.pinchRatio < c.pinchOpenRatio else s.pinchRatio < c.pinchCloseRatio
+        if (pinchClosed && s.index > c.pinchIndexMinReach) return HandGesture.PINCH
+        val ext = c.fingerOutReach
+        val idx = s.index > ext; val mid = s.middle > ext; val ring = s.ring > ext; val pinky = s.pinky > ext
+        val midCurled = s.middle < c.fistReleaseAbove; val ringCurled = s.ring < c.fistReleaseAbove
+        if (idx && pinky && midCurled && ringCurled && s.thumbOut) return HandGesture.WEB
+        if (idx && mid && ring && pinky) return if (s.palmFacesCamera && s.thumbOut) HandGesture.PALM else HandGesture.OPEN
+        return HandGesture.NONE
+    }
+
+    private fun debounceFor(g: HandGesture): Long = when (g) {
+        HandGesture.FIST -> config.fistDebounceMs
+        HandGesture.PINCH -> config.pinchCloseDebounceMs
+        HandGesture.WEB, HandGesture.PALM -> 60L
+        // Leaving a fist or pinch (to OPEN/NONE) uses the release debounce.
+        HandGesture.OPEN, HandGesture.NONE -> if (current == HandGesture.FIST) config.fistReleaseDebounceMs else config.pinchOpenDebounceMs
+    }
+
+    /** Feeds one frame; returns the debounced gesture. */
+    fun update(s: HandShape, timeMs: Long): HandGesture {
+        val g = classify(s)
+        raw = g
+        if (g == current) { candidate = g; candidateSince = -1L; return current }
+        if (g != candidate || candidateSince < 0) { candidate = g; candidateSince = timeMs }
+        if (timeMs - candidateSince >= debounceFor(g)) {
+            current = g
+            candidateSince = -1L
+        }
+        return current
+    }
+
+    /** Hand no longer tracked. */
+    fun handLost(): HandGesture { reset(); return current }
+}

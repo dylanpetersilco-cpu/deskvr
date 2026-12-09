@@ -27,11 +27,9 @@
   --c-success: rgba(74,222,149,1.000);
   --c-shadow: rgba(0,0,0,0.451);
   --c-focus-ring: rgba(45,123,255,1.000);
-  --c-cursor: rgba(255,255,255,1.000);
-  --c-cursor-pressed: rgba(255,255,255,1.000);
-  --c-ray-start: rgba(255,255,255,0.349);
-  --c-ray-end: rgba(255,255,255,0.000);
   --c-hover-glow: rgba(138,184,255,0.251);
+  --c-grab-glow: rgba(138,184,255,0.549);
+  --c-touch-ripple: rgba(207,226,255,0.800);
   --c-hand-tip: rgba(255,255,255,0.702);
   --c-hand-bone: rgba(255,255,255,0.349);
   --c-hand-pinch: rgba(138,184,255,1.000);
@@ -81,9 +79,6 @@
   --z-key-gap: 8px;
   --z-suggestion-height: 48px;
   --z-menu-button: 64px;
-  --z-cursor-ring: 16px;
-  --z-cursor-dot: 5px;
-  --z-ray-width: 3px;
   --z-fingertip: 9px;
   --z-bone: 4px;
   --t-display: 600 32px/40px 'Inter', system-ui, sans-serif;

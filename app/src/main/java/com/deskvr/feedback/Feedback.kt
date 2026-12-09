@@ -34,6 +34,9 @@ class Feedback(context: Context) {
     private val close = pool.load(context, R.raw.ui_close, 1)
     private val recenter = pool.load(context, R.raw.ui_recenter, 1)
     private val toastId = pool.load(context, R.raw.ui_toast, 1)
+    private val grabId = pool.load(context, R.raw.ui_grab, 1)
+    private val releaseId = pool.load(context, R.raw.ui_release, 1)
+    private val touchId = pool.load(context, R.raw.ui_touch, 1)
     private var lastHoverMs = 0L
 
     /** Hover tick, rate-limited so sweeping across the dock isn't noisy. */
@@ -49,6 +52,12 @@ class Feedback(context: Context) {
     fun menuOpened() { vibrate(25); play(open) }
     fun recentered() { vibrate(40); play(recenter) }
     fun toast() = play(toastId, 0.7f)
+    /** Fist closed on a window. */
+    fun grab() { vibrate(30); play(grabId) }
+    /** Window let go. */
+    fun release() { vibrate(15); play(releaseId) }
+    /** Pinch landed on content (the click itself is [click]). */
+    fun touch() { vibrate(8); play(touchId, 0.8f) }
 
     private fun play(id: Int, gain: Float = 1f) {
         val v = (volume * gain).coerceIn(0f, 1f)
@@ -61,5 +70,5 @@ class Feedback(context: Context) {
         try { vibrator?.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE)) } catch (_: Exception) {}
     }
 
-    fun release() = pool.release()
+    fun shutdown() = pool.release()
 }
