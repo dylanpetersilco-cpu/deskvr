@@ -1,6 +1,8 @@
 # DeskVR – build report
 
-**Bottom line:** the Android app, including the DeskVR Glass restyle (see `UI_REPORT.md`), compiles to an APK, and every unit test passes (83 core-logic tests including 19 for the glass UI, the app's unit tests, and 8 PC-companion tests). All of this ran on GitHub Actions (`.github/workflows/build.yml`, first fully green run: 47467321986; latest green run with the restyle: 47489508013). The debug APK is about 120 MB, mostly GeckoView's browser engine. **None of it has run on a real Galaxy phone, a VR case or a Windows PC.** Everything that touches the camera, sensors, GPU, display, network or Windows needs checking on hardware.
+**Start with the Windows-first section below; the older table further down describes the original phone-first build and is kept for reference.**
+
+**Bottom line (original build):** the Android app, including the DeskVR Glass restyle (see `UI_REPORT.md`), compiles to an APK, and every unit test passes (83 core-logic tests including 19 for the glass UI, the app's unit tests, and 8 PC-companion tests). All of this ran on GitHub Actions (`.github/workflows/build.yml`, first fully green run: 47467321986; latest green run with the restyle: 47489508013). The debug APK is about 120 MB, mostly GeckoView's browser engine. **None of it has run on a real Galaxy phone, a VR case or a Windows PC.** Everything that touches the camera, sensors, GPU, display, network or Windows needs checking on hardware.
 
 Status key:
 - **Compiles**: the code builds; no test covers it.
@@ -22,7 +24,7 @@ Status categories (as the brief asked):
 | 3+ independent Windows virtual displays | **Fully implemented and verified** (on a Windows VM) | CI installed Virtual Display Driver with 3 monitors; Windows listed 4 displays (1 real + 3 virtual 1920×1080); the companion flagged the 3 as virtual |
 | Each display streamed separately (not mirrored/split) | **Fully implemented and verified** (on a Windows VM) | CI painted the 3 virtual displays red, green and blue and pulled 3 H.264 streams at the same time; each decoded stream showed its own colour |
 | H.264 encode per display, hardware encoder selection | **Implemented; software path verified** | x264 verified in CI (Linux and Windows). NVENC/QSV/AMF/Media Foundation are tried first but the CI VM has no GPU, so they're unverified |
-| DXGI fast capture, GDI fallback | **Implemented; verified on the VM's real display** | DXGI grab median 0.2 ms vs GDI 26 ms (1024×768) on the CI VM. Unchanged displays send nothing (1 s keep-alive) |
+| DXGI fast capture, GDI fallback | **Fully implemented and verified** (on a Windows VM) | DXGI used for both the VM's real display and the virtual displays: 0.1–0.2 ms (1024×768, unchanged) and 4.8 ms (1080p) vs GDI 26 ms (1024×768). Unchanged displays send nothing but a 1 s keep-alive |
 | Headset H.264 decoding (MediaCodec → texture) | **Implemented but not hardware-verified** | Compiles; stream parser and SPS/PPS splitter unit-tested |
 | MJPEG fallback | **Implemented but not hardware-verified** | Automatic switch when /video is missing |
 | Floating PC monitors, open all displays, row-of-3 layout | **Implemented but not hardware-verified** | Layout math unit-tested |
@@ -50,8 +52,8 @@ Status categories (as the brief asked):
 | DXGI capture, 1024×768 | median 0.2 ms |
 | x264 encode, 1024×768 | median 5.4 ms, ~8 KiB/frame for a desktop |
 | x264 encode, 1280×720 (Linux CI) | median 4–6 ms |
-| 3 virtual 1080p displays streamed at once, 960×540 each, GDI capture + x264 | ~12 fps per stream (CPU-bound on the VM) |
-| Same with DXGI capture | VIRTUAL_DXGI_RESULT |
+| DXGI capture of a 1920×1080 virtual display | median 4.8 ms |
+| 3 virtual 1080p displays streamed at once, 960×540 each, x264 | 10–17 fps per stream across runs. On this 4-core VM the CPU is shared by 3 software encoders, the scaling, and the test's own window animation, so this is a floor, not a target |
 
 A real PC with a GPU uses its hardware encoder and DXGI capture, so it should do far better than the VM; that's the first thing to measure on your PC (`pc-server\tools\smoke_windows.py`, and the `/stats` page while streaming).
 
