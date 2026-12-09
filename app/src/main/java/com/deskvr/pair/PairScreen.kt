@@ -60,6 +60,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.Executors
 
+/** The PC as seen through the USB cable (`adb reverse`). */
+private const val USB_HOST = "127.0.0.1"
+
 /**
  * "Pair with PC": scan the QR code shown by DeskVR-PC (or pick a PC found on the Wi-Fi and type
  * its 6-digit code). Trades the code for the PC's token with /pair, saves the connection, then checks it.
@@ -91,19 +94,30 @@ fun PairScreen(
                 try {
                     // From the QR code the PC's certificate is pinned before the first byte; by typed code it is
                     // learned on this connection and shown as a check code to compare with the PC window.
-                    val api = PcApi({ host }, { port }, { "" }, { fingerprint })
-                    val token = api.pair(code, android.os.Build.MODEL ?: "headset")
-                    val pin = fingerprint.ifEmpty { api.learnedPin }
+                    val device = android.os.Build.MODEL ?: "headset"
+                    fun tryPair(h: String): Pair<String, String> {
+                        val api = PcApi({ h }, { port }, { "" }, { fingerprint })
+                        return api.pair(code, device) to fingerprint.ifEmpty { api.learnedPin }
+                    }
+                    // Wi-Fi first. Many school and office networks stop devices reaching each other; then try the
+                    // USB cable (the PC forwards 127.0.0.1 through adb). The QR fingerprint still pins the same PC.
+                    var usb = false
+                    val (token, pin) = try { tryPair(host) } catch (wifi: Exception) {
+                        if (host == USB_HOST) throw wifi
+                        try { tryPair(USB_HOST).also { usb = true } } catch (_: Exception) { throw wifi }
+                    }
                     val cur = repo.settings.first()
-                    repo.save(cur.copy(pcHost = host, pcPort = port, pcToken = token, pcCertPin = pin, pcConnection = PcConnection.WIFI))
-                    val info = PcApi({ host }, { port }, { token }, { pin }).fetchInfo()
+                    repo.save(cur.copy(pcHost = host, pcPort = port, pcToken = token, pcCertPin = pin,
+                        pcConnection = if (usb) PcConnection.USB else PcConnection.WIFI))
+                    val info = PcApi({ if (usb) USB_HOST else host }, { port }, { token }, { pin }).fetchInfo()
                     paired = true
-                    "Paired with $label over an encrypted link: ${info.monitors.size} display(s)" +
+                    "Paired with $label over an encrypted link${if (usb) " on the USB cable" else ""}: ${info.monitors.size} display(s)" +
                         (if (info.windows.isNotEmpty()) " and ${info.windows.size} window(s)" else "") +
                         ". Security check code ${CertPin.checkCode(pin)}" +
                         (if (fingerprint.isNotEmpty()) " (verified from the QR code)." else ": the PC window should show the same.")
                 } catch (e: Exception) {
-                    "Couldn't pair with $label: ${PcApi.explain(e)}. Is DeskVR running on the PC, and are both on the same Wi-Fi?"
+                    "Couldn't pair with $label: ${PcApi.explain(e)}. Is DeskVR running on the PC, and are both on the same Wi-Fi? " +
+                        "On school or work Wi-Fi, plug the phone into the PC with USB debugging on and scan again."
                 }
             }
             status = msg
