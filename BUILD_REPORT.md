@@ -38,7 +38,7 @@ pass on his PC and S23 is still to come.
 | 11 | USB-C investigated honestly; Wi-Fi alternative; Bluetooth not for video | Done, not hardware-tested | Cable = data (adb or tethering), default; S23 can't take video in. Comparison table: ARCHITECTURE.md |
 | 12 | Samsung DeX evaluated | Done | Not used for the PC mode; reasons in DECISIONS 80 |
 | 13 | Android app builds | Verified in CI | Debug + release APK, lint as error |
-| 14 | Android app launches | Verified in CI on an emulator (pass 5); opened by Dylan on his S23 | Emulator: x86_64 with ARM translation, software GPU, fake camera |
+| 14 | Android app launches | Phone screen verified on an emulator in CI (pass 5); opened by Dylan on his S23 | Emulator (x86_64, ARM translation, software GPU, fake camera): the phone screen ran without crashing. The VR view started, set up the camera and passthrough, then the emulator's ARM translation aborted inside MediaPipe (an emulator limit, not a DeskVR bug). The check now opens VR with hands off; that run is the evidence for the VR view (see the PR) |
 | 15 | Stereo VR rendering for the headset's lenses | Done, not hardware-tested | Lens fill fixed after Dylan's report |
 | 16 | H.264 decoding on the phone | Done, not hardware-tested | MediaCodec to texture; MJPEG fallback |
 | 17 | Floating monitors: select, move, closer/farther, arrange, orient | Done, not hardware-tested | Maths unit-tested |
@@ -88,7 +88,7 @@ The brief's four categories, for every acceptance criterion:
 | Windows companion builds | **Verified (CI)** | `dist` job builds DeskVR-PC.exe with PyInstaller on a Windows VM |
 | Windows companion launches | **Verified (CI), not on your PC** | exe runs 10 s headless; the window is built and filled in by `smoke_app_window.py` on a Windows VM |
 | Android app builds | **Verified (CI)** | debug + release APK, lint as error |
-| Android app launches | **Verified on an emulator in CI (pass 5)** | see the audit above |
+| Android app launches | **Phone screen verified on an emulator in CI (pass 5)** | see the audit above, row 14 |
 | Device connection (pairing, Wi-Fi) | **Implemented, not hardware-verified** | pairing, HTTPS, pinning, WSS input tested over real sockets on loopback; Find my PC not tried on a real network |
 | Three independently managed Windows virtual displays | **Verified on a Windows VM** | Virtual Display Driver installed with 3 monitors; Windows listed them as separate displays |
 | Different content on each display | **Verified on a Windows VM** | 3 displays painted red/green/blue, 3 H.264 streams decoded to 3 different pictures |

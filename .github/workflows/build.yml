@@ -64,7 +64,7 @@ jobs:
     # x86_64 with ARM translation, software GPU, fake camera. It proves DeskVR starts and keeps running.
     needs: android
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -84,7 +84,10 @@ jobs:
           arch: x86_64
           ram-size: 4096M
           disk-size: 4096M
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back emulated
+          # Always a cold boot: two runs hung after a failed snapshot load.
+          emulator-options: -no-window -no-snapshot -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back emulated
+          emulator-boot-timeout: 900
+          force-avd-creation: true
           disable-animations: true
           script: bash tools/emulator_launch_check.sh "$(ls apk/*.apk | head -n 1)"
       - name: Upload screenshots and log
