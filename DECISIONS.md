@@ -227,6 +227,14 @@ The brief changed: the Windows PC is the computer, the phone is the display clie
 81. **Hand pose logging.** Each change of the raw pose is logged with its finger measurements, because
     the web (menu) pose failed on hardware with nothing in the log to say why.
 
+82. **Gesture thresholds from real hands.** The first thresholds (fist below 1.00, finger out above 1.35)
+    were never measured on hardware. Logged on Dylan's S23 with PC hand tracking: fists read 0.13-0.56,
+    stretched fingers 0.95-1.35, so every hand was a "fist" and the web pose could never fire. Now: fist
+    below 0.62 (release above 0.80), finger out above 0.80 (pinky 0.72), web-pose curl below 0.65, pinch
+    needs the index above 0.55. The saved grab-sensitivity key moved to v2 so old saved values are dropped.
+    RealHandThresholdsTest replays the logged numbers.
+83. **First start opens the PC's monitors**, not a phone-side web page, and Google is the default search.
+
 ## Things deliberately left out
 
 39. **No position tracking (6DoF)**, per the original brief: seated, rotation only. Still true; see 54.

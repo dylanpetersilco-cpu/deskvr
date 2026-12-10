@@ -94,7 +94,7 @@ class SettingsRepository(private val context: Context) {
         val firstRun = booleanPreferencesKey("first_run_done")
         val streamBudget = floatPreferencesKey("stream_budget_mpps")
         val deskLayout = stringPreferencesKey("desk_layout")
-        val fistCurl = floatPreferencesKey("g_fist_curl")
+        val fistCurl = floatPreferencesKey("g_fist_curl_v2") // v2: measured scale (Dec 10); old 1.0 values are ignored
         val clickMax = longPreferencesKey("g_click_max")
         val longPress = longPreferencesKey("g_long_press")
         val reachNear = floatPreferencesKey("g_reach_near")

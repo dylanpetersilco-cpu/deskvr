@@ -28,7 +28,7 @@ enum class HandGesture {
  * camera (the usual "reach forward" pose) from looking curled.
  */
 data class HandShape(
-    /** Fingertip-to-palm-centre distance / palm scale, for index, middle, ring, pinky. ~0.6 curled, ~1.7 straight. */
+    /** Fingertip-to-palm-centre distance / palm scale, for index, middle, ring, pinky. On real hands (S23 + MediaPipe): ~0.1-0.55 curled, ~0.95-1.35 straight. */
     val reach: FloatArray,
     /** Thumb tip to index tip / palm scale. */
     val pinchRatio: Float,
@@ -116,11 +116,16 @@ class GestureClassifier(var config: GestureConfig = GestureConfig()) {
         val pinchClosed = if (wasPinch) s.pinchRatio < c.pinchOpenRatio else s.pinchRatio < c.pinchCloseRatio
         if (pinchClosed && s.index > c.pinchIndexMinReach) return HandGesture.PINCH
         val ext = c.fingerOutReach
-        val idx = s.index > ext; val mid = s.middle > ext; val ring = s.ring > ext; val pinky = s.pinky > ext
-        val midCurled = s.middle < c.fistReleaseAbove; val ringCurled = s.ring < c.fistReleaseAbove
+        val idx = s.index > ext; val mid = s.middle > ext; val ring = s.ring > ext; val pinky = s.pinky > ext - PINKY_SHORTER
+        val midCurled = s.middle < c.webCurlBelow; val ringCurled = s.ring < c.webCurlBelow
         if (idx && pinky && midCurled && ringCurled && s.thumbOut) return HandGesture.WEB
         if (idx && mid && ring && pinky) return if (s.palmFacesCamera && s.thumbOut) HandGesture.PALM else HandGesture.OPEN
         return HandGesture.NONE
+    }
+
+    private companion object {
+        /** The pinky is shorter, so it reaches less far when straight. */
+        const val PINKY_SHORTER = 0.08f
     }
 
     private fun debounceFor(g: HandGesture): Long = when (g) {

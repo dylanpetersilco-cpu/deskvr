@@ -96,8 +96,8 @@ class DirectTouchTest {
         var t = 0L
         repeat(4) { c.update(fist, t); t += 40 }
         assertEquals(HandGesture.FIST, c.current)
-        // Fingers relax a little (reach 1.1: above the close threshold, below release): still a fist.
-        val relaxed = fist.copy(reach = floatArrayOf(1.1f, 1.1f, 1.1f, 1.2f))
+        // Fingers relax a little (reach 0.7: above the close threshold, below release): still a fist.
+        val relaxed = fist.copy(reach = floatArrayOf(0.7f, 0.7f, 0.7f, 0.75f))
         repeat(4) { c.update(relaxed, t); t += 40 }
         assertEquals(HandGesture.FIST, c.current)
     }

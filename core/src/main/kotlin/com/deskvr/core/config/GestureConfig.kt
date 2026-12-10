@@ -14,15 +14,21 @@ data class GestureConfig(
     val pinchCloseDebounceMs: Long = 35,
     val pinchOpenDebounceMs: Long = 60,
     /** A pinch only counts while the index fingertip is at least this far from the palm (so a fist is never a pinch). */
-    val pinchIndexMinReach: Float = 1.05f,
+    val pinchIndexMinReach: Float = 0.55f,
 
     // Fist (grab windows): fingertip-to-palm-centre distance, in palm widths.
-    val fistCurlBelow: Float = 1.00f,
-    val fistReleaseAbove: Float = 1.30f,
+    // Measured on Dylan's Galaxy S23 with the PC's MediaPipe (10 Dec 2026): a real fist reads 0.13-0.56
+    // on index/middle/ring, a stretched hand 0.95-1.35 (fingers pointing away from the camera are
+    // foreshortened, so "straight" is far below the 1.7 the first, untested values assumed). The old
+    // 1.00 / 1.35 called almost every hand a fist and made the web pose impossible.
+    val fistCurlBelow: Float = 0.62f,
+    val fistReleaseAbove: Float = 0.80f,
     val fistDebounceMs: Long = 70,
     val fistReleaseDebounceMs: Long = 90,
-    /** A finger counts as "out" (open hand, web pose) above this reach. */
-    val fingerOutReach: Float = 1.35f,
+    /** A finger counts as "out" (open hand, web pose) above this reach; the short pinky gets 0.08 less. */
+    val fingerOutReach: Float = 0.80f,
+    /** Web pose: middle and ring count as curled below this reach. */
+    val webCurlBelow: Float = 0.65f,
 
     // Legacy 2D finger tests (debug view only).
     val fingerExtendRatio: Float = 1.10f,
@@ -97,8 +103,8 @@ data class GestureConfig(
     fun clamped(): GestureConfig = copy(
         pinchCloseRatio = pinchCloseRatio.coerceIn(0.1f, 0.7f),
         pinchOpenRatio = pinchOpenRatio.coerceIn(pinchCloseRatio.coerceIn(0.1f, 0.7f) + 0.05f, 1.4f),
-        fistCurlBelow = fistCurlBelow.coerceIn(0.7f, 1.3f),
-        fistReleaseAbove = fistReleaseAbove.coerceIn(fistCurlBelow.coerceIn(0.7f, 1.3f) + 0.1f, 1.8f),
+        fistCurlBelow = fistCurlBelow.coerceIn(0.45f, 0.9f),
+        fistReleaseAbove = fistReleaseAbove.coerceIn(fistCurlBelow.coerceIn(0.45f, 0.9f) + 0.1f, 1.2f),
         clickMaxMs = clickMaxMs.coerceIn(150L, 800L),
         longPressMs = longPressMs.coerceIn(clickMaxMs.coerceIn(150L, 800L) + 150L, 2000L),
         reachNearM = reachNearM.coerceIn(0.12f, 0.6f),
