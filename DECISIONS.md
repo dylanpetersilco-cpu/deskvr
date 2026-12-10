@@ -286,6 +286,13 @@ The brief changed: the Windows PC is the computer, the phone is the display clie
     0.16 bits per pixel (about 10 Mbit/s for 1080p30, was 6). Fewer size steps also means fewer stream
     reopens. The decode budget still shrinks streams when many are open. Not yet seen on Dylan's phone.
 
+91. **Hands in front of screens (Dylan, 10 Dec).** Reverses the earlier "hands behind screens": the hand is
+    drawn after the screens, always in front. The default ghost hand is see-through (30%), so the screen
+    stays readable through it and nothing cuts a hole in the picture.
+92. **Flashing PC screens fixed at the cause.** Letterbox bars and the picture were drawn on the same curved
+    surface with depth writes on, so the picture lost the depth test in patches (seen frame by frame in a
+    screen recording on Dylan's S23). The bars no longer write depth. Not yet confirmed on his phone.
+
 ## Things deliberately left out
 
 39. **Position tracking (6DoF) is off by default**: seated, rotation only, unless turned on in Settings (see 78).

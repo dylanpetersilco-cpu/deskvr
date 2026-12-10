@@ -1717,10 +1717,6 @@ class VrScene(
             g.drawBackground(invVP)
         }
         drawPassthrough()
-        // Hands are drawn BEFORE the screens, so a screen always covers them: where your hand passes in
-        // front of a screen the screen looks exactly the same (Dylan: the camera-coloured hand made dark
-        // patches on screens he taps all the time). The hand still shows against your room.
-        drawRealHands()
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
         GLES30.glDepthFunc(GLES30.GL_LEQUAL)
 
@@ -1755,6 +1751,12 @@ class VrScene(
             } else if (tex != 0) draw.texturedRect(rect, tex, alpha = p, vFlip = e.content.topRowFirst, cornerRadius = corner, tint = tint)
             else draw.solidRect(rect, LOADING_COLOR)
         }
+        // Hands are drawn AFTER the screens, so your hand is always in front of a screen (Dylan, 10 Dec: "my
+        // hand should always be in front of the monitors"). The ghost hand is see-through, so the screen's
+        // picture still shows through it; nothing cuts a hole in the screen.
+        GLES30.glDisable(GLES30.GL_DEPTH_TEST)
+        drawRealHands()
+        GLES30.glEnable(GLES30.GL_DEPTH_TEST)
         // Glass UI: world layer depth-tested without depth writes, overlay always on top.
         if (g != null) {
             GLES30.glDepthMask(false)
