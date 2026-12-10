@@ -228,7 +228,8 @@ class PcVideoContent(
             pendingSize = null
             streamSize = Pair(w, h)
             st.setDefaultBufferSize(w, h)
-            copier?.ensure(w, h)
+            // The copy target is resized only when the first frame of the new size is copied (below):
+            // resizing it here showed an empty (black) texture until the new decoder's first frame.
         }
         // The decoder keeps running out of view (H.264 frames depend on each other); only the copy is skipped.
         if (!frameAvailable.getAndSet(false)) return
@@ -237,6 +238,7 @@ class PcVideoContent(
             if (!inView && hasFrame) return
             st.getTransformMatrix(texMatrix)
             if (streamSize.first > 0) {
+                copier?.ensure(streamSize.first, streamSize.second)
                 copier?.copy(oesTex, texMatrix)
                 hasFrame = true
             }
