@@ -99,7 +99,9 @@ class PcVideoContent(
                 val res = requested
                 try { api.ensureClockSynced() } catch (_: Exception) {}
                 val url = api.videoUrl(monitor, res.width, res.height, fps, kbps)
-                statusText = "Connecting to PC…"
+                // A planned reconnect (new resolution) keeps showing the last picture instead of a blank
+                // "Connecting" card: on Dylan's S23 that card flashed black every few seconds.
+                if (!hasFrame) statusText = "Connecting to PC…"
                 val call = api.client.newBuilder().readTimeout(java.time.Duration.ofSeconds(8)).build()
                     .newCall(Request.Builder().url(url).build())
                 call.execute().use { r ->
@@ -243,8 +245,33 @@ class PcVideoContent(
     override fun setResolution(resolution: ContentResolution) {
         if (resolution == requested) return
         requested = resolution
+        restart()
+    }
+
+    private fun restart() {
+        lastRestartMs = android.os.SystemClock.uptimeMillis()
         restartRequested = true
         try { currentResponse?.close() } catch (_: Exception) {}
+    }
+
+    /** Resolution the planner wants, and since when (it must hold before the stream is reopened). */
+    private var wantedRes: ContentResolution? = null
+    private var wantedSinceMs = 0L
+    @Volatile private var lastRestartMs = 0L
+
+    /**
+     * Every resolution change reopens the stream (new capture and encoder on the PC, a new keyframe).
+     * Held in a hand, the phone's view of a screen changes size constantly, and the stream was being
+     * reopened every couple of seconds: black flashes on the phone and wasted work on the PC. A new
+     * size must now be wanted for [RES_HOLD_MS], at most once every [RES_MIN_GAP_MS].
+     */
+    private fun requestResolution(res: ContentResolution) {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (res == requested) { wantedRes = null; return }
+        if (res != wantedRes) { wantedRes = res; wantedSinceMs = now; return }
+        if (now - wantedSinceMs < RES_HOLD_MS || now - lastRestartMs < RES_MIN_GAP_MS) return
+        wantedRes = null
+        setResolution(res)
     }
 
     /**
@@ -259,7 +286,8 @@ class PcVideoContent(
             if (!wasPaused) { statusText = "Paused while out of view"; try { currentResponse?.close() } catch (_: Exception) {} }
             return
         }
-        setResolution(ContentResolution(plan.width, plan.height))
+        if (wasPaused) setResolution(ContentResolution(plan.width, plan.height))
+        else requestResolution(ContentResolution(plan.width, plan.height))
         if (wasPaused) { statusText = "Resuming…"; synchronized(wake) { wake.notifyAll() } }
     }
 
@@ -294,5 +322,9 @@ class PcVideoContent(
 
     private fun sleep(ms: Long) { try { Thread.sleep(ms) } catch (_: InterruptedException) {} }
 
-    companion object { private const val TAG = "DeskVR-H264" }
+    companion object {
+        private const val TAG = "DeskVR-H264"
+        private const val RES_HOLD_MS = 2500L
+        private const val RES_MIN_GAP_MS = 8000L
+    }
 }
