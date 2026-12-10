@@ -584,6 +584,13 @@ class DeskVrHTTPServer(ThreadingHTTPServer):
         exclusive_bind(self.socket)
         super().server_bind()
 
+    def handle_error(self, request, client_address):
+        # A headset that goes away mid-answer (cable pulled, app closed) is normal: no traceback for it.
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (ConnectionError, ssl.SSLError, socket.timeout, BrokenPipeError)):
+            return
+        super().handle_error(request, client_address)
+
     def finish_request(self, request, client_address):  # runs in the connection's own thread
         conn = request
         if self.ssl_context is not None:

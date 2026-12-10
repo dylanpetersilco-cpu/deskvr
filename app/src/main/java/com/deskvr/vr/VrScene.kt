@@ -767,6 +767,11 @@ class VrScene(
                     is ChromeHit.Content -> {
                         focus(e)
                         e.content.touch(ev)
+                        val pc = e.content as? com.deskvr.content.PcScreenContent
+                        if (ev is TouchEvent.Down && pc != null && pc.controlOff && nowMs - lastControlHintMs > 8000) {
+                            lastControlHintMs = nowMs
+                            showMessage("Clicking is off on the PC: in the DeskVR window there, tick \"Allow mouse and keyboard control\".", nowMs)
+                        }
                         when (ev) {
                             is TouchEvent.Down -> feedback.touch()
                             is TouchEvent.Click -> { feedback.click(); ripples += Ripple(t.point, e.rect.normal, nowMs, strong = true) }
@@ -784,6 +789,8 @@ class VrScene(
             is Target.PanelBackground -> Unit
         }
     }
+
+    private var lastControlHintMs = 0L
 
     private fun applyResolutionAfterResize(e: ScreenEntity) {
         val res = ContentSizing.onResize(settings.resizeMode, e.state.size, e.state.resolution, settings.contentResolutionScale)

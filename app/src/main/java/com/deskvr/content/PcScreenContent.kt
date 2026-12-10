@@ -29,7 +29,8 @@ class PcScreenContent(
     private val fps: Int,
     private val kbps: Int,
     mode: PcVideoMode,
-    controlEnabled: Boolean,
+    /** What /info said when the screen opened; only a hint now (see [control]). */
+    @Suppress("unused") private val controlEnabled: Boolean,
     controlPort: Int,
     override val title: String = PcInfo(emptyList(), false, 0).titleOf(source),
 ) : ScreenContent, PcScreen {
@@ -37,7 +38,13 @@ class PcScreenContent(
     val source: String = PcInfo.normalizeSource(source)
     private val windowHandle: Long? = this.source.takeIf { it.startsWith("window:") }?.substringAfter(':')?.toLongOrNull()
     override val monitor: Int = PcInfo.monitorOf(this.source) ?: 0
-    private val control: PcControl? = if (controlEnabled) PcControl(api, monitor.coerceAtLeast(1), controlPort, windowHandle) else null
+    // Always made (it connects on first use). It used to exist only if /info had already said control
+    // was on when the screen was created, so screens restored at start-up, before /info answered, could
+    // never click, and ticking "Allow mouse and keyboard" later never reached open screens.
+    private val control: PcControl? = PcControl(api, monitor.coerceAtLeast(1), controlPort, windowHandle)
+
+    /** True once the PC refused mouse/keyboard because "Allow mouse and keyboard control" is off there. */
+    val controlOff: Boolean get() = control?.refusedOff == true
     @Volatile private var fallbackRequested = false
     private var useVideo = mode != PcVideoMode.MJPEG && windowHandle == null
     private var active: ScreenContent = makeActive()

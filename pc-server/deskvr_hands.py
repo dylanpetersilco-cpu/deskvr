@@ -203,6 +203,9 @@ async def serve_connection(ws, service: HandService) -> None:
     wk = asyncio.ensure_future(worker())
     try:
         await rd
+    except Exception as e:  # noqa: BLE001  cable pulled, phone app closed: the link just ends
+        if type(e).__name__ not in ("ConnectionClosedError", "ConnectionClosedOK", "ConnectionClosed"):
+            raise
     finally:
         wk.cancel()
         model.close()

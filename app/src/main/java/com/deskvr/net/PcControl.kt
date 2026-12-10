@@ -17,17 +17,29 @@ class PcControl(private val api: PcApi, private val monitor: Int, private val co
     @Volatile private var socket: WebSocket? = null
     @Volatile private var lastAttemptMs = 0L
     val connected get() = socket != null
+    /** The PC closed the link with 4003: mouse and keyboard control is turned off in the PC app. */
+    @Volatile var refusedOff = false
+        private set
 
     fun open() {
         val now = System.currentTimeMillis()
-        if (socket != null || now - lastAttemptMs < 3000) return
+        // While refused, ask again only every 10 s (the PC applies the tick without a restart).
+        if (socket != null || now - lastAttemptMs < (if (refusedOff) 10_000 else 3000)) return
         lastAttemptMs = now
         try {
             socket = api.openControl(controlPort, object : WebSocketListener() {
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                     Log.w(TAG, "Control socket failed: ${t.message}"); socket = null
                 }
-                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { socket = null }
+                override fun onOpen(webSocket: WebSocket, response: Response) { refusedOff = false }
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    if (code == 4003) refusedOff = true
+                    webSocket.close(1000, null)
+                }
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    if (code == 4003) refusedOff = true
+                    socket = null
+                }
             })
         } catch (e: Exception) { Log.w(TAG, "Control unavailable: ${e.message}") }
     }
