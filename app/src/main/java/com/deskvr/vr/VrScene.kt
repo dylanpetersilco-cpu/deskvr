@@ -907,6 +907,16 @@ class VrScene(
      * the first shared display is opened.
      */
     private fun openWebOnPc(label: String, url: String, nowMs: Long) {
+        // If PC screens are open but none is showing a picture yet (stream still connecting or the PC app
+        // stopped), opening the page on the PC would look like nothing happened. Open it here instead.
+        val pcScreens = screens.filter { it.content is PcScreenContent }
+        if (pcScreens.isNotEmpty() && pcScreens.none { it.content.texture != 0 }) {
+            Log.i(TAG, "Menu: $label opens on the phone (no PC screen is showing a picture)")
+            showMessage("Your PC screens aren't showing yet, so $label opens here on the phone.", nowMs)
+            spawnScreen(ScreenKind.BROWSER, url)
+            return
+        }
+        Log.i(TAG, "Menu: opening $label on the PC")
         val current = screens.firstOrNull { it.id == focusedId && (it.content as? PcScreenContent)?.monitor ?: 0 > 0 }
             ?: screens.firstOrNull { (it.content as? PcScreenContent)?.monitor ?: 0 > 0 }
         val known = (current?.content as? PcScreenContent)?.monitor ?: 0
