@@ -926,16 +926,8 @@ class Services:
                 self.save()
             except OSError:
                 pass
-        threading.Thread(target=run_discovery, args=(cfg, self.stop_event), daemon=True).start()
-        self.usb = usb.UsbLink([cfg.port, cfg.control_port])
-        self.usb.start()
         ctx = Handler.identity.server_context() if Handler.identity else None
-        self.hand_service = hands.HandService(APP_DIR, enabled=cfg.hands_on_pc)
-        # Check (and fetch the model) early, so the first headset doesn't wait for it.
-        threading.Thread(target=self.hand_service.available, daemon=True).start()
-        threading.Thread(target=run_ws_server, args=(cfg, self.hosts, ctx, self.hand_service), daemon=True).start()
-        if cfg.headset_shortcuts:
-            headset.ShortcutListener(EVENTS).start()
+        # Claim the web port first: if that fails, nothing else (USB link, hand service) is left running.
         for h in self.hosts:
             try:
                 srv = DeskVrHTTPServer((h, cfg.port), Handler)
@@ -953,12 +945,23 @@ class Services:
         if not self.servers:
             self.error = f"Port {cfg.port} is busy. Is DeskVR already running?"
             return False
+        threading.Thread(target=run_discovery, args=(cfg, self.stop_event), daemon=True).start()
+        self.usb = usb.UsbLink([cfg.port, cfg.control_port])
+        self.usb.start()
+        self.hand_service = hands.HandService(APP_DIR, enabled=cfg.hands_on_pc)
+        # Check (and fetch the model) early, so the first headset doesn't wait for it.
+        threading.Thread(target=self.hand_service.available, daemon=True).start()
+        threading.Thread(target=run_ws_server, args=(cfg, self.hosts, ctx, self.hand_service), daemon=True).start()
+        if cfg.headset_shortcuts:
+            headset.ShortcutListener(EVENTS).start()
         for srv in self.servers:
             threading.Thread(target=srv.serve_forever, daemon=True).start()
         return True
 
     def stop(self) -> None:
         self.stop_event.set()
+        if self.usb is not None:
+            self.usb.running = False
         for srv in self.servers:
             srv.shutdown()
             srv.server_close()

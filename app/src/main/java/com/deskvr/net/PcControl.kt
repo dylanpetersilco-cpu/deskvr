@@ -26,10 +26,13 @@ class PcControl(private val api: PcApi, private val monitor: Int, private val co
         // While refused, ask again only every 10 s (the PC applies the tick without a restart).
         if (socket != null || now - lastAttemptMs < (if (refusedOff) 10_000 else 3000)) return
         lastAttemptMs = now
+        // Set when this link ends, even if that happens before openControl has returned it.
+        val ended = java.util.concurrent.atomic.AtomicBoolean(false)
         try {
-            socket = api.openControl(controlPort, object : WebSocketListener() {
+            val ws = api.openControl(controlPort, object : WebSocketListener() {
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    Log.w(TAG, "Control socket failed: ${t.message}"); socket = null
+                    ended.set(true)
+                    Log.w(TAG, "Control socket failed: ${t.message}"); if (socket === webSocket) socket = null
                 }
                 override fun onOpen(webSocket: WebSocket, response: Response) { refusedOff = false }
                 override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
@@ -38,15 +41,19 @@ class PcControl(private val api: PcApi, private val monitor: Int, private val co
                 }
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                     if (code == 4003) refusedOff = true
-                    socket = null
+                    ended.set(true)
+                    if (socket === webSocket) socket = null
                 }
             })
+            socket = ws
+            if (ended.get()) socket = null
         } catch (e: Exception) { Log.w(TAG, "Control unavailable: ${e.message}") }
     }
 
     private fun send(m: Map<String, Any>) {
-        val ws = socket ?: run { open(); return }
-        ws.send(PcInput.toJson(m))
+        // OkHttp queues messages until the link is open, so the first pinch after connecting isn't lost.
+        if (socket == null) open()
+        socket?.send(PcInput.toJson(m))
     }
 
     fun move(u: Float, v: Float) = send(PcInput.forWindow(PcInput.move(monitor, u, v), window))
