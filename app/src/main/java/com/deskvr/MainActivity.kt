@@ -79,7 +79,8 @@ class MainActivity : ComponentActivity() {
 
     private fun launchWithPermissions(target: Class<*>, extras: Intent.() -> Unit = {}) {
         val intent = Intent(this, target).apply(extras)
-        val needed = listOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO).filterNot { hasPermission(it) }
+        val needed = listOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO).filterNot { hasPermission(it) } +
+            com.deskvr.net.LocalNetwork.needed(this)
         if (needed.isEmpty()) {
             startActivity(intent)
         } else {

@@ -126,10 +126,16 @@ fun PairScreen(
         }
     }
 
-    LaunchedEffect(Unit) { if (!hasCam) askCam.launch(Manifest.permission.CAMERA) }
+    var hasLan by remember { mutableStateOf(com.deskvr.net.LocalNetwork.granted(ctx)) }
+    val askLan = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { hasLan = it }
+    LaunchedEffect(hasCam) {
+        if (!hasCam) askCam.launch(Manifest.permission.CAMERA)
+        else if (!hasLan) askLan.launch(com.deskvr.net.LocalNetwork.PERMISSION)
+    }
     // "Find my PC": a UDP broadcast every few seconds while this screen is open (no address needed).
-    LaunchedEffect(Unit) {
-        while (true) {
+    LaunchedEffect(hasLan) {
+        // Android 17 blocks LAN broadcasts (EPERM) until the local network permission is granted.
+        while (hasLan) {
             val list = try { withContext(Dispatchers.IO) { PcApi.discover() } } catch (_: Exception) { emptyList() }
             for (pc in list) if (found.none { it.address == pc.address && it.port == pc.port }) found += pc
             delay(4000)
@@ -153,7 +159,8 @@ fun PairScreen(
                 OutlinedButton(onClick = { askCam.launch(Manifest.permission.CAMERA) }, shape = CircleShape) { Text("Allow the camera to scan") }
             }
             GlassSection("PCs found on this Wi-Fi") {
-                if (found.isEmpty()) Text("Looking… (DeskVR must be running on the PC)", style = MaterialTheme.typography.bodyMedium)
+                if (!hasLan) Text("Allow \"nearby devices\" / local network for DeskVR to look for PCs on Wi-Fi. The USB cable and the QR code work without it.", style = MaterialTheme.typography.bodyMedium)
+                else if (found.isEmpty()) Text("Looking… (DeskVR must be running on the PC)", style = MaterialTheme.typography.bodyMedium)
                 for (pc in found) {
                     OutlinedButton(onClick = { chosen = pc }, shape = CircleShape, modifier = Modifier.fillMaxWidth()) {
                         Text("${pc.name}  (${pc.address})")
