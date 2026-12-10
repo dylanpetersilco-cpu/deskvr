@@ -212,6 +212,21 @@ The brief changed: the Windows PC is the computer, the phone is the display clie
     dim room auto-exposure otherwise drops to ~15 fps with long, blurry exposures), and digital video
     stabilisation is forced off (it shifts the picture, which would misplace hands).
 
+## Hardware test on Dylan's laptop + Galaxy S23 (10 Dec 2026)
+
+78. **Two-hand resize is the main way to resize (Dylan's call).** A fist from each hand on the same screen,
+    then pull apart or together: the sideways gap between the hands sets the width and the up-down gap sets
+    the height, so a screen can be reshaped wider or taller. With the shape lock on, both sides scale
+    together. An axis the hands started almost level on (under ~6 degrees apart) is left alone. One-hand
+    corner resize stays as a second way.
+79. **Ports are never shared.** The PC app binds exclusively on Windows and moves to the next free pair
+    (8775/8776, ...) when another program owns 8765, because Dylan's laptop had one on 127.0.0.1:8765 and
+    SO_REUSEADDR would have let both listen.
+80. **Android 17 local network permission.** targetSdk 37 blocks LAN broadcasts with EPERM until
+    `ACCESS_LOCAL_NETWORK` is granted; it is now declared and asked for. Cable pairing never needed it.
+81. **Hand pose logging.** Each change of the raw pose is logged with its finger measurements, because
+    the web (menu) pose failed on hardware with nothing in the log to say why.
+
 ## Things deliberately left out
 
 39. **No position tracking (6DoF)**, per the original brief: seated, rotation only. Still true; see 54.

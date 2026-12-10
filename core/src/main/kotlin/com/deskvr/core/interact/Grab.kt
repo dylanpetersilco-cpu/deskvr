@@ -66,6 +66,28 @@ object GrabMotion {
         return ScreenSize.clamp(ScreenSize(startSize.widthIn * k, startSize.heightIn * k), lockAspect = true)
     }
 
+    /**
+     * Two-hand resize (Dylan's way: one hand on each side or corner, pull apart or together). Width
+     * follows the sideways gap between the hands and height the up-down gap, so pulling apart
+     * sideways makes the screen wider, and vertically makes it taller. With the shape lock on (or when
+     * the hands started almost level/aligned on one axis, so that axis can't be measured), both sides
+     * scale together by the overall gap.
+     */
+    fun twoHandReshape(startSize: ScreenSize, startA: Vec3, startB: Vec3, a: Vec3, b: Vec3, lockAspect: Boolean): ScreenSize {
+        val uniform = twoHandScale(startSize, startA, startB, a, b)
+        if (lockAspect) return uniform
+        val minGap = MIN_AXIS_GAP_RAD
+        val dx0 = abs(LayoutEngine.wrapAngle(yaw(startA) - yaw(startB))); val dy0 = abs(pitch(startA) - pitch(startB))
+        val dx = abs(LayoutEngine.wrapAngle(yaw(a) - yaw(b))); val dy = abs(pitch(a) - pitch(b))
+        val k = uniform.widthIn / startSize.widthIn
+        val kw = if (dx0 >= minGap) (dx / dx0).coerceIn(0.2f, 5f) else if (dy0 >= minGap) 1f else k
+        val kh = if (dy0 >= minGap) (dy / dy0).coerceIn(0.2f, 5f) else if (dx0 >= minGap) 1f else k
+        return ScreenSize.clamp(ScreenSize(startSize.widthIn * kw, startSize.heightIn * kh), lockAspect = false)
+    }
+
+    /** Below this gap (about 6 degrees) on an axis, the hands' spread on it is too small to measure. */
+    const val MIN_AXIS_GAP_RAD = 0.10f
+
     fun angleBetween(a: Vec3, b: Vec3): Float = acos(a.normalized().dot(b.normalized()).coerceIn(-1f, 1f))
 }
 

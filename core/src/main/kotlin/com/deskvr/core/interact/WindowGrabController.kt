@@ -30,9 +30,9 @@ data class HandInput(
 )
 
 /**
- * Both hands' grabs: move (one fist), corner resize (fist on a corner; aspect locked unless the screen's
- * lock is off, then width and height follow the hand freely) and two-fist
- * scale (both fists on the same window). Size stays inside ScreenSize limits (2-50 in per side, 5-55 in diagonal).
+ * Both hands' grabs: move (one fist), two-hand resize (a fist from each hand on the same window: pull
+ * apart or together; sideways changes width, vertically height, unless the shape lock is on, then both
+ * scale together) which is the main way to resize, and one-hand corner resize (fist on a corner). Size stays inside ScreenSize limits (2-50 in per side, 5-55 in diagonal).
  */
 class WindowGrabController(config: GestureConfig = GestureConfig()) {
     var config: GestureConfig = config
@@ -88,7 +88,7 @@ class WindowGrabController(config: GestureConfig = GestureConfig()) {
                     val other = machine(Hand.RIGHT)
                     val a0 = scaleStartA; val b0 = scaleStartB; val size0 = m.startSize
                     if (a0 != null && b0 != null && size0 != null && other.phase == GrabPhase.GRABBING) {
-                        windows.setSize(id, GrabMotion.twoHandScale(size0, a0, b0, m.lastHandDir, other.lastHandDir))
+                        windows.setSize(id, GrabMotion.twoHandReshape(size0, a0, b0, m.lastHandDir, other.lastHandDir, s.aspectLocked))
                     }
                 }
             }
