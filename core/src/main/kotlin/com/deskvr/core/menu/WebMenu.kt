@@ -18,7 +18,7 @@ data class MenuItem(val label: String, val kind: ScreenKind, val url: String, va
 object MenuConfig {
     const val MAX_SLOTS = 4
     val DEFAULT_ITEMS = listOf(
-        MenuItem("Browser", ScreenKind.BROWSER, "https://duckduckgo.com/", Glyph.GLOBE),
+        MenuItem("Browser", ScreenKind.BROWSER, "https://www.google.com/", Glyph.GLOBE),
         MenuItem("Claude", ScreenKind.CLAUDE, "https://claude.ai/", Glyph.SPARK),
         MenuItem("YouTube", ScreenKind.YOUTUBE, "https://m.youtube.com/", Glyph.PLAY),
         MenuItem("PC Screen", ScreenKind.PC_MONITOR, "", Glyph.MONITOR),

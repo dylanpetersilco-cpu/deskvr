@@ -203,12 +203,12 @@ class GeckoContent(
     }
 }
 
-/** Address-bar input: a URL if it looks like one, otherwise a DuckDuckGo search. */
+/** Address-bar input: a URL if it looks like one, otherwise a Google search. */
 object UrlInput {
     fun toUrl(input: String): String {
         val t = input.trim()
         if (t.startsWith("http://") || t.startsWith("https://")) return t
         if (!t.contains(' ') && t.contains('.') && !t.endsWith('.')) return "https://$t"
-        return "https://duckduckgo.com/?q=" + java.net.URLEncoder.encode(t, "UTF-8")
+        return "https://www.google.com/search?q=" + java.net.URLEncoder.encode(t, "UTF-8")
     }
 }

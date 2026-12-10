@@ -244,13 +244,19 @@ class VrScene(
         if (!restored) {
             restored = true
             val saved = LayoutCodec.decode(host.loadLayout(), nextId)
-            if (saved.isEmpty()) {
-                spawnScreen(ScreenKind.BROWSER, MenuConfig.DEFAULT_ITEMS[0].url, announce = false)
-            } else {
+            if (!saved.isEmpty()) {
                 for (s in saved) addEntity(s.copy(id = nextId++), animate = false)
                 focusedId = screens.firstOrNull()?.id
             }
-            refreshPcInfo(null)
+            // First start (nothing saved): the PC is the computer, so open its monitors, not a phone browser.
+            // Only with no PC reachable does a web page open on the phone instead.
+            val firstStart = saved.isEmpty()
+            refreshPcInfo { info, _ ->
+                if (!firstStart || screens.isNotEmpty()) return@refreshPcInfo
+                val now = SystemClock.uptimeMillis()
+                if (info != null && info.monitors.isNotEmpty()) addAllMonitors(now)
+                else spawnScreen(ScreenKind.BROWSER, MenuConfig.DEFAULT_ITEMS[0].url, announce = false)
+            }
         } else {
             val states = screens.map { it.state.copy(source = sourceFor(it)) }
             screens.forEach { it.content.releaseGl(); it.releaseChrome() }
@@ -969,7 +975,7 @@ class VrScene(
     private fun createContent(s: ScreenState): ScreenContent = when (s.kind) {
         ScreenKind.BROWSER, ScreenKind.CLAUDE, ScreenKind.YOUTUBE -> {
             val item = MenuConfig.DEFAULT_ITEMS.firstOrNull { it.kind == s.kind }
-            GeckoContent(context, s.source.ifBlank { item?.url ?: "https://duckduckgo.com/" }, item?.label ?: "Web")
+            GeckoContent(context, s.source.ifBlank { item?.url ?: "https://www.google.com/" }, item?.label ?: "Web")
         }
         ScreenKind.PC_MONITOR -> {
             val info = pcInfo
