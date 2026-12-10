@@ -210,8 +210,8 @@ class SettingsRepository(private val context: Context) {
                 palmWidthMeters = this[K.palmWidth] ?: g.palmWidthMeters,
                 fistCurlBelow = this[K.fistCurl] ?: g.fistCurlBelow,
                 fistReleaseAbove = (this[K.fistCurl] ?: g.fistCurlBelow) + (g.fistReleaseAbove - g.fistCurlBelow),
-                clickMaxMs = this[K.clickMax] ?: g.clickMaxMs,
-                longPressMs = this[K.longPress] ?: g.longPressMs,
+                clickMaxMs = (if (newGestures) this[K.clickMax] else null) ?: g.clickMaxMs,
+                longPressMs = (if (newGestures) this[K.longPress] else null) ?: g.longPressMs,
                 reachNearM = this[K.reachNear] ?: g.reachNearM,
                 reachFarM = this[K.reachFar] ?: g.reachFarM,
                 depthMinCutoff = this[K.depthCutoff] ?: g.depthMinCutoff,
@@ -246,7 +246,7 @@ class SettingsRepository(private val context: Context) {
     }
 
     // 3: thresholds measured on real hands (Dec 10).
-    private companion object { const val GESTURE_VERSION = 4 } // 4: pinch-before-fist, second round of logs
+    private companion object { const val GESTURE_VERSION = 5 } // 5: longer click time and drag slop
 
     private inline fun <reified E : Enum<E>> enumOr(name: String?, default: E): E =
         name?.let { n -> enumValues<E>().firstOrNull { it.name == n } } ?: default

@@ -234,6 +234,12 @@ The brief changed: the Windows PC is the computer, the phone is the display clie
     needs the index above 0.55. The saved grab-sensitivity key moved to v2 so old saved values are dropped.
     RealHandThresholdsTest replays the logged numbers.
 83. **First start opens the PC's monitors**, not a phone-side web page, and Google is the default search.
+84. **Clicks forgive a natural pinch.** Click time limit 450 ms (was 300), long press 700 ms (was 550),
+    drag slop 2.5 degrees (was 1.2). On real hardware many ordinary pinches lasted 300-450 ms or moved
+    more than 1.2 degrees while the fingers closed and opened, so they were dropped or became tiny
+    scrolls. Not yet re-tested on hardware. Settings version 5 resets saved click timings to these.
+85. **Mouse buttons never stay stuck.** The PC lets go of any held button when the headset's control link
+    drops, and a cancelled drag lets go where the pointer was, not at the screen's centre.
 
 ## Things deliberately left out
 

@@ -72,12 +72,20 @@ data class GestureConfig(
     val palmWidthMeters: Float = 0.085f,
 
     // Direct touch.
-    /** Quick pinch-and-release shorter than this is a click. */
-    val clickMaxMs: Long = 300,
-    /** Pinch held still at least this long is a long press. */
-    val longPressMs: Long = 550,
-    /** Fingertip must move more than this (degrees of view) before a pinch becomes a drag/scroll. */
-    val dragSlopDeg: Float = 1.2f,
+    /**
+     * Quick pinch-and-release shorter than this is a click. 450 ms, not 300: with the camera at
+     * 30 fps plus the pinch debounce, an ordinary pinch on real hardware often lasted 300-450 ms and
+     * was thrown away as "hesitant" (Dylan, 2026-12-10: "clicking works but it doesn't see my pinch").
+     */
+    val clickMaxMs: Long = 450,
+    /** Pinch held still at least this long is a long press (right click on a PC screen). */
+    val longPressMs: Long = 700,
+    /**
+     * Fingertip must move more than this (degrees of view) before a pinch becomes a drag/scroll.
+     * 2.5, not 1.2: closing and opening the fingers, tracking jitter and a hand-held phone moved the
+     * point more than 1.2 degrees, so many clicks turned into tiny scrolls instead.
+     */
+    val dragSlopDeg: Float = 2.5f,
     /** Magnetic snap: a target this close (degrees) to the fingertip still counts as touched. */
     val hoverSnapDeg: Float = 1.5f,
     /** The hovered target grows by this much (degrees) so hover doesn't flicker at its edge. */
