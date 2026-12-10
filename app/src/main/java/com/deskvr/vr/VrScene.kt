@@ -745,7 +745,9 @@ class VrScene(
      */
     private fun dispatchTouch(h: HandRuntime, t: Touching, ev: TouchEvent, nowMs: Long, released: Boolean = false, uiFires: Boolean = false) {
         when (val tg = t.target) {
-            is Target.MenuButton -> if (released && uiFires) selectMenuItem(tg.index, nowMs)
+            // App menu icons act as soon as the pinch closes. Waiting for the release (like other buttons) lost
+            // Dylan's taps: opening a pinch often reads as a fist for a frame (cancel) or drifts off the icon.
+            is Target.MenuButton -> if (ev is TouchEvent.Down) { Log.i(TAG, "Menu: icon ${tg.index} pinched"); selectMenuItem(tg.index, nowMs) }
             is Target.PanelButtonT -> when {
                 ev is TouchEvent.Down -> { tg.panel.pressed = tg.id; feedback.touch() }
                 released && uiFires -> { feedback.click(); onPanelButton(tg.panel, tg.id, nowMs) }
@@ -950,6 +952,7 @@ class VrScene(
 
     private fun selectMenuItem(i: Int, nowMs: Long) {
         val item = menu.items.getOrNull(i) ?: return
+        Log.i(TAG, "Menu: ${item.label} selected")
         feedback.click()
         menu.close()
         when {
