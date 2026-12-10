@@ -37,7 +37,8 @@ class StreamPlanner(
     var budgetPixelsPerSec: Long = DEFAULT_BUDGET,
     var activeFps: Int = 30,
     var slowFps: Int = 5,
-    var pauseAfterSec: Float = 8f,
+    // 30 s, not 8: a hand-held phone glances away often, and every resume reopened the stream (a blink).
+    var pauseAfterSec: Float = 30f,
     var maxHeight: Int = 1440,
     var minHeight: Int = 360,
 ) {
