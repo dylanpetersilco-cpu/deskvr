@@ -142,10 +142,17 @@ class HandService:
     def __init__(self, app_dir: str, enabled: bool = True, log=print):
         self.app_dir, self.enabled, self.log = app_dir, enabled, log
         self._checked = False
+        self._check_lock = threading.Lock()
         self.model_path: str | None = None
         self.reason = ""
 
     def available(self) -> bool:
+        # The check runs once at start-up on its own thread (it may download the model). A headset that
+        # connects meanwhile waits for it here: it used to be told "unavailable" with no reason.
+        with self._check_lock:
+            return self._check()
+
+    def _check(self) -> bool:
         if self._checked:
             return self.model_path is not None
         self._checked = True
@@ -174,7 +181,7 @@ async def serve_connection(ws, service: HandService) -> None:
     import asyncio
     import json
 
-    if not service.available():
+    if not await asyncio.get_running_loop().run_in_executor(None, service.available):
         await ws.send(json.dumps({"type": "unavailable", "reason": service.reason}))
         return
     loop = asyncio.get_running_loop()

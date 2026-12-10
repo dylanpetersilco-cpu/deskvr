@@ -63,3 +63,28 @@ def test_detect_after_close_finds_nothing(monkeypatch):
     m = _model()
     m.close()
     assert m.detect(_jpeg()) == ([], 0.0)
+
+
+def test_headset_connecting_during_the_startup_check_waits_for_it(monkeypatch):
+    import threading as th
+    started = th.Event()
+
+    def slow_find(app_dir):
+        started.set()
+        time.sleep(0.3)
+        return "/model.task"
+
+    monkeypatch.setattr(hands, "find_model", slow_find)
+    import sys
+    import types
+    mp = types.ModuleType("mediapipe")
+    tasks = types.ModuleType("mediapipe.tasks")
+    py = types.ModuleType("mediapipe.tasks.python")
+    py.vision = types.ModuleType("mediapipe.tasks.python.vision")
+    for name, mod in (("mediapipe", mp), ("mediapipe.tasks", tasks), ("mediapipe.tasks.python", py),
+                      ("mediapipe.tasks.python.vision", py.vision)):
+        monkeypatch.setitem(sys.modules, name, mod)
+    svc = hands.HandService("/nowhere", log=lambda *_: None)
+    th.Thread(target=svc.available, daemon=True).start()
+    started.wait(2)
+    assert svc.available() is True
