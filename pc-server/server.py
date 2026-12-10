@@ -380,74 +380,80 @@ class Handler(BaseHTTPRequestHandler):
                     enc = video.H264Encoder(tw, th, fps, kbps)
                 except Exception as e:
                     return self._deny(503, f"no H.264 encoder: {e}")
-                self.send_response(200)
-                self.send_header("Content-Type", "application/x-deskvr-video")
-                self.send_header("Cache-Control", "no-cache, no-store")
-                self.send_header("Connection", "close")
-                self.end_headers()
-                self.wfile.write(video.stream_header(enc.width, enc.height))
-                print(f"Video: display {index} -> {self.client_address[0]} {enc.width}x{enc.height}@{fps} "
-                      f"with {enc.info.name} ({'hardware' if enc.info.hardware else 'software'})")
-                cap, why = capture.open_capture(sct, mon, prefer_dxgi=self.cfg.capture != "gdi")
-                if why:
-                    print(f"  display {index}: {why}; using GDI capture")
-                frame_time = 1.0 / fps
-                pointer = cursor.PointerOverlay(mon, enabled=self.cfg.draw_pointer)
-                n, cap_ms, enc_ms, sent, skipped = 0, 0.0, 0.0, 0, 0
-                t_report = time.perf_counter()
-                last_frame, last_sent, last_captured_us = None, 0.0, 0
                 try:
-                    while True:
-                        t0 = time.perf_counter()
-                        captured_us = video.now_us()  # stamped at capture: the headset measures glass-to-glass from it
-                        bgra = cap.grab()
-                        moved = pointer.poll()
-                        t1 = time.perf_counter()
-                        if bgra is None and moved and last_frame is not None:
-                            # Only the mouse pointer moved (Windows draws it outside the captured image).
-                            bgra = last_frame
-                        elif bgra is None:
-                            # DXGI: nothing changed on this display. Send nothing, except a repeat
-                            # once a second so the headset knows the link is alive.
-                            if last_frame is None or t1 - last_sent < 1.0:
-                                skipped += 1
-                                bgra = None
-                            else:
-                                bgra = last_frame
-                                captured_us = last_captured_us
-                        if bgra is not None:
-                            last_frame, last_captured_us = bgra, captured_us
-                            packets = enc.encode(pointer.apply(bgra))
-                            t2 = time.perf_counter()
-                            pts = captured_us
-                            for flags, data in packets:
-                                self.wfile.write(video.frame_bytes(data, flags, pts))
-                                sent += len(data) + 16
-                            self.wfile.flush()
-                            last_sent = t2
-                            n += 1
-                            cap_ms += (t1 - t0) * 1000
-                            enc_ms += (t2 - t1) * 1000
-                        t2 = time.perf_counter()
-                        if t2 - t_report >= 2.0:
-                            secs = t2 - t_report
-                            Stats.update(key, display=index, encoder=enc.info.name, capture=cap.name,
-                                         width=enc.width, height=enc.height, fps=round(n / secs, 1),
-                                         unchanged_frames_skipped=skipped,
-                                         capture_ms=round(cap_ms / max(n, 1), 1),
-                                         encode_ms=round(enc_ms / max(n, 1), 1),
-                                         mbit_s=round(sent * 8 / secs / 1e6, 2))
-                            n, cap_ms, enc_ms, sent, skipped, t_report = 0, 0.0, 0.0, 0, 0, t2
-                        dt = time.perf_counter() - t0
-                        if dt < frame_time:
-                            time.sleep(frame_time - dt)
+                    self._send_video(enc, sct, mon, index, fps, key)
                 finally:
-                    cap.close()
                     enc.close()
         except DISCONNECTED:
             print(f"Video viewer {self.client_address[0]} disconnected (display {index})")
         finally:
             Stats.remove(key)
+
+    def _send_video(self, enc, sct, mon, index, fps, key):
+        """Sends one display as H.264 until the headset goes away (the caller frees the encoder)."""
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-deskvr-video")
+        self.send_header("Cache-Control", "no-cache, no-store")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(video.stream_header(enc.width, enc.height))
+        print(f"Video: display {index} -> {self.client_address[0]} {enc.width}x{enc.height}@{fps} "
+              f"with {enc.info.name} ({'hardware' if enc.info.hardware else 'software'})")
+        cap, why = capture.open_capture(sct, mon, prefer_dxgi=self.cfg.capture != "gdi")
+        if why:
+            print(f"  display {index}: {why}; using GDI capture")
+        frame_time = 1.0 / fps
+        pointer = cursor.PointerOverlay(mon, enabled=self.cfg.draw_pointer)
+        n, cap_ms, enc_ms, sent, skipped = 0, 0.0, 0.0, 0, 0
+        t_report = time.perf_counter()
+        last_frame, last_sent, last_captured_us = None, 0.0, 0
+        try:
+            while True:
+                t0 = time.perf_counter()
+                captured_us = video.now_us()  # stamped at capture: the headset measures glass-to-glass from it
+                bgra = cap.grab()
+                moved = pointer.poll()
+                t1 = time.perf_counter()
+                if bgra is None and moved and last_frame is not None:
+                    # Only the mouse pointer moved (Windows draws it outside the captured image).
+                    bgra = last_frame
+                elif bgra is None:
+                    # DXGI: nothing changed on this display. Send nothing, except a repeat
+                    # once a second so the headset knows the link is alive.
+                    if last_frame is None or t1 - last_sent < 1.0:
+                        skipped += 1
+                        bgra = None
+                    else:
+                        bgra = last_frame
+                        captured_us = last_captured_us
+                if bgra is not None:
+                    last_frame, last_captured_us = bgra, captured_us
+                    packets = enc.encode(pointer.apply(bgra))
+                    t2 = time.perf_counter()
+                    pts = captured_us
+                    for flags, data in packets:
+                        self.wfile.write(video.frame_bytes(data, flags, pts))
+                        sent += len(data) + 16
+                    self.wfile.flush()
+                    last_sent = t2
+                    n += 1
+                    cap_ms += (t1 - t0) * 1000
+                    enc_ms += (t2 - t1) * 1000
+                t2 = time.perf_counter()
+                if t2 - t_report >= 2.0:
+                    secs = t2 - t_report
+                    Stats.update(key, display=index, encoder=enc.info.name, capture=cap.name,
+                                 width=enc.width, height=enc.height, fps=round(n / secs, 1),
+                                 unchanged_frames_skipped=skipped,
+                                 capture_ms=round(cap_ms / max(n, 1), 1),
+                                 encode_ms=round(enc_ms / max(n, 1), 1),
+                                 mbit_s=round(sent * 8 / secs / 1e6, 2))
+                    n, cap_ms, enc_ms, sent, skipped, t_report = 0, 0.0, 0.0, 0, 0, t2
+                dt = time.perf_counter() - t0
+                if dt < frame_time:
+                    time.sleep(frame_time - dt)
+        finally:
+            cap.close()
 
     def _stream(self, q):
         import mss

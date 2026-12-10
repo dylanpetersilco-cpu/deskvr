@@ -197,10 +197,19 @@ class H264Encoder:
         return out
 
     def close(self) -> None:
+        """Flushes and frees the encoder now. A hardware encoder (Intel Quick Sync) holds a GPU session
+        until it is freed; leaving that to garbage collection kept sessions open after streams closed,
+        and the headset reopens streams often (size changes, screens coming back into view)."""
+        ctx, self.ctx = self.ctx, None
+        if ctx is None:
+            return
         try:
-            if self.ctx is not None:
-                for _ in self.ctx.encode(None):
-                    pass
+            for _ in ctx.encode(None):
+                pass
+        except Exception:
+            pass
+        try:
+            ctx.close()
         except Exception:
             pass
 
