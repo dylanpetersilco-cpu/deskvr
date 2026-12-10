@@ -268,6 +268,9 @@ class PcVideoContent(
     private fun requestResolution(res: ContentResolution) {
         val now = android.os.SystemClock.uptimeMillis()
         if (res == requested) { wantedRes = null; return }
+        // Small changes (under 1.5x in height) are not worth a reopen: the phone scales the picture.
+        val ratio = res.height.toFloat() / requested.height.coerceAtLeast(1)
+        if (ratio in (1f / RES_MIN_RATIO)..RES_MIN_RATIO) { wantedRes = null; return }
         if (res != wantedRes) { wantedRes = res; wantedSinceMs = now; return }
         if (now - wantedSinceMs < RES_HOLD_MS || now - lastRestartMs < RES_MIN_GAP_MS) return
         wantedRes = null
@@ -324,7 +327,10 @@ class PcVideoContent(
 
     companion object {
         private const val TAG = "DeskVR-H264"
-        private const val RES_HOLD_MS = 2500L
-        private const val RES_MIN_GAP_MS = 8000L
+        // Measured on Dylan's S23 held in a hand: with 2.5 s / 8 s each display still reopened 8 times
+        // in 70 s. A new size must now be wanted for 6 s, at most every 30 s, and differ by 1.5x.
+        private const val RES_HOLD_MS = 6000L
+        private const val RES_MIN_GAP_MS = 30_000L
+        private const val RES_MIN_RATIO = 1.5f
     }
 }

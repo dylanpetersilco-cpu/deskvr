@@ -48,7 +48,10 @@ class StreamPlanner(
                 d.outOfViewSec < pauseAfterSec -> StreamState.SLOW
                 else -> StreamState.PAUSED
             }
-            val h = if (state == StreamState.ACTIVE) snapHeight(d.apparentHeightPx * OVERSAMPLE) else minHeight
+            // A screen that just left the view keeps its resolution (only its frame rate drops): dropping
+            // to the minimum and back made every glance away reopen the stream, which flashed black on
+            // Dylan's S23. Paused streams send nothing, so their size doesn't matter.
+            val h = if (state == StreamState.PAUSED) minHeight else snapHeight(d.apparentHeightPx * OVERSAMPLE)
             val fps = if (state == StreamState.ACTIVE) activeFps else slowFps
             StreamPlan(d.id, state, widthFor(h, d.aspect), h, fps)
         }.toMutableList()
