@@ -212,8 +212,40 @@ The brief changed: the Windows PC is the computer, the phone is the display clie
     dim room auto-exposure otherwise drops to ~15 fps with long, blurry exposures), and digital video
     stabilisation is forced off (it shifts the picture, which would misplace hands).
 
+## Pass 5 (December 2026): brief audit, position tracking, launch check, DeX
+
+78. **Position tracking (6DoF) is now an option, with ARCore as the only camera owner.** This replaces the
+    "not shipped" in 54. The old blocker was a camera conflict: ARCore, CameraX passthrough and hand
+    tracking each wanted the camera. Now, with *Settings > Passthrough > Position tracking* on, ARCore
+    opens the rear camera alone and everything else uses its pictures: its GPU picture (up to 1920 wide,
+    same shape as the CPU picture) is the passthrough, its CPU picture (about 640 x 480, 30 fps) goes to
+    hand tracking on the phone or the PC exactly as before, and its camera pose gives the head position.
+    Head **rotation** still comes from the rotation sensor (several hundred Hz, predicted one frame ahead),
+    because ARCore's 30 Hz poses would make turning your head feel late. `PositionFusion` (core, unit-tested)
+    turns ARCore's movement by the measured heading difference between the two, eases the 30 Hz steps,
+    holds the position when ARCore loses tracking and continues without a jump when it comes back, ignores
+    relocalisation jumps and clamps to 1.5 m (seated use). Off by default: it costs battery and heat, ARCore
+    needs texture in view (a blank wall stops it), it always uses the main camera (no ultrawide), and the
+    first use may ask to install Google Play Services for AR (free). If ARCore is missing, refused or fails,
+    DeskVR says so in the headset and carries on with rotation only. **Not tried on a phone.**
+79. **The phone app is launched on an Android emulator in CI** (`android-launch` job,
+    `tools/emulator_launch_check.sh`): x86_64 Android 11 with ARM translation, software GPU and a fake
+    camera. It installs the debug APK, opens the phone screen, then the VR view (a debug-only intent extra),
+    and fails if DeskVR crashes or isn't the running activity. Screenshots and the log are kept. This proves
+    the app starts; it says nothing about speed, the real camera, sensors or the lenses.
+80. **Samsung DeX stays out of the Windows-first design** (brief section 5 asked for the reasons). What DeX
+    is on the S23 today: a desktop for an **external** screen, over a USB-C to HDMI/DisplayPort cable or
+    wirelessly to a Miracast TV/monitor; the phone itself becomes a touchpad. "DeX for PC" (DeX in a window on
+    Windows) was dropped from One UI 7, and One UI 8 rebuilt DeX on Android 16's desktop mode. Advantages:
+    real Android apps in resizable windows, keyboard and mouse support. Limits for this project: DeX runs
+    Android apps, not Windows; it needs a second display, which a phone in a VR case doesn't have; it gives
+    one desktop, not several independent monitors; and it can't be a substitute for Windows virtual displays,
+    which the brief rules out. So it adds nothing to the PC mode. A separate, PC-free DeX mode is Dylan's
+    next request and gets its own investigation (whether an app can show the DeX desktop inside its own VR
+    view is the first question; Android normally puts DeX only on a physical or Miracast display).
+
 ## Things deliberately left out
 
-39. **No position tracking (6DoF)**, per the original brief: seated, rotation only. Still true; see 54.
+39. **Position tracking (6DoF) is off by default**: seated, rotation only, unless turned on in Settings (see 78).
 40. **No user-agent spoofing**, per the brief.
 41. **No analytics, crash reporting or frame saving.** Frames stay in memory and are dropped after use.

@@ -9,6 +9,67 @@ Status key:
 - **Unit-tested**: the logic behind it has automated tests that pass.
 - **Needs hardware**: it can only be confirmed on a phone, headset or PC. Every feature here needs this.
 
+## Brief audit (10 December 2026): every requirement, item by item
+
+Checked against `main` plus PR 7 (pass 4) and the pass 5 branch. Plain words:
+- **Verified on hardware**: Dylan has seen it work on his S23 or PC.
+- **Verified in CI**: an automated test ran the real thing on GitHub's machines (Windows VMs without a GPU,
+  Linux, an Android emulator). Not a phone, not your PC.
+- **Done, not hardware-tested**: the code is complete and its logic is unit-tested, but nobody has used it on
+  the S23 or your PC yet.
+- **Partly done** / **Not possible** (with the reason).
+
+Nothing is **verified on hardware** yet. Dylan has opened the phone app on his S23 and reported problems
+(a sideways camera picture, a small picture in each lens, unreadable settings), which PR 6 fixed; a full test
+pass on his PC and S23 is still to come.
+
+| # | Requirement (brief) | Verdict | Notes |
+|---|---|---|---|
+| 1 | PC is the computer, S23 is the headset; modular companion and client | Done | Kept throughout; the two talk only over the documented protocol |
+| 2 | Windows companion builds and launches | Verified in CI | `dist` builds DeskVR-PC.exe; the window is built and filled on a Windows VM; the tray icon is not checked |
+| 3 | Find, pair with and connect to the S23 (QR, code, Find my PC, cable) | Done, not hardware-tested | Pairing and discovery messages tested on both sides |
+| 4 | Secure connection (pairing, token, TLS, pinned key, local only) | Verified in CI | Tests over real TLS sockets; plain requests refused |
+| 5 | 3+ genuinely independent Windows virtual displays | Verified in CI | Virtual Display Driver, 3 displays on a Windows VM, up to 8 supported |
+| 6 | Different content on each display, streamed separately | Verified in CI | Red/green/blue displays gave 3 different H.264 streams |
+| 7 | Create/remove displays from the headset | Done, not hardware-tested | Needs Windows' admin prompt, so not run in CI |
+| 8 | Capture (DXGI, GDI fallback) and H.264 encoding | Verified in CI (software encoder) | NVIDIA/Intel/AMD hardware encoders are tried first but no CI machine has a GPU |
+| 9 | Resolution, refresh rate, portrait of a Windows display | Resolution and portrait verified in CI | Refresh rate is set with the mode; not on your PC |
+| 10 | Connection quality, error messages, reconnect | Done, not hardware-tested | Back-off reconnect, live overlay, PC window status |
+| 11 | USB-C investigated honestly; Wi-Fi alternative; Bluetooth not for video | Done, not hardware-tested | Cable = data (adb or tethering), default; S23 can't take video in. Comparison table: ARCHITECTURE.md |
+| 12 | Samsung DeX evaluated | Done | Not used for the PC mode; reasons in DECISIONS 80 |
+| 13 | Android app builds | Verified in CI | Debug + release APK, lint as error |
+| 14 | Android app launches | Verified in CI on an emulator (pass 5); opened by Dylan on his S23 | Emulator: x86_64 with ARM translation, software GPU, fake camera |
+| 15 | Stereo VR rendering for the headset's lenses | Done, not hardware-tested | Lens fill fixed after Dylan's report |
+| 16 | H.264 decoding on the phone | Done, not hardware-tested | MediaCodec to texture; MJPEG fallback |
+| 17 | Floating monitors: select, move, closer/farther, arrange, orient | Done, not hardware-tested | Maths unit-tested |
+| 18 | Minimize, maximize, close, rearrange; switch and remember layouts | Done, not hardware-tested | 3 named workspaces + auto-save |
+| 19 | Resize phone-size to ~45 in (5-55 in), aspect lock or free, corners/edges, UI buttons, no accidental resize | Done, not hardware-tested | Pass 4 fixed the corner jump and sideways shrink |
+| 20 | Physical size separate from resolution, in real units | Done | Inches/metres; never implies more pixels |
+| 21 | Camera passthrough, usable with the monitors | Done, not hardware-tested | Flat picture, both eyes; not depth-correct (one camera) |
+| 22 | Camera shared by passthrough and hands, no conflicts | Done | One camera session (CameraX, or ARCore when position tracking is on) |
+| 23 | Hand tracking, both hands, pinch select/grab/release, resize, pointer, feedback | Done, not hardware-tested | MediaPipe on the PC or phone; ghost hands; gesture logic unit-tested |
+| 24 | Hand tracking designed around the camera in the case | Done | Field of view and visibility limits in HAND_REPORT.md; calibration in VR |
+| 25 | Head tracking, stable, no drift | Done, not hardware-tested | Rotation sensor, predicted a frame ahead |
+| 26 | 6DoF where technically possible | Done as an option, not hardware-tested (pass 5) | ARCore position + sensor rotation; off by default (DECISIONS 78) |
+| 27 | Windows mouse: move, click, right-click, scroll, drag, drag between displays | Done, not hardware-tested | CI VMs have no interactive input |
+| 28 | Windows keyboard, text, focus per monitor | Done, not hardware-tested | Focus follows the screen you use |
+| 29 | Physical keyboard and mouse; virtual keyboard; dictation | Done, not hardware-tested | Keyboard-and-mouse mode with gaze focus |
+| 30 | Polished interface, settings for quality and tracking | Done, not hardware-tested | "Feels finished" is Dylan's call |
+| 31 | Android apps alongside Windows | Partly done | Web pages as screens; arbitrary Android apps **not possible** (Android allows it only for system apps) |
+| 32 | Research of all 16 resources, licences | Done | AUDIT.md |
+| 33 | Automated tests and regression testing | Verified in CI | Every push: core, app, PC tests, Windows smoke tests, emulator launch |
+| 34 | Performance measured | Partly done | PC capture/encode measured on VMs; the headset overlay measures fps, decode, capture-to-screen latency, hands rate, thermal, battery, but never run on the S23 |
+| 35 | Thermal control | Done, not hardware-tested | Thermal status, low-power offer, auto-throttle |
+| 36 | Free tools only | Done | ARCore and Play Services for AR are free |
+| 37 | Docs, decisions, continuation point | Done | This file, DECISIONS.md, KNOWN_ISSUES.md, QUICKSTART.md |
+
+**Not possible with this hardware (and what DeskVR does instead):** video into the S23 over USB-C (the cable
+carries the stream as data); arbitrary Android apps as screens (web screens and Windows apps instead);
+depth-correct passthrough (one camera; a flat picture); claims of 120 fps camera or 4K passthrough (not made).
+
+**Only Dylan can do:** add the two signing secrets; merge PR 7 and the pass 5 PR; run the hardware test pass
+(KNOWN_ISSUES.md "Not yet verified"); approve Windows' prompts (driver install, changing the display count).
+
 ## Pass 3 status (9 December 2026): mission acceptance criteria
 
 **Still true first: nothing in DeskVR has run on a Galaxy phone, in a headset, or on Dylan's PC.** Every
@@ -27,7 +88,7 @@ The brief's four categories, for every acceptance criterion:
 | Windows companion builds | **Verified (CI)** | `dist` job builds DeskVR-PC.exe with PyInstaller on a Windows VM |
 | Windows companion launches | **Verified (CI), not on your PC** | exe runs 10 s headless; the window is built and filled in by `smoke_app_window.py` on a Windows VM |
 | Android app builds | **Verified (CI)** | debug + release APK, lint as error |
-| Android app launches | **Implemented, not hardware-verified** | no emulator or phone run |
+| Android app launches | **Verified on an emulator in CI (pass 5)** | see the audit above |
 | Device connection (pairing, Wi-Fi) | **Implemented, not hardware-verified** | pairing, HTTPS, pinning, WSS input tested over real sockets on loopback; Find my PC not tried on a real network |
 | Three independently managed Windows virtual displays | **Verified on a Windows VM** | Virtual Display Driver installed with 3 monitors; Windows listed them as separate displays |
 | Different content on each display | **Verified on a Windows VM** | 3 displays painted red/green/blue, 3 H.264 streams decoded to 3 different pictures |
@@ -37,7 +98,7 @@ The brief's four categories, for every acceptance criterion:
 | Sizes phone (5 in) to ~45 in and beyond (55 in max) | **Implemented, not hardware-verified** | limits and presets unit-tested; physical size kept separate from resolution |
 | Saved layouts | **Implemented, not hardware-verified** | auto-save + 3 named workspaces; codec v2/v1 unit-tested |
 | Camera passthrough | **Implemented, not hardware-verified** | flat camera image, not depth-correct |
-| Head tracking | **Partially implemented** | rotation only (3DoF). 6DoF not shipped: ARCore needs the camera passthrough and hands use (DECISIONS 54) |
+| Head tracking | **Implemented, not hardware-verified** | rotation (3DoF) by default; position (6DoF) with ARCore as an option since pass 5 (DECISIONS 78) |
 | Hand tracking and gestures | **Implemented, not hardware-verified** | MediaPipe; gesture classifier, grab and touch state machines unit-tested |
 | Windows mouse input forwarding | **Implemented, not hardware-verified** | messages tested both sides; pynput not driven in CI (VM has no interactive input) |
 | Windows keyboard forwarding + focus | **Implemented, not hardware-verified** | key mapping tested; focus-follows-headset added; nothing typed into a real app in CI |

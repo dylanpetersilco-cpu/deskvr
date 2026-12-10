@@ -22,7 +22,8 @@ sleep 20
 adb exec-out screencap -p > "$OUT/1-phone-screen.png"
 if running && ! crashed; then echo "PHONE SCREEN OK"; else echo "PHONE SCREEN FAILED"; fail=1; fi
 
-adb shell am start -W -n com.deskvr/.MainActivity --ez deskvr.ci_enter_vr true
+# -S stops the app first, so MainActivity.onCreate sees the extra (a running one only gets onNewIntent).
+adb shell am start -S -W -n com.deskvr/.MainActivity --ez deskvr.ci_enter_vr true
 sleep 40
 adb exec-out screencap -p > "$OUT/2-vr-view.png"
 adb shell dumpsys activity activities | grep -E "ResumedActivity|topResumedActivity" | tee "$OUT/resumed.txt"

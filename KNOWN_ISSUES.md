@@ -26,7 +26,11 @@ Windows VMs (no GPU); the phone app compiles, passes lint and unit tests.
 - Minimised windows are not listed and can't be shown.
 - The phone's hardware decoder limits how many sharp screens play at once. The performance manager
   lowers size and frame rate as screens are added; 8-10 screens will not all be sharp at 30 fps.
-- 3DoF only (head rotation). No positional tracking.
+- Rotation only (3DoF) by default. Position tracking (6DoF) is an option that uses ARCore: it needs texture in
+  view (a blank wall stops it), always uses the main camera, costs more battery and heat, and may ask to
+  install Google Play Services for AR the first time. When ARCore loses tracking the view holds still.
+- Passthrough is one flat camera picture shown to both eyes: it is not depth-correct, and it is not equal to a
+  headset with stereo passthrough cameras.
 - Hand tracking on the PC adds the cable's round trip (a few ms) and the laptop's model time (about 25 ms on
   a CI machine's CPU) to each result. The phone predicts hands forward to hide it; if it feels late, set
   Settings > Hands > "Hand tracking runs on" to Phone.
@@ -61,3 +65,5 @@ CI only. On your laptop and S23, check in this order:
 - USB tethering and `adb reverse` with a real cable: neither has been tried.
 - Capture-to-decoded latency per screen (shown in the headset's performance overlay).
 - Changing a virtual display's resolution or turning it to portrait from the headset.
+- Position tracking (Settings > Passthrough): lean left and right, the screens should stay put; cover the
+  camera, the view should hold still and carry on without a jump.

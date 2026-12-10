@@ -21,6 +21,7 @@ them is used.
 |---|---|---|
 | MediaPipe Tasks Vision (Hand Landmarker) | 0.10.33 | Apache-2.0 |
 | CameraX | 1.7.0 | Apache-2.0 |
+| ARCore SDK (optional position tracking) | 1.57.0 | Google APIs Terms of Service; free. Needs Google Play Services for AR on the phone (free, Play Store) |
 | AndroidX Core / Activity / Lifecycle / DataStore | 1.19.1 / 1.13.0 / 2.11.1 / 1.3.0 | Apache-2.0 |
 | Jetpack Compose (BOM) | 2026.12.00 | Apache-2.0 |
 | GeckoView | 161.0.20261130185826 | MPL-2.0 (used unmodified) |
