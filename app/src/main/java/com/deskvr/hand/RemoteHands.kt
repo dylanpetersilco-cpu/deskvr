@@ -112,8 +112,11 @@ class RemoteHands(private val api: PcApi, private val controlPort: () -> Int) {
                 "hands" -> {
                     val id = o.getLong("id")
                     lastAnswerMs = SystemClock.uptimeMillis()
-                    sentAt.remove(id)
-                    inFlight.updateAndGet { maxOf(0, it - 1) }
+                    // The PC answers only the newest picture it has: older ones it skipped never get an
+                    // answer. Count them as done too, or they would fill MAX_IN_FLIGHT for good and stall
+                    // tracking every few seconds on a slower PC.
+                    sentAt.keys.removeAll { it <= id }
+                    inFlight.set(sentAt.size)
                     onResult?.invoke(id, o.optDouble("ms", 0.0).toLong(), parseHands(o))
                 }
             }
@@ -134,9 +137,9 @@ class RemoteHands(private val api: PcApi, private val controlPort: () -> Int) {
         if (small !== bitmap) small.recycle()
         val bytes: ByteString = out.toByteArray().toByteString()
         if (!ws.send(bytes)) return false
-        inFlight.incrementAndGet()
         val now = SystemClock.uptimeMillis()
         sentAt[id] = now
+        inFlight.set(sentAt.size)
         if (inFlight.get() == 1) lastAnswerMs = maxOf(lastAnswerMs, now - 1) // a stall is measured from the first unanswered picture
         lastSentMs = now
         return true

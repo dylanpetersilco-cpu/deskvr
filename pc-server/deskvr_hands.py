@@ -17,6 +17,7 @@ import io
 import os
 import struct
 import sys
+import threading
 import time
 import urllib.request
 
@@ -94,6 +95,10 @@ class HandModel:
         )
         self._lm = vision.HandLandmarker.create_from_options(opts)
         self._last_ts = 0
+        # detect() runs on a worker thread; closing the model while it runs can crash MediaPipe natively
+        # (the phone disconnecting mid-picture). The lock makes close() wait for that picture.
+        self._lock = threading.Lock()
+        self._closed = False
 
     def detect(self, jpeg: bytes) -> tuple[list[dict], float]:
         import mediapipe as mp
@@ -102,9 +107,12 @@ class HandModel:
 
         t0 = time.perf_counter()
         img = np.ascontiguousarray(np.asarray(Image.open(io.BytesIO(jpeg)).convert("RGB")))
-        ts = max(int(time.monotonic() * 1000), self._last_ts + 1)
-        self._last_ts = ts
-        r = self._lm.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB, data=img), ts)
+        with self._lock:
+            if self._closed:
+                return [], 0.0
+            ts = max(int(time.monotonic() * 1000), self._last_ts + 1)
+            self._last_ts = ts
+            r = self._lm.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB, data=img), ts)
         hands = []
         for i, pts in enumerate(r.hand_landmarks):
             if len(pts) < 21:
@@ -118,10 +126,14 @@ class HandModel:
         return hands, (time.perf_counter() - t0) * 1000
 
     def close(self) -> None:
-        try:
-            self._lm.close()
-        except Exception:  # noqa: BLE001
-            pass
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            try:
+                self._lm.close()
+            except Exception:  # noqa: BLE001
+                pass
 
 
 class HandService:
@@ -208,4 +220,5 @@ async def serve_connection(ws, service: HandService) -> None:
             raise
     finally:
         wk.cancel()
-        model.close()
+        # Off the event loop: close() waits for a picture still being looked at.
+        await loop.run_in_executor(None, model.close)
