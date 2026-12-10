@@ -59,6 +59,22 @@ class GrabTest {
         assertEquals(GrabPhase.IDLE, m.phase)
     }
 
+    @Test fun aBlurredFrameMidGrabDoesNotDropTheWindow() {
+        // "The fist grab works but not always": a moving fist reads as relaxed or pinch-like for a few
+        // frames. The grab waits for the fist instead of letting go.
+        val m = GrabMachine(cfg)
+        m.update(true, HandGesture.OPEN, body, dirYaw(0f), 0)
+        assertTrue(m.update(true, HandGesture.FIST, null, dirYaw(0f), 50) is GrabEvent.Started)
+        assertNull(m.update(true, HandGesture.NONE, null, dirYaw(2f), 100))
+        assertNull(m.update(true, HandGesture.PINCH, null, dirYaw(3f), 150))
+        assertNull(m.update(true, HandGesture.FIST, null, dirYaw(4f), 200))
+        assertEquals(GrabPhase.GRABBING, m.phase)
+        // A relaxed hand that stays relaxed does let go, after the hold time.
+        m.update(true, HandGesture.NONE, null, dirYaw(4f), 250)
+        val end = m.update(true, HandGesture.NONE, null, dirYaw(4f), 250 + cfg.grabLossHoldMs)
+        assertTrue(end is GrabEvent.Ended)
+    }
+
     @Test fun fistWithoutHoverDoesNotGrab() {
         val m = GrabMachine(cfg)
         assertNull(m.update(true, HandGesture.FIST, body, dirYaw(0f), 0))

@@ -193,7 +193,11 @@ class GrabMachine(var config: GestureConfig = GestureConfig()) {
             }
             GrabPhase.GRABBING -> {
                 if (!present) { phase = GrabPhase.LOST_HOLD; lostSinceMs = nowMs; return null }
-                if (gesture != HandGesture.FIST) return end(GrabEvent.EndReason.OPENED)
+                // Only a clearly open hand lets go at once. A relaxed or pinch-like reading during a grab is
+                // usually a blurred frame from a moving fist (Dylan: "the fist grab works but not always"):
+                // the window waits, frozen, for up to grabLossHoldMs for the fist to come back.
+                if (gesture in OPENED) return end(GrabEvent.EndReason.OPENED)
+                if (gesture != HandGesture.FIST) { phase = GrabPhase.LOST_HOLD; lostSinceMs = nowMs; return null }
                 if (handDir != null) {
                     // A sudden huge jump is a tracking glitch or identity swap: ignore that frame.
                     if (GrabMotion.angleBetween(handDir, lastHandDir) < MAX_JUMP_RAD) lastHandDir = handDir
@@ -207,7 +211,7 @@ class GrabMachine(var config: GestureConfig = GestureConfig()) {
                     if (handDir != null) { reanchorPending = true; lastHandDir = handDir }
                     return null
                 }
-                if (present && gesture != HandGesture.FIST && gesture != HandGesture.NONE) return end(GrabEvent.EndReason.OPENED)
+                if (present && gesture in OPENED) return end(GrabEvent.EndReason.OPENED)
                 if (nowMs - lostSinceMs >= config.grabLossHoldMs) return end(GrabEvent.EndReason.LOST)
                 return null
             }
@@ -235,5 +239,7 @@ class GrabMachine(var config: GestureConfig = GestureConfig()) {
         /** A pinch / web pose / palm held this long forgets the hovered window (it was not a grab). */
         const val OTHER_POSE_FORGET_MS = 200L
         private val MAX_JUMP_RAD = Math.toRadians(25.0).toFloat()
+        /** Poses that end a grab at once: the hand is clearly open. */
+        private val OPENED = setOf(HandGesture.OPEN, HandGesture.PALM, HandGesture.WEB)
     }
 }
