@@ -982,8 +982,17 @@ class VrScene(
                 mon = m.index
                 openPcSource(info, m.sourceId)
             }
-            screens.firstOrNull { (it.content as? PcScreenContent)?.monitor == mon }?.let { focus(it) }
-            pcBackground("Opening $label on PC display $mon…", now) { pcApi.openOnPc(url, mon) }
+            val target = screens.firstOrNull { (it.content as? PcScreenContent)?.monitor == mon }
+            target?.let { focus(it) }
+            // Say where it is when that screen isn't in front of you (Dylan's YouTube opened on a screen
+            // out of view, so it looked as if nothing had opened).
+            val where = target?.takeIf { !it.inView || it.state.minimized }?.let { e ->
+                if (e.state.minimized) " (that screen is minimized)" else {
+                    val d = PositionFusion.wrap(e.state.pose.yaw - headYaw)
+                    if (kotlin.math.abs(d) > 2.4f) " (behind you)" else if (d > 0) " (to your left)" else " (to your right)"
+                }
+            } ?: ""
+            pcBackground("Opening $label on PC display $mon$where…", now) { pcApi.openOnPc(url, mon) + where }
         }
     }
 
