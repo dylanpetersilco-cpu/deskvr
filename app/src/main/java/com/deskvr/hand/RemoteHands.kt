@@ -72,12 +72,15 @@ class RemoteHands(private val api: PcApi, private val controlPort: () -> Int) {
         state = State.CONNECTING
         try {
             socket = api.openHands(controlPort(), object : WebSocketListener() {
+                // A link that was already dropped (cancelled after a stall) must not touch the new one.
                 override fun onMessage(webSocket: WebSocket, text: String) = handle(text)
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                     Log.w(TAG, "PC hand tracking link failed: ${t.message}")
-                    lost(t.message ?: "link failed")
+                    if (socket == null || webSocket === socket) lost(t.message ?: "link failed")
                 }
-                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = lost(reason.ifBlank { "closed ($code)" })
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    if (socket == null || webSocket === socket) lost(reason.ifBlank { "closed ($code)" })
+                }
             })
         } catch (e: Exception) {
             lost(e.message ?: "unavailable")

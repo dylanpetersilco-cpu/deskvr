@@ -691,6 +691,22 @@ def make_control_handler(cfg: common.Config):
 
     async def handler(ws, addr):
         print(f"Control connected from {addr}")
+        held_buttons = set()
+        try:
+            await serve_messages(ws, held_buttons)
+        except Exception as e:  # link dropped mid-message (cable pulled, app closed)
+            if "ConnectionClosed" not in type(e).__name__:
+                raise
+        finally:
+            # A link that drops while a pinch is held must not leave the PC's mouse button stuck down.
+            for b in list(held_buttons):
+                try:
+                    mouse.release(b)
+                except Exception:
+                    pass
+            print(f"Control from {addr} ended")
+
+    async def serve_messages(ws, held_buttons):
         async for raw in ws:
             try:
                 msg = json.loads(raw)
@@ -703,7 +719,9 @@ def make_control_handler(cfg: common.Config):
                         # Aimed at a window that is gone or not shared: never click elsewhere, but do
                         # let go of a held button so a drag can't leave it stuck down.
                         if t == "up":
-                            mouse.release(buttons.get(str(msg.get("button", "left")), Button.left))
+                            b = buttons.get(str(msg.get("button", "left")), Button.left)
+                            mouse.release(b)
+                            held_buttons.discard(b)
                         continue
                     if rect:  # input for a shared app window: map onto that window, wherever it is now
                         mon = {"left": rect[0], "top": rect[1], "width": rect[2], "height": rect[3]}
@@ -718,8 +736,10 @@ def make_control_handler(cfg: common.Config):
                     button = buttons.get(str(msg.get("button", "left")), Button.left)
                     if t == "down":
                         mouse.press(button)
+                        held_buttons.add(button)
                     elif t == "up":
                         mouse.release(button)
+                        held_buttons.discard(button)
                 elif t == "focus":
                     # Headset focus moved to this display: bring its top window forward so a keyboard
                     # plugged into the PC (or the headset's) types there.
