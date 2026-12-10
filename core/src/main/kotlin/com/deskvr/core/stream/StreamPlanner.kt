@@ -41,6 +41,13 @@ class StreamPlanner(
     var pauseAfterSec: Float = 30f,
     var maxHeight: Int = 1440,
     var minHeight: Int = 360,
+    /**
+     * Screens that are streaming ask for at least this height (a 1920 x 1080 virtual monitor is then sent
+     * at its full size). Following the apparent size alone sent small-looking screens at 540-720 px, which
+     * looked soft (Dylan, 10 Dec: "make the quality better"), and every size step reopened the stream.
+     * The decode budget below still shrinks streams when there are too many.
+     */
+    var activeMinHeight: Int = 1080,
 ) {
     fun plan(demands: List<StreamDemand>): List<StreamPlan> {
         val plans = demands.map { d ->
@@ -52,7 +59,8 @@ class StreamPlanner(
             // A screen that just left the view keeps its resolution (only its frame rate drops): dropping
             // to the minimum and back made every glance away reopen the stream, which flashed black on
             // Dylan's S23. Paused streams send nothing, so their size doesn't matter.
-            val h = if (state == StreamState.PAUSED) minHeight else snapHeight(d.apparentHeightPx * OVERSAMPLE)
+            val h = if (state == StreamState.PAUSED) minHeight
+                else maxOf(snapHeight(d.apparentHeightPx * OVERSAMPLE), snapHeight(activeMinHeight.toFloat()))
             val fps = if (state == StreamState.ACTIVE) activeFps else slowFps
             StreamPlan(d.id, state, widthFor(h, d.aspect), h, fps)
         }.toMutableList()

@@ -281,6 +281,11 @@ The brief changed: the Windows PC is the computer, the phone is the display clie
     position tracking (86) is merged into PR 7 and turned on (new settings key, so his saved "off" doesn't
     stick). Rotation-only stays available in Settings and is the automatic fallback. Not yet tried on his phone.
 
+90. **Sharper screens.** Streaming screens are sent at least 1080 px tall (a 1080p virtual monitor at its
+    full size) instead of following their apparent size down to 540-720 px, and the default bitrate is
+    0.16 bits per pixel (about 10 Mbit/s for 1080p30, was 6). Fewer size steps also means fewer stream
+    reopens. The decode budget still shrinks streams when many are open. Not yet seen on Dylan's phone.
+
 ## Things deliberately left out
 
 39. **Position tracking (6DoF) is off by default**: seated, rotation only, unless turned on in Settings (see 78).
