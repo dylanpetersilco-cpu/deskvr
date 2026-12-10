@@ -111,6 +111,7 @@ fun PairScreen(
                     repo.save(cur.copy(pcHost = host, pcPort = port, pcToken = token, pcCertPin = pin,
                         pcConnection = if (usb) PcConnection.USB else PcConnection.WIFI))
                     val info = PcApi({ if (usb) USB_HOST else host }, { port }, { token }, { pin }).fetchInfo()
+                    repo.save(repo.settings.first().copy(pcControlPort = info.controlPort))
                     paired = true
                     "Paired with $label over an encrypted link${if (usb) " on the USB cable" else ""}: ${info.monitors.size} display(s)" +
                         (if (info.windows.isNotEmpty()) " and ${info.windows.size} window(s)" else "") +

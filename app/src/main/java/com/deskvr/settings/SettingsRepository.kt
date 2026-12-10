@@ -45,6 +45,7 @@ class SettingsRepository(private val context: Context) {
         val resize = stringPreferencesKey("resize_mode")
         val pcHost = stringPreferencesKey("pc_host")
         val pcPort = intPreferencesKey("pc_port")
+        val pcControlPort = intPreferencesKey("pc_control_port")
         val pcToken = stringPreferencesKey("pc_token")
         val pcPin = stringPreferencesKey("pc_cert_pin")
         val pcConn = stringPreferencesKey("pc_connection_v2")
@@ -119,7 +120,7 @@ class SettingsRepository(private val context: Context) {
             p[K.passOpacity] = c.passthroughOpacity; p[K.lens] = c.cameraLens.name
             p[K.diag] = c.defaultDiagonalIn; p[K.aspect] = c.defaultAspect.name; p[K.dist] = c.defaultDistanceM
             p[K.resize] = c.resizeMode.name
-            p[K.pcHost] = c.pcHost.trim(); p[K.pcPort] = c.pcPort; p[K.pcToken] = c.pcToken.trim()
+            p[K.pcHost] = c.pcHost.trim(); p[K.pcPort] = c.pcPort; p[K.pcControlPort] = c.pcControlPort; p[K.pcToken] = c.pcToken.trim()
             p[K.pcPin] = c.pcCertPin
             p[K.pcConn] = c.pcConnection.name; p[K.pcVideo] = c.pcVideo.name; p[K.pcFps] = c.pcFps; p[K.pcKbps] = c.pcBitrateKbps
             p[K.gestureVersion] = GESTURE_VERSION
@@ -186,6 +187,7 @@ class SettingsRepository(private val context: Context) {
             resizeMode = enumOr(this[K.resize], d.resizeMode),
             pcHost = this[K.pcHost] ?: d.pcHost,
             pcPort = this[K.pcPort] ?: d.pcPort,
+            pcControlPort = this[K.pcControlPort] ?: d.pcControlPort,
             pcToken = this[K.pcToken] ?: d.pcToken,
             pcCertPin = this[K.pcPin] ?: d.pcCertPin,
             pcConnection = enumOr(this[K.pcConn], d.pcConnection),
@@ -243,7 +245,7 @@ class SettingsRepository(private val context: Context) {
         ).clamped()
     }
 
-    private companion object { const val GESTURE_VERSION = 2 }
+    private companion object { const val GESTURE_VERSION = 3 // 3: thresholds measured on real hands (Dec 10) }
 
     private inline fun <reified E : Enum<E>> enumOr(name: String?, default: E): E =
         name?.let { n -> enumValues<E>().firstOrNull { it.name == n } } ?: default

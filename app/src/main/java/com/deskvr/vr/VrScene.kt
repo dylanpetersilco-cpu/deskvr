@@ -896,7 +896,10 @@ class VrScene(
     fun stopEventPolling() { eventsRunning = false }
 
     /** Control port of the PC app (hand tracking and input), as the PC reported it. */
-    fun pcControlPort(): Int = pcInfo?.controlPort ?: (settings.pcPort + 1)
+    fun pcControlPort(): Int = pcInfo?.controlPort ?: knownControlPort()
+
+    /** Before /info answers: the port the PC last reported, not a guess (port + 1 was wrong once the PC moved ports). */
+    private fun knownControlPort(): Int = settings.pcControlPort.takeIf { it > 0 } ?: (settings.pcPort + 1)
 
     /**
      * Browser, Claude and YouTube open in the PC's own browser, on a PC screen in the headset, so the
@@ -981,7 +984,7 @@ class VrScene(
             val info = pcInfo
             val src = PcInfo.normalizeSource(s.source)
             PcScreenContent(pcApi, src, settings.pcFps, settings.pcBitrateKbps, settings.pcVideo,
-                info?.controlEnabled ?: false, info?.controlPort ?: (settings.pcPort + 1),
+                info?.controlEnabled ?: false, info?.controlPort ?: knownControlPort(),
                 info?.titleOf(src) ?: PcInfo(emptyList(), false, 0).titleOf(src))
         }
         ScreenKind.TEST_PATTERN -> TestPatternContent()
@@ -1108,6 +1111,7 @@ class VrScene(
             try {
                 val info = pcApi.fetchInfo()
                 pcInfo = info
+                if (info.controlPort != settings.pcControlPort) post { updateSettings(settings.copy(pcControlPort = info.controlPort), persist = true) }
                 if (done != null) post { done(info, null) }
             } catch (e: Exception) {
                 if (done != null) post { done(null, e.message ?: "Couldn't reach the PC") }

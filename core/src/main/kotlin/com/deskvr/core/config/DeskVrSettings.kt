@@ -59,6 +59,8 @@ data class DeskVrSettings(
     // PC companion
     val pcHost: String = "",
     val pcPort: Int = 8765,
+    /** The PC's hand-tracking/control port as it last reported it (0 = not known yet: pcPort + 1). */
+    val pcControlPort: Int = 0,
     val pcToken: String = "",
     /** SHA-256 of the PC's TLS certificate (hex). "" = learn it on the next connection (trust on first use). */
     val pcCertPin: String = "",
@@ -131,6 +133,7 @@ data class DeskVrSettings(
         defaultDiagonalIn = defaultDiagonalIn.coerceIn(5f, 55f),
         defaultDistanceM = defaultDistanceM.coerceIn(0.5f, 4f),
         pcPort = pcPort.coerceIn(1, 65535),
+        pcControlPort = pcControlPort.coerceIn(0, 65535),
         pcFps = pcFps.coerceIn(15, 60),
         pcBitrateKbps = if (pcBitrateKbps <= 0) 0 else pcBitrateKbps.coerceIn(1000, 40000),
         handTrackingFps = handTrackingFps.coerceIn(5, 60),
