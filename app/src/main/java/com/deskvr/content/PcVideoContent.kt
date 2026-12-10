@@ -125,6 +125,9 @@ class PcVideoContent(
                             if (hdr.codec != VideoStream.CODEC_H264) throw IllegalStateException("Unknown codec ${hdr.codec}")
                             if (!configured) {
                                 // Wait for a keyframe carrying SPS/PPS, then start the hardware decoder.
+                                // Only start on a real keyframe: some encoders repeat SPS/PPS before P-frames, and
+                                // starting there shows black, speckled blocks until the next keyframe.
+                                if (!f.isKeyframe) continue
                                 val ps = AnnexB.parameterSets(f.data) ?: continue
                                 codec = startDecoder(hdr.width, hdr.height, ps.first, ps.second)
                                 configured = true
