@@ -117,7 +117,7 @@ class H264Encoder:
         if self.ctx is None:
             raise RuntimeError("No H.264 encoder could be opened: " + repr(self.info.errors))
 
-    def _open(self, name: str):
+    def _make(self, name: str):
         import av
         from fractions import Fraction
 
@@ -136,13 +136,32 @@ class H264Encoder:
         ctx.pix_fmt = "nv12" if "nv12" in fmts and name != "libx264" else "yuv420p"
         ctx.options = dict(ENCODER_OPTIONS.get(name, {}))
         ctx.open()
-        # A test frame proves the encoder really works on this PC (a missing GPU fails here).
+        return ctx
+
+    def _open(self, name: str):
+        """Proves the encoder works on this PC with a test frame on a THROWAWAY context, then opens the
+        real one. The test frame used to go through the real encoder: hardware encoders (QSV) can hand
+        its packet back with the first real frame, so every new stream started with a black keyframe
+        (a black flash on the headset each time a stream opened)."""
+        import av
         import numpy as np
-        probe = av.VideoFrame.from_ndarray(np.zeros((self.height, self.width, 4), dtype=np.uint8), format="bgra")
-        probe = probe.reformat(format=ctx.pix_fmt)
-        probe.pts = 0
-        ctx.encode(probe)
-        self._pts = 1
+
+        probe_ctx = self._make(name)
+        try:
+            probe = av.VideoFrame.from_ndarray(np.zeros((self.height, self.width, 4), dtype=np.uint8), format="bgra")
+            probe = probe.reformat(format=probe_ctx.pix_fmt)
+            probe.pts = 0
+            probe_ctx.encode(probe)  # a missing GPU fails here
+            for _ in probe_ctx.encode(None):
+                pass
+        finally:
+            try:
+                probe_ctx.close()
+            except Exception:
+                pass
+        ctx = self._make(name)
+        self._pts = 0
+        self._force_key = True
         return ctx
 
     def request_keyframe(self) -> None:
