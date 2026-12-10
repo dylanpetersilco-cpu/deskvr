@@ -40,4 +40,30 @@ class RealHandThresholdsTest {
     @Test fun realPinchIsAPinch() {
         assertEquals(HandGesture.PINCH, classify(shape(1.00f, 0.71f, 0.60f, 0.69f, 0.24f, true, false)))
     }
+
+    // Second session (77a1572, 22:08-22:10 laptop time): pinches were read as fists, menu taps never fired.
+    @Test fun pinchesWithCurledFingersArePinches() {
+        assertEquals(HandGesture.PINCH, classify(shape(0.69f, 0.63f, 0.64f, 0.73f, 0.19f, true, false)))
+        assertEquals(HandGesture.PINCH, classify(shape(0.61f, 0.50f, 0.48f, 0.66f, 0.20f, true, false)))
+        assertEquals(HandGesture.PINCH, classify(shape(0.95f, 0.88f, 0.78f, 0.67f, 0.35f, true, false)))
+        assertEquals(HandGesture.PINCH, classify(shape(0.71f, 0.56f, 0.42f, 0.44f, 0.14f, false, true)))
+    }
+
+    @Test fun fistsWithTheThumbNearTheIndexStayFists() {
+        assertEquals(HandGesture.FIST, classify(shape(0.33f, 0.19f, 0.16f, 0.44f, 0.20f, false, false)))
+        assertEquals(HandGesture.FIST, classify(shape(0.36f, 0.13f, 0.18f, 0.49f, 0.28f, false, true)))
+        assertEquals(HandGesture.FIST, classify(shape(0.53f, 0.32f, 0.23f, 0.41f, 0.58f, false, false)))
+        assertEquals(HandGesture.FIST, classify(shape(0.62f, 0.37f, 0.16f, 0.40f, 0.60f, false, false)))
+    }
+
+    @Test fun aHeldFistSurvivesHalfOpenFrames() {
+        val c = GestureClassifier(GestureConfig())
+        var t = 0L
+        repeat(5) { c.update(shape(0.50f, 0.24f, 0.20f, 0.33f, 0.40f, false, false), t); t += 33 }
+        assertEquals(HandGesture.FIST, c.current)
+        // Logged mid-grab: index 0.80-0.95, middle 0.57-0.88 for single frames.
+        c.update(shape(0.85f, 0.62f, 0.60f, 0.60f, 0.55f, false, false), t); t += 33
+        c.update(shape(0.50f, 0.24f, 0.20f, 0.33f, 0.40f, false, false), t); t += 33
+        assertEquals(HandGesture.FIST, c.current)
+    }
 }

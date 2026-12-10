@@ -216,12 +216,12 @@ class App:
         on = bool(self.ctl_var.get())
         if on and not messagebox.askyesno(
                 "DeskVR", "Let the phone move your mouse and type on this PC?\n\n"
-                          "Anyone with the pairing code could then control this PC. Restart DeskVR to apply."):
+                          "Anyone with the pairing code could then control this PC."):
             self.ctl_var.set(False)
             return
         self.srv.cfg.allow_control = on
         self.srv.save()
-        messagebox.showinfo("DeskVR", "Saved. Quit and start DeskVR again to apply.")
+        messagebox.showinfo("DeskVR", "Saved. It works straight away; pinch a screen in the headset to click.")
 
     def toggle_startup(self):
         on = bool(self.sw_var.get())

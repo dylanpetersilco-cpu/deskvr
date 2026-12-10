@@ -9,22 +9,38 @@ data class GestureConfig(
     // Pinch (click/scroll content): thumb tip to index tip, in palm widths (2D image).
     // CardboardXR's pinch study (same measure, MediaPipe hand model) read about 0.23 while pinched
     // and 1.8-2.1 open, and settled on 0.4 / 0.8 (adopted from the Windows-first branch, DECISIONS D-B3).
+    // Dylan's S23 + PC MediaPipe (10 Dec 2026): pinched 0.14-0.35, open 0.54-1.3.
     val pinchCloseRatio: Float = 0.40f,
-    val pinchOpenRatio: Float = 0.80f,
+    val pinchOpenRatio: Float = 0.60f,
+    /**
+     * When the index finger is half curled (reach between [pinchIndexMinReach] and [pinchIndexOpenReach]) a
+     * pinch must close tighter than this: fists read 0.2-0.75 with the thumb over the fingers, and a
+     * pinch with the other fingers curled (the usual way to pinch) reads 0.19-0.26.
+     */
+    val pinchCloseCurledRatio: Float = 0.30f,
+    val pinchIndexOpenReach: Float = 0.75f,
     val pinchCloseDebounceMs: Long = 35,
     val pinchOpenDebounceMs: Long = 60,
     /** A pinch only counts while the index fingertip is at least this far from the palm (so a fist is never a pinch). */
-    val pinchIndexMinReach: Float = 0.55f,
+    val pinchIndexMinReach: Float = 0.45f,
 
     // Fist (grab windows): fingertip-to-palm-centre distance, in palm widths.
     // Measured on Dylan's Galaxy S23 with the PC's MediaPipe (10 Dec 2026): a real fist reads 0.13-0.56
     // on index/middle/ring, a stretched hand 0.95-1.35 (fingers pointing away from the camera are
     // foreshortened, so "straight" is far below the 1.7 the first, untested values assumed). The old
     // 1.00 / 1.35 called almost every hand a fist and made the web pose impossible.
-    val fistCurlBelow: Float = 0.62f,
+    // Second round of logs: fists read middle/ring 0.13-0.48, index 0.32-0.62; pinches look like fists
+    // except for the thumb, so a closed pinch is checked first (see GestureClassifier).
+    /** Middle and ring must both be below this for a fist. */
+    val fistCurlBelow: Float = 0.55f,
+    /** ...and the index below this, and the pinky below [fistPinkyBelow]. */
+    val fistIndexBelow: Float = 0.70f,
+    val fistPinkyBelow: Float = 0.80f,
+    /** A held fist ends when middle and ring average above this (fingers clearly opening), or index > 0.95. */
     val fistReleaseAbove: Float = 0.80f,
     val fistDebounceMs: Long = 70,
-    val fistReleaseDebounceMs: Long = 90,
+    /** Held fists flickered to NONE for single frames and dropped the grab: ignore openings shorter than this. */
+    val fistReleaseDebounceMs: Long = 200,
     /** A finger counts as "out" (open hand, web pose) above this reach; the short pinky gets 0.08 less. */
     val fingerOutReach: Float = 0.80f,
     /** Web pose: middle and ring count as curled below this reach. */
@@ -103,6 +119,7 @@ data class GestureConfig(
     fun clamped(): GestureConfig = copy(
         pinchCloseRatio = pinchCloseRatio.coerceIn(0.1f, 0.7f),
         pinchOpenRatio = pinchOpenRatio.coerceIn(pinchCloseRatio.coerceIn(0.1f, 0.7f) + 0.05f, 1.4f),
+        pinchCloseCurledRatio = pinchCloseCurledRatio.coerceIn(0.1f, pinchCloseRatio.coerceIn(0.1f, 0.7f)),
         fistCurlBelow = fistCurlBelow.coerceIn(0.45f, 0.9f),
         fistReleaseAbove = fistReleaseAbove.coerceIn(fistCurlBelow.coerceIn(0.45f, 0.9f) + 0.1f, 1.2f),
         clickMaxMs = clickMaxMs.coerceIn(150L, 800L),

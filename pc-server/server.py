@@ -620,7 +620,9 @@ def run_ws_server(cfg: common.Config, host, ssl_context: ssl.SSLContext | None =
     /control mouse/keyboard from VR, refused unless allow_control is true in config.json."""
     import websockets
 
-    control_handler = make_control_handler(cfg) if cfg.allow_control else None
+    # Made on the first /control connection after "Allow mouse and keyboard control" is ticked, so the
+    # tick works straight away (it used to need a restart, and until then every pinch was refused).
+    control = {"handler": None}
 
     async def handler(ws):
         try:
@@ -643,10 +645,12 @@ def run_ws_server(cfg: common.Config, host, ssl_context: ssl.SSLContext | None =
             finally:
                 print(f"Hand tracking for {addr}: stopped")
             return
-        if control_handler is None:
+        if not cfg.allow_control:
             await ws.close(code=4003, reason="mouse and keyboard control is off on this PC")
             return
-        await control_handler(ws, addr)
+        if control["handler"] is None:
+            control["handler"] = make_control_handler(cfg)
+        await control["handler"](ws, addr)
 
     async def main():
         try:

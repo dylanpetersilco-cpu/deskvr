@@ -246,7 +246,7 @@ class SettingsRepository(private val context: Context) {
     }
 
     // 3: thresholds measured on real hands (Dec 10).
-    private companion object { const val GESTURE_VERSION = 3 }
+    private companion object { const val GESTURE_VERSION = 4 } // 4: pinch-before-fist, second round of logs
 
     private inline fun <reified E : Enum<E>> enumOr(name: String?, default: E): E =
         name?.let { n -> enumValues<E>().firstOrNull { it.name == n } } ?: default

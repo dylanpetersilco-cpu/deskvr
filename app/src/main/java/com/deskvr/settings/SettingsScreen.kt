@@ -159,7 +159,7 @@ fun SettingsScreen(
                     update(cur.copy(handCompute = it))
                 }
                 SliderRow("Grab sensitivity (higher = a looser fist grabs)", g.fistCurlBelow, 0.45f..0.80f, "%.2f") {
-                    update(cur.copy(gestures = g.copy(fistCurlBelow = it, fistReleaseAbove = it + 0.18f)))
+                    update(cur.copy(gestures = g.copy(fistCurlBelow = it, fistReleaseAbove = it + 0.25f)))
                 }
                 SliderRow("Pinch sensitivity (higher = fingers can be further apart)", g.pinchCloseRatio, 0.15f..0.4f, "%.2f") {
                     update(cur.copy(gestures = g.copy(pinchCloseRatio = it, pinchOpenRatio = maxOf(g.pinchOpenRatio, it + 0.12f))))
