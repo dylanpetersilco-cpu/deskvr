@@ -892,7 +892,9 @@ class VrScene(
                 if (!pcApi.configured) { Thread.sleep(3000); continue }
                 try {
                     val (latest, cmds) = pcApi.pollEvents(seq)
-                    if (seq >= 0) cmds.forEach { onHeadsetCommand(it) }
+                    // latest < seq: the PC app restarted and numbers from 0 again. Starting over from its
+                    // number keeps shortcuts working (they used to stop until the headset app restarted).
+                    if (seq >= 0 && latest >= seq) cmds.forEach { onHeadsetCommand(it) }
                     seq = latest
                 } catch (e: Exception) {
                     // PC asleep, app closed, cable out: wait and ask again (an older PC app has no /events).

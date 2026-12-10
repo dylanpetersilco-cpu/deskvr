@@ -105,3 +105,16 @@ def test_platform_tools_zip_is_unpacked_safely(tmp_path):
         adb = usb.extract_platform_tools(str(z), str(dest))
         assert os.path.basename(adb) == "adb"
     assert not (tmp_path / "evil.txt").exists() and not (dest / "readme.txt").exists()
+
+
+def test_headset_from_before_a_restart_starts_over_at_once():
+    import time as _t
+    bus = hs.EventBus()
+    bus.post({"command": "select"})
+    t0 = _t.monotonic()
+    seq, events = bus.after(57, timeout=5.0)  # the headset remembers seq 57 from DeskVR's last run
+    assert (seq, events) == (1, [])
+    assert _t.monotonic() - t0 < 1.0
+    bus.post({"command": "bigger"})
+    seq, events = bus.after(seq, timeout=1.0)
+    assert [e["command"] for e in events] == ["bigger"]

@@ -70,7 +70,9 @@ class EventBus:
         deadline = time.monotonic() + timeout
         with self._cond:
             while True:
-                if after < 0:
+                if after < 0 or after > self._seq:
+                    # New headset, or one that knew an earlier run of DeskVR (its numbers are from before
+                    # a restart): answer at once with the current number so it starts over from here.
                     return self._seq, []
                 new = [e for s, e in self._events if s > after]
                 if new or timeout <= 0:
