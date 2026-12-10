@@ -14,6 +14,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
+import com.deskvr.BuildConfig
 import com.deskvr.camera.ArCoreCamera
 import com.deskvr.camera.CameraController
 import com.deskvr.camera.Passthrough
@@ -61,6 +62,11 @@ class VrActivity : ComponentActivity(), SceneHost {
         Log.i(TAG, "Starting VR on ${Build.MANUFACTURER} ${Build.MODEL}")
         repo = SettingsRepository(applicationContext)
         settings = repo.loadBlocking()
+        // CI only (debug builds): the emulator runs DeskVR's arm64 code through ARM translation, which aborts
+        // inside MediaPipe's inference (a CPU register it can't emulate), so the launch check runs with hands off.
+        if (BuildConfig.DEBUG && intent?.getBooleanExtra(EXTRA_CI_NO_HANDS, false) == true) {
+            settings = settings.copy(handTrackingEnabled = false)
+        }
         // The manifest asks for landscape (power/volume buttons facing up). A headset that holds the
         // phone the other way round sets "buttons facing down" in Settings: same picture, turned 180°.
         requestedOrientation = if (settings.buttonsDown) ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
@@ -87,6 +93,7 @@ class VrActivity : ComponentActivity(), SceneHost {
 
         head = HeadTracker(this) { displayRotation }
         hands = HandTracker(applicationContext)
+        hands.enabled = settings.handTrackingEnabled
         val pcApi = PcApi({ settings.pcEffectiveHost }, { settings.pcPort }, { settings.pcToken }, { settings.pcCertPin }) { fp ->
             // Paired before the encrypted link existed (or by typing a token): keep the PC's key from now on.
             settings = settings.copy(pcCertPin = fp)
@@ -284,6 +291,7 @@ class VrActivity : ComponentActivity(), SceneHost {
         private const val TAG = "DeskVR"
         /** Intent extra: start the reach calibration as soon as VR opens. */
         const val EXTRA_CALIBRATE = "com.deskvr.CALIBRATE"
+        const val EXTRA_CI_NO_HANDS = "deskvr.ci_no_hands"
     }
 
     // Battery and volume come from sticky system state; safe to read from the GL thread.

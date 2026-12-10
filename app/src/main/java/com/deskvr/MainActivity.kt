@@ -75,7 +75,7 @@ class MainActivity : ComponentActivity() {
         }
         // CI only (debug builds): the emulator launch check opens the VR view without tapping the UI.
         if (BuildConfig.DEBUG && savedInstanceState == null && intent?.getBooleanExtra(EXTRA_CI_ENTER_VR, false) == true) {
-            launchWithPermissions(VrActivity::class.java)
+            launchWithPermissions(VrActivity::class.java) { putExtra(VrActivity.EXTRA_CI_NO_HANDS, true) }
         }
     }
 

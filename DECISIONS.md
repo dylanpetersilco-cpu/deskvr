@@ -232,7 +232,10 @@ The brief changed: the Windows PC is the computer, the phone is the display clie
     `tools/emulator_launch_check.sh`): x86_64 Android 11 with ARM translation, software GPU and a fake
     camera. It installs the debug APK, opens the phone screen, then the VR view (a debug-only intent extra),
     and fails if DeskVR crashes or isn't the running activity. Screenshots and the log are kept. This proves
-    the app starts; it says nothing about speed, the real camera, sensors or the lenses.
+    the app starts; it says nothing about speed, the real camera, sensors or the lenses. The VR view runs
+    with hand tracking off there: the first run showed the emulator's ARM translation aborting inside
+    MediaPipe's inference (`Arm64WriteToFpcr`, a CPU register it can't emulate). That is the emulator, not
+    DeskVR; a real S23 runs the arm64 code natively.
 80. **Samsung DeX stays out of the Windows-first design** (brief section 5 asked for the reasons). What DeX
     is on the S23 today: a desktop for an **external** screen, over a USB-C to HDMI/DisplayPort cable or
     wirelessly to a Miracast TV/monitor; the phone itself becomes a touchpad. "DeX for PC" (DeX in a window on
