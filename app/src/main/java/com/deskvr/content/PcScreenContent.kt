@@ -159,9 +159,9 @@ class PcScreenContent(
             is TouchEvent.Down -> c.move(ev.at.u, ev.at.v)
             is TouchEvent.Click -> c.click(ev.at.u, ev.at.v, PcInput.Button.LEFT)
             is TouchEvent.LongPress -> c.click(ev.at.u, ev.at.v, PcInput.Button.RIGHT)
-            is TouchEvent.DragStart -> if (ev.afterLongPress) { dragMode = 2; c.down(ev.from.u, ev.from.v) } else { dragMode = 1; scroll.reset(); lastU = ev.from.u; lastV = ev.from.v }
+            is TouchEvent.DragStart -> if (ev.afterLongPress) { dragMode = 2; lastU = ev.from.u; lastV = ev.from.v; c.down(ev.from.u, ev.from.v) } else { dragMode = 1; scroll.reset(); lastU = ev.from.u; lastV = ev.from.v }
             is TouchEvent.DragMove -> when (dragMode) {
-                2 -> crossTarget?.let { (m, u, v) -> c.moveOn(m, u, v) } ?: c.move(ev.at.u, ev.at.v)
+                2 -> crossTarget?.let { (m, u, v) -> c.moveOn(m, u, v) } ?: run { lastU = ev.at.u; lastV = ev.at.v; c.move(ev.at.u, ev.at.v) }
                 1 -> { scrollDrag(ev.at.u, ev.at.v, ev.at.u - lastU, ev.at.v - lastV); lastU = ev.at.u; lastV = ev.at.v }
                 else -> Unit
             }
@@ -170,7 +170,8 @@ class PcScreenContent(
                 dragMode = 0; crossTarget = null; endScroll()
             }
             TouchEvent.Cancel -> {
-                if (dragMode == 2) crossTarget?.let { (m, u, v) -> c.upOn(m, u, v) } ?: c.up(0.5f, 0.5f)
+                // Let go where the pointer last was: releasing at the centre would drop a dragged window there.
+                if (dragMode == 2) crossTarget?.let { (m, u, v) -> c.upOn(m, u, v) } ?: c.up(lastU, lastV)
                 dragMode = 0; crossTarget = null; endScroll()
             }
             is TouchEvent.LongPressEnd -> Unit
