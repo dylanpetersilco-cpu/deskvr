@@ -14,6 +14,8 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
+import com.deskvr.BuildConfig
+import com.deskvr.camera.ArCoreCamera
 import com.deskvr.camera.CameraController
 import com.deskvr.camera.Passthrough
 import com.deskvr.core.config.DeskVrSettings
@@ -45,6 +47,10 @@ class VrActivity : ComponentActivity(), SceneHost {
     private lateinit var dictation: DictationController
     private val passthrough = Passthrough()
     private var camera: CameraController? = null
+    /** Position tracking (Settings): ARCore owns the camera instead of CameraX. */
+    private var ar: ArCoreCamera? = null
+    private var arFailed = false
+    private var surfaceReady = false
     @Volatile private var settings = DeskVrSettings()
     @Volatile private var displayRotation = Surface.ROTATION_90
     @Volatile private var widthMeters = 0.15f
@@ -56,6 +62,11 @@ class VrActivity : ComponentActivity(), SceneHost {
         Log.i(TAG, "Starting VR on ${Build.MANUFACTURER} ${Build.MODEL}")
         repo = SettingsRepository(applicationContext)
         settings = repo.loadBlocking()
+        // CI only (debug builds): the emulator runs DeskVR's arm64 code through ARM translation, which aborts
+        // inside MediaPipe's inference (a CPU register it can't emulate), so the launch check runs with hands off.
+        if (BuildConfig.DEBUG && intent?.getBooleanExtra(EXTRA_CI_NO_HANDS, false) == true) {
+            settings = settings.copy(handTrackingEnabled = false)
+        }
         // The manifest asks for landscape (power/volume buttons facing up). A headset that holds the
         // phone the other way round sets "buttons facing down" in Settings: same picture, turned 180°.
         requestedOrientation = if (settings.buttonsDown) ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
@@ -82,6 +93,7 @@ class VrActivity : ComponentActivity(), SceneHost {
 
         head = HeadTracker(this) { displayRotation }
         hands = HandTracker(applicationContext)
+        hands.enabled = settings.handTrackingEnabled
         val pcApi = PcApi({ settings.pcEffectiveHost }, { settings.pcPort }, { settings.pcToken }, { settings.pcCertPin }) { fp ->
             // Paired before the encrypted link existed (or by typing a token): keep the PC's key from now on.
             settings = settings.copy(pcCertPin = fp)
@@ -105,7 +117,7 @@ class VrActivity : ComponentActivity(), SceneHost {
             setRenderer(object : GLSurfaceView.Renderer {
                 override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
                     scene.onSurfaceCreated()
-                    runOnUiThread { startCamera() }
+                    runOnUiThread { surfaceReady = true; startCamera() }
                 }
                 override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) = scene.onSurfaceChanged(width, height)
                 override fun onDrawFrame(gl: GL10?) = scene.onDrawFrame()
@@ -141,6 +153,22 @@ class VrActivity : ComponentActivity(), SceneHost {
 
     private fun startCamera() {
         if (camera != null) return
+        if (settings.positionTracking && !arFailed) {
+            val a = ar ?: ArCoreCamera(this, hands, passthrough) { displayRotation }.also { created ->
+                created.onCameraDescribed = { desc -> scene.onCameraReady(desc) }
+                ar = created
+            }
+            if (a.running) return
+            when (a.start()) {
+                ArCoreCamera.Start.RUNNING -> { scene.arCamera = a; return }
+                ArCoreCamera.Start.INSTALLING -> return // Play Store is open; onResume tries again
+                ArCoreCamera.Start.FAILED -> {
+                    arFailed = true
+                    scene.arCamera = null
+                    scene.notice("Position tracking is off: ${a.lastError}. Using head rotation only.")
+                }
+            }
+        }
         val c = CameraController(this, this, settings.cameraLens, displayRotation)
         camera = c
         c.start(
@@ -155,11 +183,14 @@ class VrActivity : ComponentActivity(), SceneHost {
         head.start()
         thermal.start()
         glView.onResume()
+        // ARCore is resumed by hand (CameraX follows the activity's lifecycle by itself).
+        if (surfaceReady && settings.positionTracking && camera == null) startCamera()
         scene.startEventPolling()
     }
 
     override fun onPause() {
         glView.onPause()
+        ar?.pause()
         scene.stopEventPolling()
         head.stop()
         thermal.stop()
@@ -169,6 +200,7 @@ class VrActivity : ComponentActivity(), SceneHost {
 
     override fun onDestroy() {
         camera?.stop()
+        ar?.release()
         hands.remote?.close()
         hands.close()
         dictation.release()
@@ -259,6 +291,7 @@ class VrActivity : ComponentActivity(), SceneHost {
         private const val TAG = "DeskVR"
         /** Intent extra: start the reach calibration as soon as VR opens. */
         const val EXTRA_CALIBRATE = "com.deskvr.CALIBRATE"
+        const val EXTRA_CI_NO_HANDS = "deskvr.ci_no_hands"
     }
 
     // Battery and volume come from sticky system state; safe to read from the GL thread.

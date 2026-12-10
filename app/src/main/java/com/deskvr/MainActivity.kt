@@ -73,6 +73,10 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        // CI only (debug builds): the emulator launch check opens the VR view without tapping the UI.
+        if (BuildConfig.DEBUG && savedInstanceState == null && intent?.getBooleanExtra(EXTRA_CI_ENTER_VR, false) == true) {
+            launchWithPermissions(VrActivity::class.java) { putExtra(VrActivity.EXTRA_CI_NO_HANDS, true) }
+        }
     }
 
     private fun hasPermission(p: String) = ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
@@ -89,5 +93,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    companion object { const val TAG = "DeskVR" }
+    companion object {
+        const val TAG = "DeskVR"
+        const val EXTRA_CI_ENTER_VR = "deskvr.ci_enter_vr"
+    }
 }

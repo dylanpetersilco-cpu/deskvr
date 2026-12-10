@@ -11,6 +11,7 @@ import com.deskvr.content.PcScreen
 import com.deskvr.content.PcScreenContent
 import com.deskvr.content.ScreenContent
 import com.deskvr.content.TestPatternContent
+import com.deskvr.camera.ArCoreCamera
 import com.deskvr.camera.CameraDescription
 import com.deskvr.camera.Passthrough
 import com.deskvr.core.config.DeskVrSettings
@@ -43,6 +44,7 @@ import com.deskvr.core.hand.WebPoseEvent
 import com.deskvr.core.input.KeyOutput
 import com.deskvr.core.input.KeyType
 import com.deskvr.core.input.KeyboardLayout
+import com.deskvr.core.head.PositionFusion
 import com.deskvr.core.math.Quat
 import com.deskvr.core.math.Ray
 import com.deskvr.core.math.Vec3
@@ -212,6 +214,11 @@ class VrScene(
 
     @Volatile private var pcInfo: PcInfo? = null
     private var headQ = Quat.IDENTITY
+    /** Head position (metres from the last recenter); stays zero unless ARCore position tracking runs. */
+    private var headPos = Vec3.ZERO
+    private val positionFusion = PositionFusion()
+    /** Set from the UI thread when ARCore owns the camera (position tracking on); null = rotation only. */
+    @Volatile var arCamera: ArCoreCamera? = null
     private var headYaw = 0f
     private var headPitch = 0f
     private var lastFrameMs = 0L
@@ -318,7 +325,14 @@ class VrScene(
         headQ = head.predicted(frameNs)
         headYaw = headQ.yaw(); headPitch = headQ.pitch()
 
-        passthrough.update()
+        val ar = arCamera
+        if (ar != null && ar.running) {
+            val pose = ar.onGlFrame()
+            headPos = positionFusion.update(pose?.first, pose?.second ?: 0f, headYaw, dt)
+        } else {
+            headPos = Vec3.ZERO
+            passthrough.update()
+        }
         processHandFrame(nowMs)
         updateHandsForDisplay()
         // Menu follows the hand holding the pose.
@@ -452,10 +466,10 @@ class VrScene(
             val aim = h.predictedAt(shownMs + settings.gestures.predictionMs.toLong()) ?: shown
             val (tx, ty) = HandRuntime.pinchPoint(aim)
             h.rawPinch = tx to ty
-            h.touchRay = TouchRay.build(tx, ty, geom, cal, headQ)
+            h.touchRay = TouchRay.build(tx, ty, geom, cal, headQ, headPos)
             val (px, py) = HandRuntime.palmPoint(aim)
-            h.palmRay = TouchRay.build(px, py, geom, cal, headQ)
-            h.world = projector?.landmarksInWorld(shown, headQ)
+            h.palmRay = TouchRay.build(px, py, geom, cal, headQ, headPos)
+            h.world = projector?.landmarksInWorld(shown, headQ, headPos)
             h.mask = when {
                 debugMask || look == HandLook.REAL || look == HandLook.BOTH ->
                     HandMaskBuilder.build(shown, aspect, settings.handMaskSize, settings.handMaskSoftness)
@@ -492,8 +506,20 @@ class VrScene(
         feedback.menuOpened()
     }
 
+    /** Performance overlay: "3DoF", or ARCore's state and how far the head has moved. */
+    private fun positionLine(): String {
+        val ar = arCamera ?: return "3DoF"
+        if (!ar.running) return "3DoF"
+        return if (ar.trackingState == "tracking") String.format(Locale.US, "6DoF %.0f cm", headPos.length() * 100f)
+            else "6DoF ${ar.trackingState}"
+    }
+
+    /** Any thread: a short notice in the headset. */
+    fun notice(text: String) { glTasks.add { showMessage(text, SystemClock.uptimeMillis()) } }
+
     private fun recenter(nowMs: Long) {
         head.requestRecenter()
+        positionFusion.recenter()
         feedback.recentered()
         showMessage("Recentered", nowMs)
     }
@@ -805,7 +831,7 @@ class VrScene(
     /** Where the centre of view meets a screen or panel (keyboard-and-mouse mode), for the gaze ring. */
     private var gazePoint: Vec3? = null
 
-    private fun gazeRay() = Ray(Vec3.ZERO, headQ.forward())
+    private fun gazeRay() = Ray(headPos, headQ.forward())
 
     /** Hand tracking off: the screen you look at becomes active, and the PC's mouse pointer can follow it. */
     private fun updateGaze(nowMs: Long) {
@@ -864,7 +890,7 @@ class VrScene(
             HeadsetCommand.RECENTER -> recenter(nowMs)
             HeadsetCommand.MENU -> if (menu.isOpen) { menu.close(); feedback.panelClosed() } else {
                 // Opens in front of you, a little low, and stays there (no hand to follow).
-                menu.open(Hand.RIGHT, headQ.rotate(Vec3(0.12f, -0.15f, -0.45f)), headYaw, nowMs)
+                menu.open(Hand.RIGHT, headPos + headQ.rotate(Vec3(0.12f, -0.15f, -0.45f)), headYaw, nowMs)
                 menu.lock(nowMs)
                 feedback.menuOpened()
             }
@@ -1547,7 +1573,7 @@ class VrScene(
             hud.lines = listOf(
                 String.format(Locale.US, "%.0f fps  %.1f ms cpu", fps.fps, frameMsAvg),
                 String.format(Locale.US, "hands %.0f/s  %s ms  %s", handTracker.resultFps, f?.inferenceMs ?: "-", handTracker.source),
-                String.format(Locale.US, "head %.0f Hz  thermal %s", head.sampleRateHz, ThermalStatus.name(lastThermal)),
+                String.format(Locale.US, "head %.0f Hz  %s  thermal %s", head.sampleRateHz, positionLine(), ThermalStatus.name(lastThermal)),
             ) + screens.mapNotNull { (it.content as? PcScreen)?.diagnostics() }
             hud.visible = true
         } else if (!settings.perfHud) hud.visible = false
@@ -1613,7 +1639,7 @@ class VrScene(
         }
         if (RenderLayer.TOUCH_RIPPLES in plan) HandsGlass.composeRipples(ctx, ripples)
         if (calib.active) {
-            val dot = calib.currentDot?.let { (x, y) -> headQ.rotate(passGeometry().directionFor(x, y)) * 0.6f }
+            val dot = calib.currentDot?.let { (x, y) -> headPos + headQ.rotate(passGeometry().directionFor(x, y)) * 0.6f }
             CalibrationGlass.compose(ctx, dot, calib.instruction, calib.progress(nowMs), headQ)
         }
         worldEnd = b.vertexCount
@@ -1652,6 +1678,7 @@ class VrScene(
             Matrix.setIdentityM(eyeT, 0)
             Matrix.translateM(eyeT, 0, -eyeX, 0f, 0f)
             Matrix.multiplyMM(view, 0, eyeT, 0, rot, 0)
+            if (headPos != Vec3.ZERO) Matrix.translateM(view, 0, -headPos.x, -headPos.y, -headPos.z)
             Matrix.multiplyMM(draw.viewProj, 0, proj, 0, view, 0)
             Matrix.multiplyMM(headLockedVP, 0, proj, 0, eyeT, 0)
             target.bind()

@@ -132,11 +132,26 @@ class HandTracker(private val context: Context) : ImageAnalysis.Analyzer {
         landmarker = null
     }
 
+    /** True when a new camera frame would be used now (lets the ARCore path skip copying frames for nothing). */
+    fun wantsFrame(nowMs: Long = SystemClock.uptimeMillis()): Boolean =
+        enabled && !closed && nowMs - lastSubmitMs >= 1000L / targetFps.coerceIn(1, 60)
+
     override fun analyze(image: ImageProxy) {
         try {
+            submit(image.imageInfo.rotationDegrees, image.imageInfo.timestamp) { image.toBitmap() } // RGBA_8888 -> cheap
+        } finally {
+            image.close()
+        }
+    }
+
+    /**
+     * One camera frame from either camera owner: CameraX ([analyze]) or ARCore (position tracking).
+     * [rotation] turns the sensor-oriented picture upright; [makeBitmap] is only called when the frame is used.
+     */
+    fun submit(rotation: Int, camTs: Long, makeBitmap: () -> Bitmap) {
+        try {
             val nowMs = SystemClock.uptimeMillis()
-            val interval = 1000L / targetFps.coerceIn(1, 60)
-            if (!enabled || closed || nowMs - lastSubmitMs < interval) return
+            if (!wantsFrame(nowMs)) return
             val rem = remote
             rem?.ensureConnected()
             // Still connecting to the PC (first few seconds): wait rather than load the phone's model for nothing.
@@ -145,10 +160,8 @@ class HandTracker(private val context: Context) : ImageAnalysis.Analyzer {
             val lm = if (useRemote) null else ensureLocal()
             if (!useRemote && lm == null) return
             lastSubmitMs = nowMs
-            val bitmap: Bitmap = image.toBitmap() // RGBA_8888 output format -> cheap
-            val rotation = image.imageInfo.rotationDegrees
+            val bitmap: Bitmap = makeBitmap()
             val nowRt = SystemClock.elapsedRealtimeNanos()
-            val camTs = image.imageInfo.timestamp
             // Use the camera timestamp when it is on the same clock (within 0.5 s), else estimate.
             val captureNs = if (kotlin.math.abs(nowRt - camTs) < 500_000_000L) camTs else nowRt - 25_000_000L
             if (useRemote) {
@@ -168,8 +181,6 @@ class HandTracker(private val context: Context) : ImageAnalysis.Analyzer {
         } catch (e: Throwable) {
             lastError = e.message
             Log.w(TAG, "analyze failed", e)
-        } finally {
-            image.close()
         }
     }
 

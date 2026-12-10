@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Launch check on an Android emulator (CI). Installs the debug APK, opens the phone screen, then the VR
+# view, and fails if DeskVR crashes or stops running. Screenshots and the log go to emulator-out/.
+# The emulator is x86_64 running DeskVR's arm64 code through Android's ARM translation, with a
+# software GPU and a fake camera: it proves the app starts and keeps running, not how it performs.
+set -u
+APK="$1"
+OUT=emulator-out
+mkdir -p "$OUT"
+fail=0
+
+adb wait-for-device
+adb shell getprop ro.product.cpu.abilist | tee "$OUT/abilist.txt"
+adb install -r -g "$APK" || { echo "INSTALL FAILED"; exit 1; }
+adb logcat -c
+
+running() { [ -n "$(adb shell pidof com.deskvr | tr -d '\r')" ]; }
+crashed() { adb logcat -d -b crash | grep -q "Process: com.deskvr"; }
+
+adb shell am start -W -n com.deskvr/.MainActivity
+sleep 20
+adb exec-out screencap -p > "$OUT/1-phone-screen.png"
+if running && ! crashed; then echo "PHONE SCREEN OK"; else echo "PHONE SCREEN FAILED"; fail=1; fi
+
+# -S stops the app first, so MainActivity.onCreate sees the extra (a running one only gets onNewIntent).
+adb shell am start -S -W -n com.deskvr/.MainActivity --ez deskvr.ci_enter_vr true
+sleep 40
+adb exec-out screencap -p > "$OUT/2-vr-view.png"
+adb shell dumpsys activity activities | grep -E "ResumedActivity|topResumedActivity" | tee "$OUT/resumed.txt"
+if running && ! crashed && grep -q "VrActivity" "$OUT/resumed.txt"; then echo "VR VIEW OK"; else echo "VR VIEW FAILED"; fail=1; fi
+
+adb logcat -d > "$OUT/logcat.txt"
+adb logcat -d -b crash > "$OUT/crash.txt"
+grep -E "DeskVR" "$OUT/logcat.txt" | tail -60
+cat "$OUT/crash.txt"
+exit $fail
