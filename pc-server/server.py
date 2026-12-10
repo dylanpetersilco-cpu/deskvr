@@ -576,6 +576,13 @@ class DeskVrHTTPServer(ThreadingHTTPServer):
 
     daemon_threads = True
     ssl_context: ssl.SSLContext | None = None
+    # On Windows SO_REUSEADDR lets a second program bind a port that is already in use, and then
+    # either one may get the headset's connections. Claim the port exclusively there instead.
+    allow_reuse_address = os.name != "nt"
+
+    def server_bind(self):
+        exclusive_bind(self.socket)
+        super().server_bind()
 
     def finish_request(self, request, client_address):  # runs in the connection's own thread
         conn = request
@@ -751,6 +758,45 @@ def private_ipv4_addresses() -> list[str]:
     return found
 
 
+def exclusive_bind(sock: socket.socket) -> None:
+    """Windows only: refuse to share the port with another program (see DeskVrHTTPServer)."""
+    flag = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+    if os.name == "nt" and flag is not None:
+        try:
+            sock.setsockopt(socket.SOL_SOCKET, flag, 1)
+        except OSError:
+            pass
+
+
+def port_free(host: str, port: int) -> bool:
+    """True if nothing else is listening on host:port (checked with an exclusive bind)."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        exclusive_bind(s)
+        s.bind((host, port))
+        return True
+    except OSError:
+        return False
+    finally:
+        s.close()
+
+
+def choose_ports(cfg: common.Config, hosts: list[str], free=port_free, tries: int = 10) -> tuple[int, int] | None:
+    """The (port, control_port) to use. Keeps the configured pair when it is free on 127.0.0.1 (the USB
+    cable) and on every other address; otherwise steps up by 10 (8765/8766, 8775/8776, ...), because
+    another program on the PC may already own 8765. The headset learns the port from the QR code and
+    the control port from /info, so a moved pair still works after scanning."""
+    gap = cfg.control_port - cfg.port
+    if gap == 0:
+        gap = 1
+    for i in range(tries):
+        port = cfg.port + 10 * i
+        ctl = port + gap
+        if 0 < port < 65536 and 0 < ctl < 65536 and all(free(h, port) and free(h, ctl) for h in hosts):
+            return port, ctl
+    return None
+
+
 def bind_hosts(cfg: common.Config) -> list[str]:
     """LAN address first (shown to the user), every other private address (USB tethering), then
     127.0.0.1 for the USB cable with adb reverse. Public addresses are never bound."""
@@ -836,6 +882,19 @@ class Services:
 
     def start(self) -> bool:
         cfg = self.cfg
+        ports = choose_ports(cfg, self.hosts)
+        if ports is None:
+            self.error = (f"Port {cfg.port} (and the next ones DeskVR tries) is busy. Is DeskVR already "
+                          "running, or is another program using it?")
+            return False
+        if ports != (cfg.port, cfg.control_port):
+            print(f"Port {cfg.port} or {cfg.control_port} is used by another program on this PC; "
+                  f"DeskVR uses {ports[0]} and {ports[1]} instead. Scan the new QR code on the headset.")
+            cfg.port, cfg.control_port = ports
+            try:
+                self.save()
+            except OSError:
+                pass
         threading.Thread(target=run_discovery, args=(cfg, self.stop_event), daemon=True).start()
         self.usb = usb.UsbLink([cfg.port, cfg.control_port])
         self.usb.start()
@@ -853,6 +912,13 @@ class Services:
                 self.servers.append(srv)
             except OSError as e:
                 print(f"Could not listen on {h}:{cfg.port}: {e}")
+                if h == "127.0.0.1":
+                    # Without loopback the USB cable would reach whatever else owns this port.
+                    self.error = f"Port {cfg.port} on 127.0.0.1 is busy, so the USB cable can't reach DeskVR."
+                    for srv in self.servers:
+                        srv.server_close()
+                    self.servers = []
+                    return False
         if not self.servers:
             self.error = f"Port {cfg.port} is busy. Is DeskVR already running?"
             return False
