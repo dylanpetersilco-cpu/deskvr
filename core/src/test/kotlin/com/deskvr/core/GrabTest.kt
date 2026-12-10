@@ -77,9 +77,18 @@ class GrabTest {
             val m = GrabMachine(cfg)
             m.update(true, HandGesture.OPEN, body, dirYaw(0f), 0)
             assertNull(m.update(true, g, body, dirYaw(0f), 50))
-            assertNull(m.update(true, HandGesture.FIST, body, dirYaw(0f), 100))
+            assertNull(m.update(true, g, body, dirYaw(0f), 300))
+            assertNull(m.update(true, HandGesture.FIST, body, dirYaw(0f), 350))
             assertEquals(GrabPhase.IDLE, m.phase)
         }
+    }
+
+    @Test fun relaxedHandHoversAndAPassingPinchStillGrabs() {
+        val m = GrabMachine(cfg)
+        assertNull(m.update(true, HandGesture.NONE, body, dirYaw(0f), 0))
+        assertEquals(GrabPhase.HOVER, m.phase)
+        m.update(true, HandGesture.PINCH, null, dirYaw(0f), 60)
+        assertTrue(m.update(true, HandGesture.FIST, null, dirYaw(0f), 120) is GrabEvent.Started)
     }
 
     @Test fun cornerStartsResize() {
@@ -418,4 +427,5 @@ class CalibrationControllerTest {
         org.junit.Assert.assertFalse(c.onPinch(0.5f, 0.5f, 0))
         org.junit.Assert.assertFalse(c.active)
     }
+
 }

@@ -140,6 +140,7 @@ class GrabMachine(var config: GestureConfig = GestureConfig()) {
     private var lastHover: GrabTarget? = null
     private var lastHoverMs = -1L
     private var lostSinceMs = -1L
+    private var otherSinceMs = -1L
 
     // Grab anchors (set by the coordinator through [anchor]).
     var startPose: ScreenPose? = null
@@ -164,8 +165,11 @@ class GrabMachine(var config: GestureConfig = GestureConfig()) {
             GrabPhase.IDLE, GrabPhase.HOVER -> {
                 if (!present) { phase = GrabPhase.IDLE; target = null; lastHover = null; return null }
                 if (gesture == HandGesture.OPEN || gesture == HandGesture.NONE) {
-                    if (over != null && gesture == HandGesture.OPEN) { lastHover = over; lastHoverMs = nowMs }
-                    phase = if (over != null && gesture == HandGesture.OPEN) GrabPhase.HOVER else GrabPhase.IDLE
+                    otherSinceMs = -1L
+                    // A relaxed hand (NONE: fingers neither stretched nor curled) hovers too. On Dylan's
+                    // S23 most "open" hands read as relaxed, so hover, and so the fist grab, rarely started.
+                    if (over != null) { lastHover = over; lastHoverMs = nowMs }
+                    phase = if (over != null) GrabPhase.HOVER else GrabPhase.IDLE
                     target = if (phase == GrabPhase.HOVER) over else null
                     return null
                 }
@@ -180,8 +184,11 @@ class GrabMachine(var config: GestureConfig = GestureConfig()) {
                     phase = GrabPhase.IDLE; target = null
                     return null
                 }
-                // Pinch, web pose, palm: no hover glow and no grab.
-                phase = GrabPhase.IDLE; target = null; lastHover = null
+                // Pinch, web pose, palm: no hover glow, and held for a moment, no grab. A closing hand can pass
+                // through a pinch-like frame on its way to a fist, so a brief one keeps the hover memory.
+                if (otherSinceMs < 0) otherSinceMs = nowMs
+                if (nowMs - otherSinceMs >= OTHER_POSE_FORGET_MS) lastHover = null
+                phase = GrabPhase.IDLE; target = null
                 return null
             }
             GrabPhase.GRABBING -> {
@@ -224,7 +231,9 @@ class GrabMachine(var config: GestureConfig = GestureConfig()) {
 
     companion object {
         /** How long a hover is remembered while the hand closes into a fist. */
-        const val HOVER_MEMORY_MS = 400L
+        const val HOVER_MEMORY_MS = 600L
+        /** A pinch / web pose / palm held this long forgets the hovered window (it was not a grab). */
+        const val OTHER_POSE_FORGET_MS = 200L
         private val MAX_JUMP_RAD = Math.toRadians(25.0).toFloat()
     }
 }

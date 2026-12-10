@@ -563,7 +563,7 @@ class VrScene(
         val inputs = HashMap<Hand, HandInput>()
         for (h in hands.values) {
             val ray = h.palmRay
-            val canHover = h.present && ray != null && h.gesture == HandGesture.OPEN && !h.touch.active &&
+            val canHover = h.present && ray != null && (h.gesture == HandGesture.OPEN || h.gesture == HandGesture.NONE) && !h.touch.active &&
                 h.reach >= cfg.hoverMinReach && !(h.web.isActive)
             val over = if (canHover) h.grabHover.update(nowMs) { dx, dy -> grabTargetAt(offsetRay(ray!!, dx, dy), nowMs) }
                 else { h.grabHover.reset(); null }
