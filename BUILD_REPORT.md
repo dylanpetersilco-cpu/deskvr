@@ -88,7 +88,7 @@ The brief's four categories, for every acceptance criterion:
 | Windows companion builds | **Verified (CI)** | `dist` job builds DeskVR-PC.exe with PyInstaller on a Windows VM |
 | Windows companion launches | **Verified (CI), not on your PC** | exe runs 10 s headless; the window is built and filled in by `smoke_app_window.py` on a Windows VM |
 | Android app builds | **Verified (CI)** | debug + release APK, lint as error |
-| Android app launches | **Phone screen verified on an emulator in CI (pass 5)** | see the audit above, row 14 |
+| Android app launches | **Phone screen verified once on an emulator (pass 5; check now manual)** | see the audit above, row 14 |
 | Device connection (pairing, Wi-Fi) | **Implemented, not hardware-verified** | pairing, HTTPS, pinning, WSS input tested over real sockets on loopback; Find my PC not tried on a real network |
 | Three independently managed Windows virtual displays | **Verified on a Windows VM** | Virtual Display Driver installed with 3 monitors; Windows listed them as separate displays |
 | Different content on each display | **Verified on a Windows VM** | 3 displays painted red/green/blue, 3 H.264 streams decoded to 3 different pictures |
