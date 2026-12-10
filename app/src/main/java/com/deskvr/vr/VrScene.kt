@@ -372,12 +372,17 @@ class VrScene(
                 h.reach = h.depth.reach()
                 val shape = HandShapes.measure(lm, cfg)
                 h.shape = shape
+                val rawBefore = h.classifier.raw
                 h.gesture = h.classifier.update(shape, nowMs)
+                // One line per change of the raw pose, so a gesture that never fires can be diagnosed from logcat.
+                if (h.classifier.raw != rawBefore) Log.i(TAG, "Hand ${h.hand.name}: raw=${h.classifier.raw} shown=${h.gesture} " +
+                    "reach i=%.2f m=%.2f r=%.2f p=%.2f pinch=%.2f thumbOut=%b palmToCam=%b".format(
+                        shape.index, shape.middle, shape.ring, shape.pinky, shape.pinchRatio, shape.thumbOut, shape.palmFacesCamera))
                 onGestureChanged(h, nowMs)
                 // Web pose (menu). Never while touching or holding a window.
                 val suppressed = h.touch.active || grabs.held(h.hand) != null
                 when (h.web.update(h.gesture == HandGesture.WEB, suppressed, nowMs)) {
-                    WebPoseEvent.TRIGGERED -> onWebPose(h, nowMs)
+                    WebPoseEvent.TRIGGERED -> { Log.i(TAG, "Web pose: menu ${if (menu.isOpen) "close" else "open"} (${h.hand.name})"); onWebPose(h, nowMs) }
                     WebPoseEvent.RELEASED -> if (menu.ownerHand == h.hand) menu.lock(nowMs)
                     WebPoseEvent.NONE -> Unit
                 }
