@@ -115,6 +115,7 @@ class PcVideoContent(
                     val input = r.body.byteStream()
                     val chunk = ByteArray(128 * 1024)
                     var configured = false
+                    var needKeyframe = false
                     val info = MediaCodec.BufferInfo()
                     var frames = 0; var bytes = 0L; var decodeNs = 0L; var tReport = System.nanoTime()
                     while (running && !restartRequested && !paused) {
@@ -135,8 +136,11 @@ class PcVideoContent(
                                 backoffMs = 1000L
                             }
                             val c = codec ?: continue
+                            // After a dropped frame every frame up to the next keyframe would decode as
+                            // smeared blocks: hold the last good picture until a keyframe instead.
+                            if (needKeyframe && !f.isKeyframe) continue
                             val t0 = System.nanoTime()
-                            queue(c, f.data, f.ptsMicros, f.isKeyframe)
+                            needKeyframe = !queue(c, f.data, f.ptsMicros, f.isKeyframe)
                             drain(c, info)
                             decodeNs += System.nanoTime() - t0
                             frames++; bytes += f.data.size
@@ -156,6 +160,8 @@ class PcVideoContent(
                         }
                     }
                 }
+                // The PC ended the stream by itself (DeskVR closed, display removed): don't hammer it.
+                if (!restartRequested && running && !paused) sleep(500)
                 restartRequested = false
             } catch (e: Exception) {
                 if (!running) break
@@ -189,15 +195,17 @@ class PcVideoContent(
         return codec
     }
 
-    private fun queue(codec: MediaCodec, data: ByteArray, ptsUs: Long, key: Boolean) {
+    /** False when the frame could not be given to the decoder (then the next keyframe is awaited). */
+    private fun queue(codec: MediaCodec, data: ByteArray, ptsUs: Long, key: Boolean): Boolean {
         // Waits up to 50 ms for a free input buffer; a decoder that far behind is about to catch up.
         val idx = codec.dequeueInputBuffer(50_000)
-        if (idx < 0) { Log.w(TAG, "Decoder busy, frame dropped"); return }
-        val buf = codec.getInputBuffer(idx) ?: return
+        if (idx < 0) { Log.w(TAG, "Decoder busy, frame dropped; waiting for the next keyframe"); return false }
+        val buf = codec.getInputBuffer(idx) ?: return false
         buf.clear()
-        if (data.size > buf.capacity()) { codec.queueInputBuffer(idx, 0, 0, ptsUs, 0); return }
+        if (data.size > buf.capacity()) { codec.queueInputBuffer(idx, 0, 0, ptsUs, 0); return false }
         buf.put(data)
         codec.queueInputBuffer(idx, 0, data.size, ptsUs, if (key) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
+        return true
     }
 
     private fun drain(codec: MediaCodec, info: MediaCodec.BufferInfo) {
