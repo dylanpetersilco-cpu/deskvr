@@ -38,7 +38,7 @@ pass on his PC and S23 is still to come.
 | 11 | USB-C investigated honestly; Wi-Fi alternative; Bluetooth not for video | Done, not hardware-tested | Cable = data (adb or tethering), default; S23 can't take video in. Comparison table: ARCHITECTURE.md |
 | 12 | Samsung DeX evaluated | Done | Not used for the PC mode; reasons in DECISIONS 80 |
 | 13 | Android app builds | Verified in CI | Debug + release APK, lint as error |
-| 14 | Android app launches | Phone screen verified on an emulator in CI (pass 5); opened by Dylan on his S23 | Emulator (x86_64, ARM translation, software GPU, fake camera): the phone screen ran without crashing. The VR view started, set up the camera and passthrough, then the emulator's ARM translation aborted inside MediaPipe (an emulator limit, not a DeskVR bug). The check now opens VR with hands off; that run is the evidence for the VR view (see the PR) |
+| 14 | Android app launches | Phone screen verified once on an emulator in CI; opened by Dylan on his S23 | One emulator run (x86_64, ARM translation, software GPU, fake camera) showed the phone screen running without a crash. The VR view started and set up the camera, then the emulator's ARM translation aborted inside MediaPipe (an emulator limit). The fixed check (VR with hands off) never completed: on GitHub's 2-core machines the emulator didn't finish booting. The check is now **manual only** (Run workflow), not run on every push, so launch is proven by that one run, not by each build |
 | 15 | Stereo VR rendering for the headset's lenses | Done, not hardware-tested | Lens fill fixed after Dylan's report |
 | 16 | H.264 decoding on the phone | Done, not hardware-tested | MediaCodec to texture; MJPEG fallback |
 | 17 | Floating monitors: select, move, closer/farther, arrange, orient | Done, not hardware-tested | Maths unit-tested |
@@ -57,7 +57,7 @@ pass on his PC and S23 is still to come.
 | 30 | Polished interface, settings for quality and tracking | Done, not hardware-tested | "Feels finished" is Dylan's call |
 | 31 | Android apps alongside Windows | Partly done | Web pages as screens; arbitrary Android apps **not possible** (Android allows it only for system apps) |
 | 32 | Research of all 16 resources, licences | Done | AUDIT.md |
-| 33 | Automated tests and regression testing | Verified in CI | Every push: core, app, PC tests, Windows smoke tests, emulator launch |
+| 33 | Automated tests and regression testing | Verified in CI | Every push: core, app, PC tests, Windows smoke tests. The emulator launch check is manual only |
 | 34 | Performance measured | Partly done | PC capture/encode measured on VMs; the headset overlay measures fps, decode, capture-to-screen latency, hands rate, thermal, battery, but never run on the S23 |
 | 35 | Thermal control | Done, not hardware-tested | Thermal status, low-power offer, auto-throttle |
 | 36 | Free tools only | Done | ARCore and Play Services for AR are free |
