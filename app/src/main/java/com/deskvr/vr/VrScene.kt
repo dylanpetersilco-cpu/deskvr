@@ -329,6 +329,16 @@ class VrScene(
         if (ar != null && ar.running) {
             val pose = ar.onGlFrame()
             headPos = positionFusion.update(pose?.first, pose?.second ?: 0f, headYaw, dt)
+            // With position tracking, the view turns with the CAMERA's own orientation for the picture on
+            // screen, not the rotation sensor's (which is ~50-100 ms ahead of the camera picture). Otherwise
+            // the room in the passthrough lags behind while the screens don't, so on Dylan's S23 the screens
+            // looked as if they moved with him. Rotated into DeskVR's world by the measured heading difference.
+            val arRot = ar.lastRotation
+            val off = positionFusion.headingOffset
+            if (pose != null && arRot != null && !off.isNaN()) {
+                headQ = (Quat.fromYaw(off) * arRot).normalized()
+                headYaw = headQ.yaw(); headPitch = headQ.pitch()
+            }
         } else {
             headPos = Vec3.ZERO
             passthrough.update()

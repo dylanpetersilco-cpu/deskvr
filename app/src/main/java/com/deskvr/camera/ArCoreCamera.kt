@@ -139,6 +139,13 @@ class ArCoreCamera(
      * GL thread, once per render frame. Updates the passthrough texture, sends a camera picture to hand
      * tracking when it wants one, and returns ARCore's camera position and heading (null while not tracking).
      */
+    /**
+     * Orientation of the camera for the picture of the last [onGlFrame] that tracked (ARCore's world).
+     * It matches the passthrough picture exactly in time, unlike the faster rotation sensor.
+     */
+    @Volatile var lastRotation: com.deskvr.core.math.Quat? = null
+        private set
+
     fun onGlFrame(): Pair<Vec3, Float>? {
         val s = session ?: return null
         if (!running) return null
@@ -155,11 +162,13 @@ class ArCoreCamera(
         if (!describedCamera && cam.trackingState != TrackingState.STOPPED) describeIntrinsics(cam)
         feedHands(frame)
         if (cam.trackingState != TrackingState.TRACKING) {
+            lastRotation = null
             trackingState = if (cam.trackingState == TrackingState.PAUSED) "paused" else "stopped"
             return null
         }
         trackingState = "tracking"
         val pose = cam.displayOrientedPose
+        lastRotation = com.deskvr.core.math.Quat(pose.qw(), pose.qx(), pose.qy(), pose.qz())
         return Vec3(pose.tx(), pose.ty(), pose.tz()) to PositionFusion.yawFromZAxis(pose.zAxis)
     }
 
