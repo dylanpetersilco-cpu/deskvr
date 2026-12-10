@@ -173,6 +173,7 @@ def open_on_display(url: str, mon: dict, windows_mod, wait_s: float = 6.0, log=p
     else:
         subprocess.Popen(["xdg-open", url])  # noqa: S603,S607  dev machines only
     deadline = time.monotonic() + wait_s
+    fg = None
     while time.monotonic() < deadline:
         time.sleep(0.25)
         fg = windows_mod.foreground_window() if hasattr(windows_mod, "foreground_window") else None
@@ -181,4 +182,12 @@ def open_on_display(url: str, mon: dict, windows_mod, wait_s: float = 6.0, log=p
             if windows_mod.move_to_display(fg, mon):
                 return "Opened on the PC"
             break
+    # A browser that was already in front opens the page as a new tab in its own window, so the front
+    # window never changes: move that window too, so the page never stays on the laptop's own screen.
+    exe = windows_mod.window_exe(fg) if fg and hasattr(windows_mod, "window_exe") else ""
+    if fg and fg == before and exe in BROWSER_EXES and windows_mod.move_to_display(fg, mon):
+        return "Opened on the PC"
     return "Opened on the PC (move the browser window onto this screen if it opened elsewhere)"
+
+
+BROWSER_EXES = {"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe", "iexplore.exe"}

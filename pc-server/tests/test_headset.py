@@ -118,3 +118,34 @@ def test_headset_from_before_a_restart_starts_over_at_once():
     bus.post({"command": "bigger"})
     seq, events = bus.after(seq, timeout=1.0)
     assert [e["command"] for e in events] == ["bigger"]
+
+
+class _FakeWindows:
+    def __init__(self, fg, exe):
+        self.fg, self.exe, self.moved = fg, exe, []
+
+    def foreground_window(self):
+        return self.fg
+
+    def window_exe(self, hwnd):
+        return self.exe
+
+    def move_to_display(self, hwnd, mon):
+        self.moved.append((hwnd, mon["left"]))
+        return True
+
+
+def test_page_opened_in_a_browser_already_in_front_still_moves_to_the_headset_display(monkeypatch):
+    monkeypatch.setattr(hs.subprocess, "Popen", lambda *a, **k: None)
+    monkeypatch.setattr(hs.sys, "platform", "linux")
+    w = _FakeWindows(fg=42, exe="chrome.exe")
+    msg = hs.open_on_display("https://www.youtube.com/", {"left": 1920, "top": 0, "width": 1920, "height": 1080}, w, wait_s=0.3)
+    assert msg == "Opened on the PC" and w.moved == [(42, 1920)]
+
+
+def test_a_non_browser_window_in_front_is_never_moved(monkeypatch):
+    monkeypatch.setattr(hs.subprocess, "Popen", lambda *a, **k: None)
+    monkeypatch.setattr(hs.sys, "platform", "linux")
+    w = _FakeWindows(fg=42, exe="notepad.exe")
+    hs.open_on_display("https://www.youtube.com/", {"left": 1920, "top": 0, "width": 1920, "height": 1080}, w, wait_s=0.3)
+    assert w.moved == []

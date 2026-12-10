@@ -928,14 +928,18 @@ class VrScene(
             return
         }
         Log.i(TAG, "Menu: opening $label on the PC")
-        val current = screens.firstOrNull { it.id == focusedId && (it.content as? PcScreenContent)?.monitor ?: 0 > 0 }
-            ?: screens.firstOrNull { (it.content as? PcScreenContent)?.monitor ?: 0 > 0 }
-        val known = (current?.content as? PcScreenContent)?.monitor ?: 0
         showMessage("Opening $label on the PC…", nowMs, icon = "pcLink")
         refreshPcInfo { info, err ->
             val now = SystemClock.uptimeMillis()
             if (info == null) { showMessage("Couldn't reach the PC ($err). Opening $label on the phone instead.", now); spawnScreen(ScreenKind.BROWSER, url); return@refreshPcInfo }
-            var mon = known
+            // Apps open on a VIRTUAL display (one of the headset's own monitors), never on the laptop's
+            // own screen: the focused screen if it shows one, else the first open one, else the first there is.
+            val virtualMons = info.monitors.filter { it.virtual }.map { it.index }.toSet()
+            fun monOf(e: ScreenEntity) = (e.content as? PcScreenContent)?.monitor ?: 0
+            val current = screens.firstOrNull { it.id == focusedId && monOf(it) in virtualMons }
+                ?: screens.firstOrNull { monOf(it) in virtualMons }
+                ?: if (virtualMons.isEmpty()) screens.firstOrNull { it.id == focusedId && monOf(it) > 0 } ?: screens.firstOrNull { monOf(it) > 0 } else null
+            var mon = current?.let { monOf(it) } ?: 0
             if (mon <= 0) {
                 val m = info.monitors.firstOrNull { it.virtual } ?: info.monitors.firstOrNull()
                 if (m == null) { showMessage("The PC shares no display. Tick one in the DeskVR window on the PC.", now); return@refreshPcInfo }
