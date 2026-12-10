@@ -1743,7 +1743,13 @@ class VrScene(
             if (tex != 0 && ca != null && kotlin.math.abs(ca - rect.halfWidth / rect.halfHeight) > 0.01f) {
                 // Freeform-resized PC screen: keep the picture's shape, bars fill the rest (never stretched).
                 val (sx, sy) = ContentFit.scale(rect.halfWidth / rect.halfHeight, ca)
+                // The bars are drawn without writing depth. On a curved screen the narrower picture's segments
+                // lie a hair in front of or behind the bars' segments, so with depth written the picture lost
+                // the depth test in patches that changed every frame and eye: the "flashing" Dylan saw
+                // (screen recording 10 Dec: parts of the screen near-black, hard edges, ~27 times a second).
+                GLES30.glDepthMask(false)
                 draw.solidRect(rect, LETTERBOX_COLOR)
+                GLES30.glDepthMask(true)
                 draw.texturedRect(rect.copy(halfWidth = rect.halfWidth * sx, halfHeight = rect.halfHeight * sy), tex, alpha = p,
                     vFlip = e.content.topRowFirst, tint = tint)
             } else if (tex != 0) draw.texturedRect(rect, tex, alpha = p, vFlip = e.content.topRowFirst, cornerRadius = corner, tint = tint)
