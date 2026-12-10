@@ -1674,6 +1674,10 @@ class VrScene(
             g.drawBackground(invVP)
         }
         drawPassthrough()
+        // Hands are drawn BEFORE the screens, so a screen always covers them: where your hand passes in
+        // front of a screen the screen looks exactly the same (Dylan: the camera-coloured hand made dark
+        // patches on screens he taps all the time). The hand still shows against your room.
+        drawRealHands()
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
         GLES30.glDepthFunc(GLES30.GL_LEQUAL)
 
@@ -1707,7 +1711,6 @@ class VrScene(
             GLES30.glDepthMask(false)
             g.drawBatch(draw.viewProj, rot, 0, worldEnd)
             GLES30.glDisable(GLES30.GL_DEPTH_TEST)
-            drawRealHands()
             g.drawBatch(draw.viewProj, rot, worldEnd, g.batch.vertexCount)
             GLES30.glDepthMask(true)
         }
@@ -1752,7 +1755,7 @@ class VrScene(
 
     private val tint = FloatArray(4)
 
-    /** Real hands: camera pixels inside each hand's soft mask, drawn above every virtual screen and panel. */
+    /** Hands (ghost or camera cut-out), drawn over your room but under every virtual screen and panel. */
     private fun drawRealHands() {
         if (RenderLayer.GHOST_HANDS in plan && !debugMask) {
             // Ghost hands need only the hand's shape, not the camera picture (they show with passthrough off too).
