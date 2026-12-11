@@ -208,7 +208,7 @@ class ArCoreCamera(
                 try {
                     hands.submit(rotation, ts) {
                         val ow = w / step; val oh = h / step
-                        val px = argb.takeIf { it.size == ow * oh } ?: IntArray(ow * oh).also { argb = it }
+                        val px = argb?.takeIf { it.size == ow * oh } ?: IntArray(ow * oh).also { argb = it }
                         Yuv.toArgb(y, u, v, w, h, yStride, uvStride, uvPixel, step, px)
                         Bitmap.createBitmap(px, ow, oh, Bitmap.Config.ARGB_8888)
                     }
