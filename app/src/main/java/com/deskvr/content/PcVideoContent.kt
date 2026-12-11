@@ -329,7 +329,7 @@ class PcVideoContent(
     /** Latest capture-to-decoded latency in ms, or -1 before it is measured (for the performance HUD). */
     val latencyMs: Float get() = statLatencyMs
     val decodeMs: Float get() = if (decoderName.isEmpty()) -1f else statDecodeMs
-    val fps: Float get() = if (decoderName.isEmpty()) -1f else statFps
+    val measuredFps: Float get() = if (decoderName.isEmpty()) -1f else statFps
 
     override fun releaseGl() {
         running = false

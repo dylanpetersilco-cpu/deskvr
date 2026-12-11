@@ -201,7 +201,7 @@ class PcScreenContent(
 
     override val videoLatencyMs: Float get() = (active as? PcVideoContent)?.latencyMs ?: -1f
     override val videoDecodeMs: Float get() = (active as? PcVideoContent)?.decodeMs ?: -1f
-    override val videoFps: Float get() = (active as? PcVideoContent)?.fps ?: -1f
+    override val videoFps: Float get() = (active as? PcVideoContent)?.measuredFps ?: -1f
 
     override fun diagnostics(): String {
         val video = (active as? PcVideoContent)?.diagnostics()
