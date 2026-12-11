@@ -468,8 +468,11 @@ class VrScene(
     /** Pinch starts/ends follow the debounced gesture. A fist always wins: it cancels a pinch. */
     private fun onGestureChanged(h: HandRuntime, nowMs: Long) {
         val pinching = h.gesture == HandGesture.PINCH
-        if (pinching && !h.wasPinching) beginTouch(h, nowMs)
-        else if (!pinching && h.wasPinching) endTouch(h, nowMs, cancelled = h.gesture == HandGesture.FIST)
+        if (pinching && !h.wasPinching) { beginTouch(h, nowMs); h.pinchStartMs = nowMs }
+        // A fist right after a pinch began is a fist forming (thumb meets index on the way): cancel, no click.
+        // A pinch held longer was a real click whose release looked like a fist for a moment: still a click.
+        else if (!pinching && h.wasPinching) endTouch(h, nowMs,
+            cancelled = h.gesture == HandGesture.FIST && nowMs - h.pinchStartMs < FIST_FORMING_MS)
         h.wasPinching = pinching
     }
 
@@ -1902,6 +1905,8 @@ class VrScene(
         private val LOADING_COLOR = Draw.rgba(0x1C2230FFL)
         private val LETTERBOX_COLOR = Draw.rgba(0x050608FFL)
         private const val HAND_LOST_MS = 200L
+        /** A pinch that turns into a fist sooner than this was a fist forming, not a click. */
+        private const val FIST_FORMING_MS = 150L
         /** Opacity of the camera picture of your hand drawn in front of the screens. */
         private const val REAL_HAND_IN_FRONT_ALPHA = 0.85f
         private val DEBUG_MASK_TINT = floatArrayOf(0.2f, 0.9f, 0.5f, 0.35f)

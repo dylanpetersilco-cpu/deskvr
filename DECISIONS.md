@@ -313,6 +313,12 @@ The brief changed: the Windows PC is the computer, the phone is the display clie
     phone managed 30 a second at ~33 ms. A PC slower than 90 ms an answer is now skipped for a minute, and a
     held window waits 600 ms (was 300) for a lost hand to come back. Not yet confirmed on his phone.
 
+95. **Easier clicks (hand-controls sweep, 10 Dec).** Closing a pinch moves the fingertip itself, and a 2.5
+    degree drag slop turned many clicks into tiny drags (no click on a video or text box). The slop is now 4
+    degrees, doubled in a pinch's first 200 ms. A pinch that turns into a fist within 150 ms is a fist forming
+    and is cancelled; a longer one whose release reads as a fist for a moment still clicks (it used to be
+    cancelled, losing the click). Not yet confirmed on his phone.
+
 ## Things deliberately left out
 
 39. **Position tracking (6DoF) is off by default**: seated, rotation only, unless turned on in Settings (see 78).
