@@ -380,12 +380,34 @@ class VrScene(
 
     // ------------------------------------------------------------------ hands
 
+    private var lastResultMs = 0L
+    private var resultGapMs = 33f
+    /** Hands count as lost after this long without a result: 200 ms, longer when results come slowly. */
+    private val handLostMs: Long get() = (resultGapMs * 2.5f).toLong().coerceIn(HAND_LOST_MS, 600L)
+    private var statResults = 0
+    private var statWithHand = 0
+    private var statSinceMs = 0L
+
     private fun processHandFrame(nowMs: Long) {
         // Keyboard-and-mouse mode: no hand results are used (hands time out below and stop acting).
         val frame = if (settings.handTrackingEnabled) handTracker.latest.get() else null
         if (frame != null && frame !== lastHandFrame) {
             val firstFrame = lastHandFrame == null
             lastHandFrame = frame
+            // Every 5 s: how fast hand results arrive and how many contain a hand (a slow or blind tracker
+            // shows here, not as "gestures don't work").
+            statResults++; if (frame.hands.isNotEmpty()) statWithHand++
+            // A slow tracker (overloaded phone, busy PC) answers every 150-300 ms: with a fixed 200 ms
+            // timeout every hand counted as lost between results, which hid the ghost hand and dropped grabs.
+            if (lastResultMs > 0L) resultGapMs += ((nowMs - lastResultMs).coerceAtMost(1000L) - resultGapMs) * 0.2f
+            lastResultMs = nowMs
+            if (statSinceMs == 0L) statSinceMs = nowMs
+            if (nowMs - statSinceMs >= 5000L) {
+                Log.i(TAG, "Hand tracking: %.1f results/s, %d%% with a hand, source=%s, inference %d ms".format(
+                    statResults * 1000f / (nowMs - statSinceMs), if (statResults > 0) statWithHand * 100 / statResults else 0,
+                    handTracker.source, frame.inferenceMs))
+                statResults = 0; statWithHand = 0; statSinceMs = nowMs
+            }
             if (firstFrame || projector == null || projector!!.intrinsics.width != frame.width) rebuildProjector()
             val proj = projector
             val cfg = settings.gestures
@@ -424,7 +446,7 @@ class VrScene(
         }
         // Lost hands
         for (h in hands.values) {
-            if (h.present && nowMs - h.lastSeenMs > HAND_LOST_MS) {
+            if (h.present && nowMs - h.lastSeenMs > handLostMs) {
                 h.present = false
                 endTouch(h, nowMs, cancelled = true)
                 h.gate.onLost()
@@ -611,9 +633,10 @@ class VrScene(
                 is GrabEvent.Started -> {
                     screens.firstOrNull { it.id == ev.target.windowId }?.let { focus(it) }
                     feedback.grab()
-                    if (ev.mode == GrabMode.RESIZE) Log.d(TAG, "${hand.name} resizes ${ev.target.windowId}")
+                    Log.i(TAG, "Grab started: ${hand.name} ${ev.mode} ${ev.target.windowId}")
                 }
                 is GrabEvent.Ended -> {
+                    Log.i(TAG, "Grab ended: ${hand.name} ${ev.windowId} (${ev.reason})")
                     feedback.release()
                     screens.firstOrNull { it.id == ev.windowId }?.let { applyResolutionAfterResize(it) }
                 }

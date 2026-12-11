@@ -293,6 +293,15 @@ The brief changed: the Windows PC is the computer, the phone is the display clie
     surface with depth writes on, so the picture lost the depth test in patches (seen frame by frame in a
     screen recording on Dylan's S23). The bars no longer write depth. Not yet confirmed on his phone.
 
+93. **Hands dropping out with position tracking on (10 Dec log).** In 13 minutes the phone saw a hand only
+    16 times; its busiest thread was converting ARCore's camera picture for hand tracking, with 200 MB of
+    memory left. The picture is now subsampled to ~640 px while converting (the hand model and the PC use
+    640 px anyway) into reused buffers. Hands now count as lost after 2.5 result gaps (200-600 ms) instead
+    of a fixed 200 ms, so a slow tracker no longer hides the ghost hand and drops grabs between results.
+    Fists vote over the last three results (two fists start one; a held fist needs two non-fist results in a
+    row to end), because his fists came through as FIST, OPEN, FIST. The log now records grab start/end and,
+    every 5 s, hand results per second and the share with a hand. Not yet confirmed on his phone.
+
 ## Things deliberately left out
 
 39. **Position tracking (6DoF) is off by default**: seated, rotation only, unless turned on in Settings (see 78).

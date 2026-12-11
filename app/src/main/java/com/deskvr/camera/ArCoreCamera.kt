@@ -191,19 +191,26 @@ class ArCoreCamera(
         try {
             val w = image.width; val h = image.height
             val planes = image.planes
-            val y = ByteArray(planes[0].buffer.remaining()).also { planes[0].buffer.get(it) }
-            val u = ByteArray(planes[1].buffer.remaining()).also { planes[1].buffer.get(it) }
-            val v = ByteArray(planes[2].buffer.remaining()).also { planes[2].buffer.get(it) }
+            // Buffers are reused (a fresh 1.4 MB per frame kept the garbage collector busy on a phone
+            // already short of memory). Only one conversion runs at a time (converting), so this is safe.
+            val y = copyInto(planes[0].buffer, 0)
+            val u = copyInto(planes[1].buffer, 1)
+            val v = copyInto(planes[2].buffer, 2)
             val yStride = planes[0].rowStride
             val uvStride = planes[1].rowStride
             val uvPixel = planes[1].pixelStride
             val ts = image.timestamp
             val rotation = passthrough.rotationDegrees
+            // The hand model only needs ~640 px (the PC shrinks to 640 anyway): a bigger CPU picture is
+            // subsampled while converting, which was the phone's busiest thread (75% of a core at 1280 wide).
+            val step = (w / HAND_SIDE).coerceAtLeast(1)
             worker.execute {
                 try {
                     hands.submit(rotation, ts) {
-                        val argb = Yuv.toArgb(y, u, v, w, h, yStride, uvStride, uvPixel)
-                        Bitmap.createBitmap(argb, w, h, Bitmap.Config.ARGB_8888)
+                        val ow = w / step; val oh = h / step
+                        val px = argb.takeIf { it.size == ow * oh } ?: IntArray(ow * oh).also { argb = it }
+                        Yuv.toArgb(y, u, v, w, h, yStride, uvStride, uvPixel, step, px)
+                        Bitmap.createBitmap(px, ow, oh, Bitmap.Config.ARGB_8888)
                     }
                 } finally {
                     converting.set(false)
@@ -215,6 +222,16 @@ class ArCoreCamera(
         } finally {
             image.close()
         }
+    }
+
+    private val planeBuf = arrayOfNulls<ByteArray>(3)
+    private var argb: IntArray? = null
+
+    private fun copyInto(b: java.nio.ByteBuffer, i: Int): ByteArray {
+        val n = b.remaining()
+        val arr = planeBuf[i]?.takeIf { it.size >= n } ?: ByteArray(n).also { planeBuf[i] = it }
+        b.get(arr, 0, n)
+        return arr
     }
 
     /** UI thread (onPause). */
@@ -248,5 +265,9 @@ class ArCoreCamera(
         Surface.ROTATION_90 -> 90; Surface.ROTATION_180 -> 180; Surface.ROTATION_270 -> 270; else -> 0
     }
 
-    companion object { private const val TAG = "DeskVR-ARCore" }
+    companion object {
+        private const val TAG = "DeskVR-ARCore"
+        /** Width of the picture hand tracking needs. */
+        private const val HAND_SIDE = 640
+    }
 }
