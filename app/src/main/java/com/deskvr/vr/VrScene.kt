@@ -557,7 +557,29 @@ class VrScene(
         head.requestRecenter()
         positionFusion.recenter()
         feedback.recentered()
-        showMessage("Recentered", nowMs)
+        // Like a headset's recenter: your screens come back in a tidy row in front of you, upright, at their
+        // standard size. Done a few frames later, once the view has turned to where you look now.
+        tidyAtMs = nowMs + 150L
+        showMessage("Recentered: screens in front of you", nowMs)
+    }
+
+    private var tidyAtMs = 0L
+
+    private fun tidyIfDue(nowMs: Long) {
+        if (tidyAtMs == 0L || nowMs < tidyAtMs) return
+        tidyAtMs = 0L
+        for (e in screens) {
+            e.state = e.state.copy(tilt = 0f, turn = 0f)
+            if (e.state.minimized) e.state = e.state.copy(minimized = false)
+        }
+        applyDeskLayout()
+        // Non-PC screens (browser, YouTube) go on a row just below.
+        val others = screens.filter { it.state.kind != ScreenKind.PC_MONITOR }
+        if (others.isNotEmpty()) {
+            val laid = LayoutEngine.gather(others.map { it.state }, headYaw, settings.defaultDistanceM)
+            for (st in laid) screens.firstOrNull { it.id == st.id }?.let { it.state = st.copy(pose = st.pose.copy(pitch = -0.38f), resolution = it.state.resolution) }
+        }
+        layoutDirty = true
     }
 
     /** The hand may pick menu items if it isn't the one currently holding the web pose. */
@@ -625,6 +647,7 @@ class VrScene(
 
     /** Window grabbing for both hands (fist = move, fist on a corner = resize, two fists = scale). */
     private fun updateGrabs(nowMs: Long, dt: Float) {
+        tidyIfDue(nowMs)
         val cfg = settings.gestures
         val inputs = HashMap<Hand, HandInput>()
         for (h in hands.values) {

@@ -332,6 +332,11 @@ The brief changed: the Windows PC is the computer, the phone is the display clie
     up to 85 degrees above or below you (was 69), so one can lie flat on the ceiling. Not yet confirmed on
     his phone.
 
+97. **Recenter tidies the screens (10 Dec).** The Home button was only on the dock, not the hand menu, and
+    Dylan's screens were scattered, tilted and odd sizes. Like a headset's recenter, holding an open palm
+    toward the camera for 1.5 s now also brings every screen back in front of you: PC screens in the desk
+    preset, upright, others on a row below. Not yet confirmed on his phone.
+
 ## Things deliberately left out
 
 39. **Position tracking (6DoF) is off by default**: seated, rotation only, unless turned on in Settings (see 78).
