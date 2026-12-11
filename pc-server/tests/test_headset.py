@@ -149,3 +149,11 @@ def test_a_non_browser_window_in_front_is_never_moved(monkeypatch):
     w = _FakeWindows(fg=42, exe="notepad.exe")
     hs.open_on_display("https://www.youtube.com/", {"left": 1920, "top": 0, "width": 1920, "height": 1080}, w, wait_s=0.3)
     assert w.moved == []
+
+
+def test_known_browsers_open_a_new_window_so_existing_tabs_stay_put():
+    assert hs.new_window_command(r"C:\Program Files\Google\Chrome\Application\chrome.exe", "https://youtube.com/") == [
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe", "--new-window", "https://youtube.com/"]
+    assert hs.new_window_command(r"C:\x\firefox.exe", "https://a.b/")[1] == "-new-window"
+    assert hs.new_window_command(r"C:\x\unknown.exe", "https://a.b/") is None
+    assert hs.new_window_command(None, "https://a.b/") is None

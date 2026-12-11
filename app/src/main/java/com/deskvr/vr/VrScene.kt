@@ -329,6 +329,16 @@ class VrScene(
         if (ar != null && ar.running) {
             val pose = ar.onGlFrame()
             headPos = positionFusion.update(pose?.first, pose?.second ?: 0f, headYaw, dt)
+            // With position tracking, the view turns with the CAMERA's own orientation for the picture on
+            // screen, not the rotation sensor's (which is ~50-100 ms ahead of the camera picture). Otherwise
+            // the room in the passthrough lags behind while the screens don't, so on Dylan's S23 the screens
+            // looked as if they moved with him. Rotated into DeskVR's world by the measured heading difference.
+            val arRot = ar.lastRotation
+            val off = positionFusion.headingOffset
+            if (pose != null && arRot != null && !off.isNaN()) {
+                headQ = (Quat.fromYaw(off) * arRot).normalized()
+                headYaw = headQ.yaw(); headPitch = headQ.pitch()
+            }
         } else {
             headPos = Vec3.ZERO
             passthrough.update()
@@ -370,12 +380,34 @@ class VrScene(
 
     // ------------------------------------------------------------------ hands
 
+    private var lastResultMs = 0L
+    private var resultGapMs = 33f
+    /** Hands count as lost after this long without a result: 200 ms, longer when results come slowly. */
+    private val handLostMs: Long get() = (resultGapMs * 2.5f).toLong().coerceIn(HAND_LOST_MS, 600L)
+    private var statResults = 0
+    private var statWithHand = 0
+    private var statSinceMs = 0L
+
     private fun processHandFrame(nowMs: Long) {
         // Keyboard-and-mouse mode: no hand results are used (hands time out below and stop acting).
         val frame = if (settings.handTrackingEnabled) handTracker.latest.get() else null
         if (frame != null && frame !== lastHandFrame) {
             val firstFrame = lastHandFrame == null
             lastHandFrame = frame
+            // Every 5 s: how fast hand results arrive and how many contain a hand (a slow or blind tracker
+            // shows here, not as "gestures don't work").
+            statResults++; if (frame.hands.isNotEmpty()) statWithHand++
+            // A slow tracker (overloaded phone, busy PC) answers every 150-300 ms: with a fixed 200 ms
+            // timeout every hand counted as lost between results, which hid the ghost hand and dropped grabs.
+            if (lastResultMs > 0L) resultGapMs += ((nowMs - lastResultMs).coerceAtMost(1000L) - resultGapMs) * 0.2f
+            lastResultMs = nowMs
+            if (statSinceMs == 0L) statSinceMs = nowMs
+            if (nowMs - statSinceMs >= 5000L) {
+                Log.i(TAG, "Hand tracking: %.1f results/s, %d%% with a hand, source=%s, inference %d ms".format(
+                    statResults * 1000f / (nowMs - statSinceMs), if (statResults > 0) statWithHand * 100 / statResults else 0,
+                    handTracker.source, frame.inferenceMs))
+                statResults = 0; statWithHand = 0; statSinceMs = nowMs
+            }
             if (firstFrame || projector == null || projector!!.intrinsics.width != frame.width) rebuildProjector()
             val proj = projector
             val cfg = settings.gestures
@@ -414,7 +446,7 @@ class VrScene(
         }
         // Lost hands
         for (h in hands.values) {
-            if (h.present && nowMs - h.lastSeenMs > HAND_LOST_MS) {
+            if (h.present && nowMs - h.lastSeenMs > handLostMs) {
                 h.present = false
                 endTouch(h, nowMs, cancelled = true)
                 h.gate.onLost()
@@ -601,9 +633,10 @@ class VrScene(
                 is GrabEvent.Started -> {
                     screens.firstOrNull { it.id == ev.target.windowId }?.let { focus(it) }
                     feedback.grab()
-                    if (ev.mode == GrabMode.RESIZE) Log.d(TAG, "${hand.name} resizes ${ev.target.windowId}")
+                    Log.i(TAG, "Grab started: ${hand.name} ${ev.mode} ${ev.target.windowId}")
                 }
                 is GrabEvent.Ended -> {
+                    Log.i(TAG, "Grab ended: ${hand.name} ${ev.windowId} (${ev.reason})")
                     feedback.release()
                     screens.firstOrNull { it.id == ev.windowId }?.let { applyResolutionAfterResize(it) }
                 }
@@ -972,8 +1005,17 @@ class VrScene(
                 mon = m.index
                 openPcSource(info, m.sourceId)
             }
-            screens.firstOrNull { (it.content as? PcScreenContent)?.monitor == mon }?.let { focus(it) }
-            pcBackground("Opening $label on PC display $mon…", now) { pcApi.openOnPc(url, mon) }
+            val target = screens.firstOrNull { (it.content as? PcScreenContent)?.monitor == mon }
+            target?.let { focus(it) }
+            // Say where it is when that screen isn't in front of you (Dylan's YouTube opened on a screen
+            // out of view, so it looked as if nothing had opened).
+            val where = target?.takeIf { !it.inView || it.state.minimized }?.let { e ->
+                if (e.state.minimized) " (that screen is minimized)" else {
+                    val d = PositionFusion.wrap(e.state.pose.yaw - headYaw)
+                    if (kotlin.math.abs(d) > 2.4f) " (behind you)" else if (d > 0) " (to your left)" else " (to your right)"
+                }
+            } ?: ""
+            pcBackground("Opening $label on PC display $mon$where…", now) { pcApi.openOnPc(url, mon) + where }
         }
     }
 
@@ -1717,10 +1759,6 @@ class VrScene(
             g.drawBackground(invVP)
         }
         drawPassthrough()
-        // Hands are drawn BEFORE the screens, so a screen always covers them: where your hand passes in
-        // front of a screen the screen looks exactly the same (Dylan: the camera-coloured hand made dark
-        // patches on screens he taps all the time). The hand still shows against your room.
-        drawRealHands()
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
         GLES30.glDepthFunc(GLES30.GL_LEQUAL)
 
@@ -1743,12 +1781,24 @@ class VrScene(
             if (tex != 0 && ca != null && kotlin.math.abs(ca - rect.halfWidth / rect.halfHeight) > 0.01f) {
                 // Freeform-resized PC screen: keep the picture's shape, bars fill the rest (never stretched).
                 val (sx, sy) = ContentFit.scale(rect.halfWidth / rect.halfHeight, ca)
+                // The bars are drawn without writing depth. On a curved screen the narrower picture's segments
+                // lie a hair in front of or behind the bars' segments, so with depth written the picture lost
+                // the depth test in patches that changed every frame and eye: the "flashing" Dylan saw
+                // (screen recording 10 Dec: parts of the screen near-black, hard edges, ~27 times a second).
+                GLES30.glDepthMask(false)
                 draw.solidRect(rect, LETTERBOX_COLOR)
+                GLES30.glDepthMask(true)
                 draw.texturedRect(rect.copy(halfWidth = rect.halfWidth * sx, halfHeight = rect.halfHeight * sy), tex, alpha = p,
                     vFlip = e.content.topRowFirst, tint = tint)
             } else if (tex != 0) draw.texturedRect(rect, tex, alpha = p, vFlip = e.content.topRowFirst, cornerRadius = corner, tint = tint)
             else draw.solidRect(rect, LOADING_COLOR)
         }
+        // Hands are drawn AFTER the screens, so your hand is always in front of a screen (Dylan, 10 Dec: "my
+        // hand should always be in front of the monitors"). The ghost hand is see-through, so the screen's
+        // picture still shows through it; nothing cuts a hole in the screen.
+        GLES30.glDisable(GLES30.GL_DEPTH_TEST)
+        drawRealHands()
+        GLES30.glEnable(GLES30.GL_DEPTH_TEST)
         // Glass UI: world layer depth-tested without depth writes, overlay always on top.
         if (g != null) {
             GLES30.glDepthMask(false)
@@ -1801,14 +1851,26 @@ class VrScene(
     /** Hands (ghost or camera cut-out), drawn over your room but under every virtual screen and panel. */
     private fun drawRealHands() {
         if (RenderLayer.GHOST_HANDS in plan && !debugMask) {
-            // Ghost hands need only the hand's shape, not the camera picture (they show with passthrough off too).
             val geom = passGeometry()
             for (h in hands.values) {
                 val m = h.mask ?: continue
-                // A held window makes the hand a little more solid, so you can tell it is holding.
-                val fill = if (grabs.held(h.hand) != null) (settings.ghostHandOpacity + 0.15f).coerceAtMost(1f) else settings.ghostHandOpacity
-                draw.handMask(m, geom, passthrough.uprightAspect, passthrough.oesTexture, passthrough.texMatrix, 1f, headLockedVP,
-                    ghostFill = fill)
+                val holding = grabs.held(h.hand) != null
+                if (passthrough.hasFrame) {
+                    // Your REAL hand from the camera, drawn over the screens (Dylan, 10 Dec: "I need it to be in
+                    // the front"). The pale 30% ghost alone vanished against a white web page, and the camera
+                    // picture of the hand was behind the screen, so the hand looked behind the monitor.
+                    // 85% solid: clearly in front, the screen still faintly shows through.
+                    draw.handMask(m, geom, passthrough.uprightAspect, passthrough.oesTexture, passthrough.texMatrix,
+                        REAL_HAND_IN_FRONT_ALPHA, headLockedVP)
+                    // A light outline on top so the hand's edge reads against any picture; brighter while holding.
+                    draw.handMask(m, geom, passthrough.uprightAspect, passthrough.oesTexture, passthrough.texMatrix,
+                        if (holding) 0.9f else 0.6f, headLockedVP, ghostFill = 0f)
+                } else {
+                    // No camera picture (passthrough off): the ghost shape only. A held window makes it more solid.
+                    val fill = if (holding) (settings.ghostHandOpacity + 0.15f).coerceAtMost(1f) else settings.ghostHandOpacity
+                    draw.handMask(m, geom, passthrough.uprightAspect, passthrough.oesTexture, passthrough.texMatrix, 1f, headLockedVP,
+                        ghostFill = fill)
+                }
             }
             return
         }
@@ -1832,6 +1894,8 @@ class VrScene(
         private val LOADING_COLOR = Draw.rgba(0x1C2230FFL)
         private val LETTERBOX_COLOR = Draw.rgba(0x050608FFL)
         private const val HAND_LOST_MS = 200L
+        /** Opacity of the camera picture of your hand drawn in front of the screens. */
+        private const val REAL_HAND_IN_FRONT_ALPHA = 0.85f
         private val DEBUG_MASK_TINT = floatArrayOf(0.2f, 0.9f, 0.5f, 0.35f)
         private val DEBUG_GRAB_TINT = floatArrayOf(0.4f, 0.6f, 1f, 0.45f)
     }

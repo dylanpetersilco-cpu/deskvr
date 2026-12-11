@@ -82,8 +82,9 @@ def even_size(w: int, h: int) -> tuple[int, int]:
 
 
 def default_bitrate_kbps(w: int, h: int, fps: int) -> int:
-    """About 0.1 bits per pixel per frame: 1920x1080@30 -> ~6 Mbit/s. Text-heavy desktops compress well."""
-    return int(max(1500, min(40000, w * h * fps * 0.1 / 1000)))
+    """About 0.16 bits per pixel per frame: 1920x1080@30 -> ~10 Mbit/s. 0.1 (6 Mbit/s) left small text
+    soft on the headset; four streams at this rate are still under 5 MB/s, far below the USB cable's limit."""
+    return int(max(2500, min(40000, w * h * fps * 0.16 / 1000)))
 
 
 @dataclass

@@ -47,8 +47,14 @@ class StreamPlannerTest {
         assertEquals(0L, plans[2].pixelsPerSecond)
     }
 
+    @Test fun streamingScreensAreSentAtLeastAt1080() {
+        val plan = StreamPlanner().plan(listOf(d(1, true, 200f)))[0]
+        assertEquals(1080, plan.height)
+        assertEquals(1920, plan.width)
+    }
+
     @Test fun resolutionFollowsApparentSizeInSteps() {
-        val p = StreamPlanner()
+        val p = StreamPlanner(activeMinHeight = 0)
         assertEquals(360, p.plan(listOf(d(1, true, 200f)))[0].height)
         assertEquals(1080, p.plan(listOf(d(1, true, 800f)))[0].height) // 800 * 1.25 = 1000 -> 1080
         assertEquals(1440, p.plan(listOf(d(1, true, 3000f)))[0].height)

@@ -283,6 +283,36 @@ The brief changed: the Windows PC is the computer, the phone is the display clie
     position tracking (86) is merged into PR 7 and turned on (new settings key, so his saved "off" doesn't
     stick). Rotation-only stays available in Settings and is the automatic fallback. Not yet tried on his phone.
 
+90. **Sharper screens.** Streaming screens are sent at least 1080 px tall (a 1080p virtual monitor at its
+    full size) instead of following their apparent size down to 540-720 px, and the default bitrate is
+    0.16 bits per pixel (about 10 Mbit/s for 1080p30, was 6). Fewer size steps also means fewer stream
+    reopens. The decode budget still shrinks streams when many are open. Not yet seen on Dylan's phone.
+
+91. **Hands in front of screens (Dylan, 10 Dec).** Reverses the earlier "hands behind screens": the hand is
+    drawn after the screens, always in front. The default ghost hand is see-through (30%), so the screen
+    stays readable through it and nothing cuts a hole in the picture.
+92. **Flashing PC screens fixed at the cause.** Letterbox bars and the picture were drawn on the same curved
+    surface with depth writes on, so the picture lost the depth test in patches (seen frame by frame in a
+    screen recording on Dylan's S23). The bars no longer write depth. Not yet confirmed on his phone.
+
+93. **Hands dropping out with position tracking on (10 Dec log).** In 13 minutes the phone saw a hand only
+    16 times; its busiest thread was converting ARCore's camera picture for hand tracking, with 200 MB of
+    memory left. The picture is now subsampled to ~640 px while converting (the hand model and the PC use
+    640 px anyway) into reused buffers. Hands now count as lost after 2.5 result gaps (200-600 ms) instead
+    of a fixed 200 ms, so a slow tracker no longer hides the ghost hand and drops grabs between results.
+    Fists vote over the last three results (two fists start one; a held fist needs two non-fist results in a
+    row to end), because his fists came through as FIST, OPEN, FIST. The log now records grab start/end and,
+    every 5 s, hand results per second and the share with a hand. Not yet confirmed on his phone.
+
+94. **Your real hand in front of the screens; PC hand tracking only when it is faster (10 Dec, 673fe07 test).**
+    Hands were drawn after the screens with depth testing off, but only as a pale 30% ghost: against a white
+    web page it all but vanished, and the camera picture of the real hand sat behind the screen, so the hand
+    still looked behind the monitor. Now, with a camera picture, the real hand is drawn over the screens at
+    85% plus a light outline (the ghost shape alone is kept for passthrough off). The 673fe07 log showed grabs
+    starting but all ending "LOST": tracking had moved to the busy laptop (100 ms to 5 s an answer) while the
+    phone managed 30 a second at ~33 ms. A PC slower than 90 ms an answer is now skipped for a minute, and a
+    held window waits 600 ms (was 300) for a lost hand to come back. Not yet confirmed on his phone.
+
 ## Things deliberately left out
 
 39. **Position tracking (6DoF) is off by default**: seated, rotation only, unless turned on in Settings (see 78).

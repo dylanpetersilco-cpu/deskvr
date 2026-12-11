@@ -35,6 +35,9 @@ class PositionFusion(
     /** Last head position, in DeskVR's world (metres). */
     var position: Vec3 = Vec3.ZERO
         private set
+    /** Heading of DeskVR's world minus ARCore's (radians), or NaN before the first tracked frame. */
+    val headingOffset: Float get() = yawOffset
+
     /** True while ARCore is tracking. */
     var tracking = false
         private set

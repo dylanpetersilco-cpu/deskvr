@@ -99,7 +99,7 @@ data class GestureConfig(
 
     // Grab (move windows).
     /** Held window stays put this long after the hand disappears, then lets go gently. */
-    val grabLossHoldMs: Long = 300,
+    val grabLossHoldMs: Long = 600,
     /** Hand motion smaller than this (degrees) is ignored while holding a window. */
     val grabDeadZoneDeg: Float = 0.25f,
     /** 0 = raw, 1 = very smooth (more lag). Low-pass on held-window motion. */

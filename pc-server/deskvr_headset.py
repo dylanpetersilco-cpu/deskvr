@@ -168,8 +168,15 @@ def open_on_display(url: str, mon: dict, windows_mod, wait_s: float = 6.0, log=p
     """Opens `url` in the PC's default browser and moves the new browser window onto display `mon`,
     maximised there. Returns a short result for the headset."""
     before = windows_mod.foreground_window() if hasattr(windows_mod, "foreground_window") else None
+    log(f"Open from headset: {url} -> display at x={mon.get('left')}, y={mon.get('top')}")
     if sys.platform == "win32":
-        os.startfile(url)  # noqa: S606  (default browser; url checked by safe_web_url)
+        # A NEW browser window, so a browser you already have open (with your own tabs) stays where it is
+        # (Dylan's Chrome window with his other tabs was moved onto the headset screen).
+        cmd = new_window_command(default_browser_exe(), url)
+        if cmd:
+            subprocess.Popen(cmd)  # noqa: S603  (url checked by safe_web_url)
+        else:
+            os.startfile(url)  # noqa: S606  (default browser; url checked by safe_web_url)
     else:
         subprocess.Popen(["xdg-open", url])  # noqa: S603,S607  dev machines only
     deadline = time.monotonic() + wait_s
@@ -188,6 +195,36 @@ def open_on_display(url: str, mon: dict, windows_mod, wait_s: float = 6.0, log=p
     if fg and fg == before and exe in BROWSER_EXES and windows_mod.move_to_display(fg, mon):
         return "Opened on the PC"
     return "Opened on the PC (move the browser window onto this screen if it opened elsewhere)"
+
+
+def default_browser_exe() -> str | None:
+    """Full path of the default web browser's program (Windows), or None if it can't be read."""
+    if sys.platform != "win32":
+        return None
+    try:
+        import shlex
+        import winreg
+        key = r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice"
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as k:
+            prog_id = winreg.QueryValueEx(k, "ProgId")[0]
+        with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, prog_id + r"\shell\open\command") as k:
+            command = winreg.QueryValueEx(k, "")[0]
+        exe = shlex.split(command, posix=False)[0].strip('"')
+        return exe if os.path.isfile(exe) else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def new_window_command(exe: str | None, url: str) -> list[str] | None:
+    """Command that opens `url` in a new window of a known browser, or None (then the shell opens it)."""
+    if not exe:
+        return None
+    name = exe.replace("/", "\\").rsplit("\\", 1)[-1].lower()
+    if name in ("chrome.exe", "msedge.exe", "brave.exe", "vivaldi.exe", "opera.exe"):
+        return [exe, "--new-window", url]
+    if name == "firefox.exe":
+        return [exe, "-new-window", url]
+    return None
 
 
 BROWSER_EXES = {"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe", "iexplore.exe"}

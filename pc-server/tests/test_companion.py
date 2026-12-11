@@ -43,8 +43,8 @@ def test_nal_types_finds_sps_pps_idr():
 
 def test_even_size_and_bitrate():
     assert v.even_size(1921, 1081) == (1920, 1080)
-    assert 5000 <= v.default_bitrate_kbps(1920, 1080, 30) <= 7000
-    assert v.default_bitrate_kbps(160, 90, 1) == 1500
+    assert 9000 <= v.default_bitrate_kbps(1920, 1080, 30) <= 11000
+    assert v.default_bitrate_kbps(160, 90, 1) == 2500
 
 
 # ------------------------------------------------------------ real encoder (needs PyAV)

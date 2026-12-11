@@ -91,6 +91,9 @@ object HandShapes {
  *  - OPEN: four fingers out, palm away from the camera.
  * A new gesture must hold for its debounce time before it is reported; while it settles the previous
  * gesture is kept, which stops one-frame flickers from firing anything.
+ * Fists vote over the last few results, because a real fist flickers (FIST, OPEN, FIST on Dylan's phone):
+ * two FISTs in the last three start a fist even with an OPEN between them, and a held fist ends only
+ * after two non-fist results in a row (plus the release debounce).
  */
 class GestureClassifier(var config: GestureConfig = GestureConfig()) {
     var current = HandGesture.NONE
@@ -101,7 +104,10 @@ class GestureClassifier(var config: GestureConfig = GestureConfig()) {
     var raw = HandGesture.NONE
         private set
 
-    fun reset() { current = HandGesture.NONE; candidate = HandGesture.NONE; candidateSince = -1L; raw = HandGesture.NONE }
+    /** The last three raw results, newest last (for the fist vote). */
+    private val recent = ArrayDeque<HandGesture>(4)
+
+    fun reset() { current = HandGesture.NONE; candidate = HandGesture.NONE; candidateSince = -1L; raw = HandGesture.NONE; recent.clear() }
 
     /** Raw per-frame classification with hysteresis around the [current] state. */
     fun classify(s: HandShape): HandGesture {
@@ -140,8 +146,17 @@ class GestureClassifier(var config: GestureConfig = GestureConfig()) {
 
     /** Feeds one frame; returns the debounced gesture. */
     fun update(s: HandShape, timeMs: Long): HandGesture {
-        val g = classify(s)
-        raw = g
+        val g0 = classify(s)
+        raw = g0
+        recent.addLast(g0); while (recent.size > 3) recent.removeFirst()
+        val fists = recent.count { it == HandGesture.FIST }
+        // Fist vote: a lone non-fist result never ends a held fist ...
+        val g = if (current == HandGesture.FIST && g0 != HandGesture.FIST &&
+            (recent.size < 2 || recent.elementAt(recent.size - 2) == HandGesture.FIST)) HandGesture.FIST else g0
+        // ... and a fist that flickers still starts: 2 of the last 3 results, the newest one a fist.
+        if (g == HandGesture.FIST && current != HandGesture.FIST && fists >= 2) {
+            current = HandGesture.FIST; candidate = g; candidateSince = -1L; return current
+        }
         if (g == current) { candidate = g; candidateSince = -1L; return current }
         if (g != candidate || candidateSince < 0) { candidate = g; candidateSince = timeMs }
         if (timeMs - candidateSince >= debounceFor(g)) {
