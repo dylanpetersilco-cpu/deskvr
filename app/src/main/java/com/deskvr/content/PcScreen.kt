@@ -12,4 +12,8 @@ interface PcScreen {
     fun endScroll()
     /** One line for the diagnostics panel: transport, codec, fps, bitrate. */
     fun diagnostics(): String
+    /** Measured stream numbers for the session performance report; -1 when not measured (MJPEG, connecting). */
+    val videoLatencyMs: Float get() = -1f
+    val videoDecodeMs: Float get() = -1f
+    val videoFps: Float get() = -1f
 }

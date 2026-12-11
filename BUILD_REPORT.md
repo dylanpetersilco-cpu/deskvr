@@ -58,10 +58,21 @@ pass on his PC and S23 is still to come.
 | 31 | Android apps alongside Windows | Partly done | Web pages as screens; arbitrary Android apps **not possible** (Android allows it only for system apps) |
 | 32 | Research of all 16 resources, licences | Done | AUDIT.md |
 | 33 | Automated tests and regression testing | Verified in CI | Every push: core, app, PC tests, Windows smoke tests. The emulator launch check is manual only |
-| 34 | Performance measured | Partly done | PC capture/encode measured on VMs; the headset overlay measures fps, decode, capture-to-screen latency, hands rate, thermal, battery, but never run on the S23 |
+| 34 | Performance measured | Partly done | PC capture/encode measured on VMs. The phone now records a measured report of every VR session (fps, CPU frame time, camera picture age, hand tracking capture-to-result latency, inference time, per-display PC-to-decoded latency, decode time and fps, memory, thermal status, battery temperature and drain per hour; median, 95th percentile, min, max). It is saved when VR closes and included in the debug report. No numbers from the S23 exist yet: they appear the first time a session is run on it |
 | 35 | Thermal control | Done, not hardware-tested | Thermal status, low-power offer, auto-throttle |
 | 36 | Free tools only | Done | ARCore and Play Services for AR are free |
 | 37 | Docs, decisions, continuation point | Done | This file, DECISIONS.md, KNOWN_ISSUES.md, QUICKSTART.md |
+
+**Error sweep (11 December 2026).** A full review of the code found and fixed 13 real bugs, each with a test
+where the logic is testable off the phone: corner resize measured from the wrong point once the head had moved;
+hand frames dropped newest-first when the queue filled; a stale second-hand timer after a hand vanished; the
+event poller could run twice after a quick pause and resume; the ghost-hands shortcut forgot the chosen hand
+look; the PC hand link kept its start-up grace on every reconnect; video stayed smeared forever if a keyframe
+never came; Wi-Fi pairing tried USB first; the PC let `/pointer/to` move the mouse with control turned off and
+let `/open` and the pointer reach a disabled display; old headset shortcut presses replayed after a reconnect;
+opening an app could move a chat window that jumped to the front; the PC's port check disagreed with its real
+bind; the hand worker could leak on disconnect. Two review findings were left on purpose (DECISIONS 73 settings
+reset; Windows port-reuse behaviour that can't be checked off Windows).
 
 **Not possible with this hardware (and what DeskVR does instead):** video into the S23 over USB-C (the cable
 carries the stream as data); arbitrary Android apps as screens (web screens and Windows apps instead);
@@ -108,7 +119,7 @@ The brief's four categories, for every acceptance criterion:
 | USB connection | **Implemented, not hardware-verified** | `adb reverse` and USB tethering; S23 USB-C can't take video **in**, so the cable carries data only |
 | Wi-Fi connection | **Implemented, not hardware-verified** | |
 | Encrypted link | **Verified (tests over real TLS sockets)** | HTTPS, pinning, 426 for plain requests, WSS control |
-| Performance measurements | **Partially implemented** | PC-side capture/encode measured on VMs; phone decode and capture-to-decoded latency are now measured live in the headset overlay but have never been run |
+| Performance measurements | **Implemented but not hardware-verified** | PC side measured on VMs. The phone records a full session performance report (see row 34) into the debug report; it has never run on the S23, so there are no phone numbers to quote |
 | Display resolution / count from the headset | **Resolution: verified on the CI Windows VM. Count: implemented, not verified** | on a real virtual display the CI runner changed 1920x1080 to the next size, then to portrait 1440x2560, and Windows reported the new mode back ("DISPLAY MODE CHANGE OK", "PORTRAIT OK"); never tried from a phone or on Dylan's PC; changing the count needs UAC, so it isn't run in CI |
 | Regression testing | **Verified (CI)** | every push runs all Android, core and PC tests plus Windows smoke tests |
 | Arbitrary Android apps as screens | **Blocked (platform)** | Android only lets system apps host other apps' windows (DECISIONS 55) |
