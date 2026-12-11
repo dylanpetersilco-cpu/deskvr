@@ -29,16 +29,13 @@ data class HandInput(
     val handDir: Vec3?,
     /** 0..1 smoothed reach. */
     val reach: Float,
-<<<<<<< HEAD
     /** Where the hand ray starts: the head position (zero unless position tracking is on). */
     val origin: Vec3 = Vec3.ZERO,
-=======
     /**
      * Twist of the hand in the camera picture (radians, the knuckle line's angle; grows when the hand turns
      * clockwise as you see it), or null. Twisting a fist while holding a window tilts it.
      */
     val roll: Float? = null,
->>>>>>> ff1c79297fa47b990f5bb24d0ca8823fc6505b37
 )
 
 /**

@@ -166,7 +166,6 @@ class GrabTest {
         return t
     }
 
-<<<<<<< HEAD
     @Test fun cornerResizeStartsFromTheHeadWhenTheHeadHasMoved() {
         // Position tracking: the head leaned 25 cm right. The hand points from there at the screen's
         // top-right corner; the resize must anchor at that corner, not 25 cm off it.
@@ -188,7 +187,8 @@ class GrabTest {
         c.update(mapOf(Hand.RIGHT to HandInput(true, HandGesture.FIST, null, out, 0.5f, head)), w, 0.033f, t)
         // From 95% to 120% of the half-size: about 1.26 times as big (it would be off if measured from the origin).
         assertEquals(before.widthM * 1.2f / 0.95f, w.s.size.widthM, before.widthM * 0.03f)
-=======
+    }
+
     @Test fun twistingAHeldFistTiltsTheWindowPastADeadZone() {
         val c = WindowGrabController(noSmoothing())
         val w = Windows(window())
@@ -209,7 +209,6 @@ class GrabTest {
     @Test fun aScreenCanGoAlmostOverhead() {
         val p = GrabMotion.targetPose(ScreenPose(0f, 1.0f, 1.2f), dirYaw(0f), dirYaw(0f, 40f), 0.5f, 0.5f, cfg)
         assertTrue(Math.toDegrees(p.pitch.toDouble()) > 80.0)
->>>>>>> ff1c79297fa47b990f5bb24d0ca8823fc6505b37
     }
 
     @Test fun heldWindowFollowsHandKeepingOffset() {

@@ -649,13 +649,9 @@ class VrScene(
                 h.reach >= cfg.hoverMinReach && !(h.web.isActive)
             val over = if (canHover) h.grabHover.update(nowMs) { dx, dy -> grabTargetAt(offsetRay(ray!!, dx, dy), nowMs) }
                 else { h.grabHover.reset(); null }
-<<<<<<< HEAD
-            inputs[h.hand] = HandInput(h.present, h.gesture, over, ray?.direction, h.reach, ray?.origin ?: headPos)
-=======
-            inputs[h.hand] = HandInput(h.present, h.gesture, over, ray?.direction, h.reach, roll = h.shown?.let { lm ->
+            inputs[h.hand] = HandInput(h.present, h.gesture, over, ray?.direction, h.reach, ray?.origin ?: headPos, roll = h.shown?.let { lm ->
                 kotlin.math.atan2(lm.py(LM.PINKY_MCP) - lm.py(LM.INDEX_MCP), lm.px(LM.PINKY_MCP) - lm.px(LM.INDEX_MCP))
             })
->>>>>>> ff1c79297fa47b990f5bb24d0ca8823fc6505b37
         }
         grabs.update(inputs, windowAccess, dt, nowMs)
         for ((hand, ev) in grabs.events) {
