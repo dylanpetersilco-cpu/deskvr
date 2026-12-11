@@ -163,7 +163,7 @@ class GrabMachine(var config: GestureConfig = GestureConfig()) {
     fun update(present: Boolean, gesture: HandGesture, over: GrabTarget?, handDir: Vec3?, nowMs: Long): GrabEvent? {
         when (phase) {
             GrabPhase.IDLE, GrabPhase.HOVER -> {
-                if (!present) { phase = GrabPhase.IDLE; target = null; lastHover = null; return null }
+                if (!present) { phase = GrabPhase.IDLE; target = null; lastHover = null; otherSinceMs = -1L; return null }
                 if (gesture == HandGesture.OPEN || gesture == HandGesture.NONE) {
                     otherSinceMs = -1L
                     // A relaxed hand (NONE: fingers neither stretched nor curled) hovers too. On Dylan's
@@ -176,6 +176,7 @@ class GrabMachine(var config: GestureConfig = GestureConfig()) {
                 if (gesture == HandGesture.FIST) {
                     val t = lastHover?.takeIf { nowMs - lastHoverMs <= HOVER_MEMORY_MS }
                     lastHover = null
+                    otherSinceMs = -1L // a stale start from an earlier pinch must not cut short the next grace
                     if (t != null && handDir != null) {
                         phase = GrabPhase.GRABBING; target = t; lastHandDir = handDir
                         mode = if (t.part is WindowPart.Corner) GrabMode.RESIZE else GrabMode.MOVE

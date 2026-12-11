@@ -216,7 +216,12 @@ async def serve_connection(ws, service: HandService) -> None:
             except Exception as e:  # noqa: BLE001  a broken picture must not end tracking
                 service.log(f"Hands: frame skipped: {e}")
                 continue
-            await ws.send(json.dumps(result_message(fid, ms, hands)))
+            try:
+                await ws.send(json.dumps(result_message(fid, ms, hands)))
+            except Exception as e:  # noqa: BLE001  phone left while a result was on its way
+                if type(e).__name__ in ("ConnectionClosedError", "ConnectionClosedOK", "ConnectionClosed"):
+                    return
+                raise
 
     rd = asyncio.ensure_future(reader())
     wk = asyncio.ensure_future(worker())
@@ -227,5 +232,13 @@ async def serve_connection(ws, service: HandService) -> None:
             raise
     finally:
         wk.cancel()
+        # Collect the worker's end, so a real error in it is logged here (not lost as "Task exception was
+        # never retrieved") and a cancelled or disconnected worker is quiet.
+        try:
+            await wk
+        except asyncio.CancelledError:
+            pass
+        except Exception as e:  # noqa: BLE001
+            service.log(f"Hands: worker stopped: {e}")
         # Off the event loop: close() waits for a picture still being looked at.
         await loop.run_in_executor(None, model.close)

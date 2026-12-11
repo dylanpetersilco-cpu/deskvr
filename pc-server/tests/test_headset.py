@@ -157,3 +157,42 @@ def test_known_browsers_open_a_new_window_so_existing_tabs_stay_put():
     assert hs.new_window_command(r"C:\x\firefox.exe", "https://a.b/")[1] == "-new-window"
     assert hs.new_window_command(r"C:\x\unknown.exe", "https://a.b/") is None
     assert hs.new_window_command(None, "https://a.b/") is None
+
+
+def test_presses_made_while_the_headset_was_away_are_not_replayed():
+    from deskvr_headset import EventBus
+
+    bus = EventBus()
+    seq = bus.post({"cmd": "left"})
+    # Pretend the headset lost the link and these presses happened long ago.
+    for _ in range(3):
+        bus.post({"cmd": "left"})
+    for _, e in bus._events:
+        e["at"] -= 60
+    latest, new = bus.after(seq)
+    assert latest == seq + 3 and new == []
+    bus.post({"cmd": "right"})
+    latest, new = bus.after(latest)
+    assert [e["cmd"] for e in new] == ["right"]
+
+
+def test_a_chat_app_jumping_to_the_front_is_not_moved_but_the_new_browser_window_is(monkeypatch):
+    monkeypatch.setattr(hs.subprocess, "Popen", lambda *a, **k: None)
+    monkeypatch.setattr(hs.sys, "platform", "linux")
+    monkeypatch.setattr(hs.time, "sleep", lambda s: None)
+
+    class Seq(_FakeWindows):
+        def __init__(self):
+            super().__init__(fg=1, exe="")
+            self.fronts = iter([1, 7, 7, 9])  # before, chat app, chat app, the new browser window
+
+        def foreground_window(self):
+            self.fg = next(self.fronts, 9)
+            return self.fg
+
+        def window_exe(self, hwnd):
+            return {7: "slack.exe", 9: "chrome.exe"}.get(hwnd, "")
+
+    w = Seq()
+    msg = hs.open_on_display("https://www.youtube.com/", {"left": 1920, "top": 0, "width": 1920, "height": 1080}, w, wait_s=5)
+    assert msg == "Opened on the PC" and w.moved == [(9, 1920)]

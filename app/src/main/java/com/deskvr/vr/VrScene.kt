@@ -214,6 +214,8 @@ class VrScene(
 
     @Volatile private var pcInfo: PcInfo? = null
     private var headQ = Quat.IDENTITY
+    /** The hand look to bring back when the PC's ghost-hands shortcut shows hands again. */
+    private var lookBeforeHiding = HandLook.GHOST
     /** Head position (metres from the last recenter); stays zero unless ARCore position tracking runs. */
     private var headPos = Vec3.ZERO
     private val positionFusion = PositionFusion()
@@ -625,7 +627,7 @@ class VrScene(
                 h.reach >= cfg.hoverMinReach && !(h.web.isActive)
             val over = if (canHover) h.grabHover.update(nowMs) { dx, dy -> grabTargetAt(offsetRay(ray!!, dx, dy), nowMs) }
                 else { h.grabHover.reset(); null }
-            inputs[h.hand] = HandInput(h.present, h.gesture, over, ray?.direction, h.reach)
+            inputs[h.hand] = HandInput(h.present, h.gesture, over, ray?.direction, h.reach, ray?.origin ?: headPos)
         }
         grabs.update(inputs, windowAccess, dt, nowMs)
         for ((hand, ev) in grabs.events) {
@@ -917,7 +919,9 @@ class VrScene(
             }
             HeadsetCommand.TOGGLE_GHOST -> {
                 val show = settings.handLook == HandLook.OFF
-                updateSettings(settings.copy(handLook = if (show) HandLook.GHOST else HandLook.OFF), persist = true)
+                // Showing again brings back the look you had (Real, Both...), not always Ghost.
+                if (!show) lookBeforeHiding = settings.handLook
+                updateSettings(settings.copy(handLook = if (show) lookBeforeHiding else HandLook.OFF), persist = true)
                 showMessage(if (show) "Ghost hands shown" else "Ghost hands hidden (hands still work)", nowMs)
             }
             HeadsetCommand.RECENTER -> recenter(nowMs)
@@ -939,20 +943,24 @@ class VrScene(
         }
     }
 
+    /** Each start gets a new number; a poller whose number is no longer current stops (one may still be inside a 20 s poll). */
+    private val eventsGeneration = java.util.concurrent.atomic.AtomicInteger(0)
     @Volatile private var eventsRunning = false
 
     /** Listens for PC keyboard shortcuts while the headset is running (a long poll, so it works over USB too). */
     fun startEventPolling() {
         if (eventsRunning) return
         eventsRunning = true
+        val gen = eventsGeneration.incrementAndGet()
         Thread({
             var seq = -1L
-            while (eventsRunning) {
+            while (eventsRunning && gen == eventsGeneration.get()) {
                 if (!pcApi.configured) { Thread.sleep(3000); continue }
                 try {
                     val (latest, cmds) = pcApi.pollEvents(seq)
                     // latest < seq: the PC app restarted and numbers from 0 again. Starting over from its
                     // number keeps shortcuts working (they used to stop until the headset app restarted).
+                    if (gen != eventsGeneration.get()) break // paused (and maybe resumed) while waiting: the new poller takes over
                     if (seq >= 0 && latest >= seq) cmds.forEach { onHeadsetCommand(it) }
                     seq = latest
                 } catch (e: Exception) {
@@ -963,7 +971,7 @@ class VrScene(
         }, "deskvr-pc-events").apply { isDaemon = true }.start()
     }
 
-    fun stopEventPolling() { eventsRunning = false }
+    fun stopEventPolling() { eventsRunning = false; eventsGeneration.incrementAndGet() }
 
     /** Control port of the PC app (hand tracking and input), as the PC reported it. */
     fun pcControlPort(): Int = pcInfo?.controlPort ?: knownControlPort()
@@ -1811,8 +1819,8 @@ class VrScene(
         if (RenderLayer.GAZE_DOT in plan) {
             GLES30.glDisable(GLES30.GL_DEPTH_TEST)
             val fwd = headQ.forward()
-            val p = gazePoint ?: (fwd * 1.5f)
-            val d = p.length().coerceAtLeast(0.3f)
+            val p = gazePoint ?: (headPos + fwd * 1.5f)
+            val d = (p - headPos).length().coerceAtLeast(0.3f)
             draw.ring(p - fwd * 0.01f, headQ.rotate(Vec3.RIGHT), headQ.rotate(Vec3.UP), 0.006f * d, 0.0018f * d, 1f, GAZE_COLOR)
         }
         // Recenter progress ring around an open palm.

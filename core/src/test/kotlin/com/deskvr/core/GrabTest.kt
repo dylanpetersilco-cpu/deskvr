@@ -165,6 +165,29 @@ class GrabTest {
         return t
     }
 
+    @Test fun cornerResizeStartsFromTheHeadWhenTheHeadHasMoved() {
+        // Position tracking: the head leaned 25 cm right. The hand points from there at the screen's
+        // top-right corner; the resize must anchor at that corner, not 25 cm off it.
+        val c = WindowGrabController(noSmoothing())
+        val w = Windows(window())
+        val head = Vec3(0.25f, 0f, 0f)
+        val r = w.s.rect
+        val corner = r.center + r.right * (r.halfWidth * 0.95f) + r.up * (r.halfHeight * 0.95f)
+        val dir = (corner - head).normalized()
+        var t = 0L
+        c.update(mapOf(Hand.RIGHT to HandInput(true, HandGesture.OPEN, GrabTarget(1, WindowPart.Corner(1)), dir, 0.5f, head)), w, 0.033f, t); t += 33
+        c.update(mapOf(Hand.RIGHT to HandInput(true, HandGesture.FIST, null, dir, 0.5f, head)), w, 0.033f, t); t += 33
+        val before = w.s.size
+        // Holding still at the corner: no size change at all.
+        c.update(mapOf(Hand.RIGHT to HandInput(true, HandGesture.FIST, null, dir, 0.5f, head)), w, 0.033f, t); t += 33
+        assertEquals(before.widthM, w.s.size.widthM, 0.002f)
+        // Moving out past the corner grows it.
+        val out = (r.center + r.right * (r.halfWidth * 1.2f) + r.up * (r.halfHeight * 1.2f) - head).normalized()
+        c.update(mapOf(Hand.RIGHT to HandInput(true, HandGesture.FIST, null, out, 0.5f, head)), w, 0.033f, t)
+        // From 95% to 120% of the half-size: about 1.26 times as big (it would be off if measured from the origin).
+        assertEquals(before.widthM * 1.2f / 0.95f, w.s.size.widthM, before.widthM * 0.03f)
+    }
+
     @Test fun heldWindowFollowsHandKeepingOffset() {
         val c = WindowGrabController(noSmoothing())
         val w = Windows(window())

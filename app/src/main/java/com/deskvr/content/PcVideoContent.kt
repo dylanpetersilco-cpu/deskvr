@@ -116,6 +116,7 @@ class PcVideoContent(
                     val chunk = ByteArray(128 * 1024)
                     var configured = false
                     var needKeyframe = false
+                    var droppedAtNs = 0L
                     val info = MediaCodec.BufferInfo()
                     var frames = 0; var bytes = 0L; var decodeNs = 0L; var tReport = System.nanoTime()
                     while (running && !restartRequested && !paused) {
@@ -138,9 +139,15 @@ class PcVideoContent(
                             val c = codec ?: continue
                             // After a dropped frame every frame up to the next keyframe would decode as
                             // smeared blocks: hold the last good picture until a keyframe instead.
-                            if (needKeyframe && !f.isKeyframe) continue
+                            if (needKeyframe && !f.isKeyframe) {
+                                // The PC sends a keyframe only every 4 s. Rather than freeze that long, reopen the
+                                // stream after 0.5 s: a new stream starts with a keyframe (the last picture stays up).
+                                if (System.nanoTime() - droppedAtNs > 500_000_000L) { restartRequested = true; break }
+                                continue
+                            }
                             val t0 = System.nanoTime()
                             needKeyframe = !queue(c, f.data, f.ptsMicros, f.isKeyframe)
+                            if (needKeyframe) droppedAtNs = System.nanoTime()
                             drain(c, info)
                             decodeNs += System.nanoTime() - t0
                             frames++; bytes += f.data.size

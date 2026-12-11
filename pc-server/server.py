@@ -244,8 +244,11 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/pointer/to":
             # Keyboard-and-mouse mode: you looked at another screen, so the mouse pointer goes there
             # (unless it is already on it) and that display's top window takes the keyboard.
+            if not self.cfg.allow_control:
+                # Moving this PC's mouse is control of the PC: same opt-in as /control.
+                return self._deny(403, "mouse and keyboard control is off on the PC")
             mon = self._monitor(q)
-            if mon is None:
+            if mon is None or int(q["monitor"][0]) in self.cfg.disabled_monitors:
                 return self._deny(404, "no such display")
             moved = headset.pointer_to_display(mon, cursor.cursor_position(), headset.set_pointer)
             if moved:
@@ -259,6 +262,8 @@ class Handler(BaseHTTPRequestHandler):
             target = headset.safe_web_url((q.get("url") or [""])[0])
             if mon is None or target is None:
                 return self._deny(400, "need a display and an http(s) address")
+            if int(q["monitor"][0]) in self.cfg.disabled_monitors:
+                return self._deny(403, "that display isn't shared with the headset")
             return self._json({"message": headset.open_on_display(target, mon, capture_windows)})
         if url.path == "/display/modes":
             return self._display_modes(q)
@@ -809,7 +814,12 @@ def port_free(host: str, port: int) -> bool:
     """True if nothing else is listening on host:port (checked with an exclusive bind)."""
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
-        exclusive_bind(s)
+        # Probe exactly as the real server binds (DeskVrHTTPServer): exclusive on Windows, address reuse
+        # elsewhere, so leftover TIME_WAIT connections from the last run don't count as "busy" there.
+        if os.name == "nt":
+            exclusive_bind(s)
+        else:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         s.bind((host, port))
         return True
     except OSError:

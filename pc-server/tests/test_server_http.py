@@ -237,6 +237,11 @@ def test_open_accepts_only_web_addresses(running, monkeypatch):
     assert e.value.code == 400 and not opened
     r = json.load(urllib.request.urlopen(f"{base}/open?token=tok123&monitor=1&url=https%3A%2F%2Fm.youtube.com%2F"))
     assert r["message"] == "Opened on the PC" and opened == ["https://m.youtube.com/"]
+    # A display unticked in "What the phone can show" is not the headset's to open pages on.
+    server.Handler.cfg.disabled_monitors = [1]
+    with pytest.raises(urllib.error.HTTPError) as e:
+        urllib.request.urlopen(f"{base}/open?token=tok123&monitor=1&url=https%3A%2F%2Fm.youtube.com%2F")
+    assert e.value.code == 403 and len(opened) == 1
 
 
 def test_pointer_follows_gaze_moves_only_when_on_another_display(running, monkeypatch):
@@ -246,6 +251,11 @@ def test_pointer_follows_gaze_moves_only_when_on_another_display(running, monkey
     moved_to = []
     monkeypatch.setattr(server.headset, "set_pointer", lambda x, y: moved_to.append((x, y)))
     monkeypatch.setattr(server.cursor, "cursor_position", lambda: (100, 100))
+    # Moving the PC's mouse is control of the PC: refused until "Allow mouse and keyboard control" is on.
+    with pytest.raises(urllib.error.HTTPError) as e:
+        urllib.request.urlopen(f"{base}/pointer/to?token=tok123&monitor=2")
+    assert e.value.code == 403 and moved_to == []
+    server.Handler.cfg.allow_control = True
     assert json.load(urllib.request.urlopen(f"{base}/pointer/to?token=tok123&monitor=1"))["moved"] is False
     assert json.load(urllib.request.urlopen(f"{base}/pointer/to?token=tok123&monitor=2"))["moved"] is True
     assert moved_to == [(1920 + 960, 540)]
