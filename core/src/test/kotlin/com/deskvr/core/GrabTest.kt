@@ -152,6 +152,7 @@ class GrabTest {
         override fun state(id: Int) = if (id == s.id) s else null
         override fun setPose(id: Int, pose: ScreenPose) { s = s.copy(pose = pose) }
         override fun setSize(id: Int, size: ScreenSize) { s = s.copy(size = size) }
+        override fun setTilt(id: Int, tilt: Float) { s = s.copy(tilt = tilt) }
     }
 
     private fun window() = ScreenState(1, ScreenKind.BROWSER, ScreenPose(0f, 0f, 1.2f), ScreenSize.fromDiagonal(32f, 16f / 9f))
@@ -163,6 +164,28 @@ class GrabTest {
         c.update(mapOf(hand to HandInput(true, HandGesture.OPEN, GrabTarget(1, part), dir, reach)), w, 0.033f, t); t += 33
         c.update(mapOf(hand to HandInput(true, HandGesture.FIST, null, dir, reach)), w, 0.033f, t); t += 33
         return t
+    }
+
+    @Test fun twistingAHeldFistTiltsTheWindowPastADeadZone() {
+        val c = WindowGrabController(noSmoothing())
+        val w = Windows(window())
+        val d = dirYaw(0f)
+        var t = 0L
+        fun step(g: HandGesture, rollDeg: Float, over: GrabTarget? = null) {
+            c.update(mapOf(Hand.RIGHT to HandInput(true, g, over, d, 0.5f, roll = Math.toRadians(rollDeg.toDouble()).toFloat())), w, 0.033f, t); t += 33
+        }
+        step(HandGesture.OPEN, 0f, body); step(HandGesture.FIST, 0f)
+        step(HandGesture.FIST, 8f)   // inside the dead zone: an ordinary move never tilts
+        assertEquals(0f, w.s.tilt, 1e-4f)
+        step(HandGesture.FIST, 47f)  // 35 degrees past the dead zone
+        assertEquals(35f * WindowGrabController.TILT_GAIN, Math.toDegrees(w.s.tilt.toDouble()).toFloat(), 0.5f)
+        step(HandGesture.FIST, -120f) // far the other way: stops at flat
+        assertEquals(-90f, Math.toDegrees(w.s.tilt.toDouble()).toFloat(), 0.5f)
+    }
+
+    @Test fun aScreenCanGoAlmostOverhead() {
+        val p = GrabMotion.targetPose(ScreenPose(0f, 1.0f, 1.2f), dirYaw(0f), dirYaw(0f, 40f), 0.5f, 0.5f, cfg)
+        assertTrue(Math.toDegrees(p.pitch.toDouble()) > 80.0)
     }
 
     @Test fun heldWindowFollowsHandKeepingOffset() {

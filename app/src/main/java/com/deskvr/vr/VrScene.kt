@@ -15,6 +15,7 @@ import com.deskvr.camera.ArCoreCamera
 import com.deskvr.camera.CameraDescription
 import com.deskvr.camera.Passthrough
 import com.deskvr.core.config.DeskVrSettings
+import com.deskvr.core.hand.LM
 import com.deskvr.core.hand.Hand
 import com.deskvr.core.hand.HandProjector
 import com.deskvr.core.hand.HandGesture
@@ -616,6 +617,10 @@ class VrScene(
         override fun setSize(id: Int, size: ScreenSize) {
             screens.firstOrNull { it.id == id }?.let { it.state = it.state.copy(size = size); layoutDirty = true }
         }
+        override fun setTilt(id: Int, tilt: Float) {
+            // A tilted screen is drawn flat (a curve only bends around you when upright).
+            screens.firstOrNull { it.id == id }?.let { it.state = it.state.copy(tilt = tilt); layoutDirty = true }
+        }
     }
 
     /** Window grabbing for both hands (fist = move, fist on a corner = resize, two fists = scale). */
@@ -628,7 +633,9 @@ class VrScene(
                 h.reach >= cfg.hoverMinReach && !(h.web.isActive)
             val over = if (canHover) h.grabHover.update(nowMs) { dx, dy -> grabTargetAt(offsetRay(ray!!, dx, dy), nowMs) }
                 else { h.grabHover.reset(); null }
-            inputs[h.hand] = HandInput(h.present, h.gesture, over, ray?.direction, h.reach)
+            inputs[h.hand] = HandInput(h.present, h.gesture, over, ray?.direction, h.reach, roll = h.shown?.let { lm ->
+                kotlin.math.atan2(lm.py(LM.PINKY_MCP) - lm.py(LM.INDEX_MCP), lm.px(LM.PINKY_MCP) - lm.px(LM.INDEX_MCP))
+            })
         }
         grabs.update(inputs, windowAccess, dt, nowMs)
         for ((hand, ev) in grabs.events) {
@@ -1691,6 +1698,18 @@ class VrScene(
         // Overlay layer (no depth test): toasts and HUD.
         toasts.compose(ctx, headYaw, headPitch, dt)
         hud.compose(ctx, headYaw, headPitch, dt)
+        // Hand cursors (always on while hands are in use): you always see exactly where a pinch will click.
+        if (settings.handsActive && settings.handLook != HandLook.OFF) {
+            HandsGlass.composeCursors(ctx, hands.values.mapNotNull { h ->
+                if (!h.present || h.gesture == HandGesture.FIST || grabs.held(h.hand) != null) return@mapNotNull null
+                val r = h.touchRay ?: return@mapNotNull null
+                val hit = findHit(h, r, nowMs) ?: return@mapNotNull null
+                val closeness = if (h.gesture == HandGesture.PINCH) 1f
+                    else (1f - (((h.shape?.pinchRatio ?: 1f) - 0.15f) / 0.6f).coerceIn(0f, 1f))
+                // A hair in front of the surface, toward you.
+                hit.point - r.direction * 0.004f to closeness
+            })
+        }
         if (RenderLayer.DEBUG_POINTER in plan) {
             HandsGlass.composeDebugAim(ctx, hands.values.mapNotNull { h ->
                 val r = h.touchRay ?: return@mapNotNull null
@@ -1799,18 +1818,23 @@ class VrScene(
         // Hands are drawn AFTER the screens, so your hand is always in front of a screen (Dylan, 10 Dec: "my
         // hand should always be in front of the monitors"). The ghost hand is see-through, so the screen's
         // picture still shows through it; nothing cuts a hole in the screen.
-        // Glass UI: world layer depth-tested without depth writes, overlay always on top.
+        // Glass UI world layer (menu, panels, window bars): depth-tested without depth writes.
         if (g != null) {
             GLES30.glDepthMask(false)
             g.drawBatch(draw.viewProj, rot, 0, worldEnd)
-            GLES30.glDisable(GLES30.GL_DEPTH_TEST)
+            GLES30.glDepthMask(true)
+        }
+        // Your hand over the screens AND the menu and panels (10 Dec recording: the app menu was drawn over
+        // his hand). No depth test, so nothing can hide it. Hands in front is a hard rule (Dylan: without it
+        // he can't see where he is clicking).
+        GLES30.glDisable(GLES30.GL_DEPTH_TEST)
+        drawRealHands()
+        // Overlay (hand cursors, toasts, HUD) on top of everything, hands included.
+        if (g != null) {
+            GLES30.glDepthMask(false)
             g.drawBatch(draw.viewProj, rot, worldEnd, g.batch.vertexCount)
             GLES30.glDepthMask(true)
         }
-        // Your hand last of all, over the screens AND the menu and panels (10 Dec recording: the app menu was
-        // drawn over his hand). No depth test, so nothing can hide it.
-        GLES30.glDisable(GLES30.GL_DEPTH_TEST)
-        drawRealHands()
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
         // Keyboard-and-mouse mode: a small ring where you look ("select" acts there).
         if (RenderLayer.GAZE_DOT in plan) {

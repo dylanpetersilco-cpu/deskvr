@@ -23,11 +23,13 @@ data class ScreenPose(val yaw: Float, val pitch: Float, val distance: Float) {
     val right: Vec3 get() = Vec3(cos(yaw), 0f, -sin(yaw))
     val up: Vec3 get() = Vec3.UP
 
-    fun clamped() = copy(pitch = pitch.coerceIn(-1.2f, 1.2f), distance = distance.coerceIn(MIN_DISTANCE, MAX_DISTANCE))
+    fun clamped() = copy(pitch = pitch.coerceIn(-MAX_PITCH, MAX_PITCH), distance = distance.coerceIn(MIN_DISTANCE, MAX_DISTANCE))
 
     companion object {
         const val MIN_DISTANCE = 0.5f
         const val MAX_DISTANCE = 4.0f
+        /** Highest / lowest a screen goes: 85 degrees, so one can sit on the ceiling or the floor (Dylan, 10 Dec). */
+        const val MAX_PITCH = 1.48f
 
         fun fromPoint(p: Vec3): ScreenPose {
             val d = p.length()

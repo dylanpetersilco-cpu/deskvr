@@ -323,6 +323,15 @@ The brief changed: the Windows PC is the computer, the phone is the display clie
     cancelled, losing the click). A hand that blurs out for a moment while closing into a fist keeps
     its hover memory, so the fist still grabs. Not yet confirmed on his phone.
 
+96. **Hand cursor, twist to tilt, screens overhead (Dylan, 10 Dec: "it should be like the MetaQuest").**
+    Like a headset's hand tracking, a cursor ring now shows on the surface where a pinch will click, shrinking
+    into a dot as the fingers close; it is drawn over everything, the hand included. Hands are drawn after
+    the screens and the menu (hands in front is a hard rule: without it he can't see where he clicks).
+    Twisting a held fist like a knob tilts the window (clockwise: top away; anticlockwise: top toward you),
+    after a 12 degree dead zone so ordinary moves never tilt, up to flat either way. Screens can now be moved
+    up to 85 degrees above or below you (was 69), so one can lie flat on the ceiling. Not yet confirmed on
+    his phone.
+
 ## Things deliberately left out
 
 39. **Position tracking (6DoF) is off by default**: seated, rotation only, unless turned on in Settings (see 78).

@@ -55,7 +55,7 @@ object GrabMotion {
         val dPitch = pitch(handDir) - pitch(startHandDir)
         val ratio = (cfg.windowFarM / cfg.windowNearM).coerceAtLeast(1.01f)
         val dist = start.distance * exp(ln(ratio) * (reach - startReach))
-        return ScreenPose(start.yaw + dYaw, (start.pitch + dPitch).coerceIn(-1.2f, 1.2f), dist.coerceIn(cfg.windowNearM, cfg.windowFarM))
+        return ScreenPose(start.yaw + dYaw, (start.pitch + dPitch).coerceIn(-ScreenPose.MAX_PITCH, ScreenPose.MAX_PITCH), dist.coerceIn(cfg.windowNearM, cfg.windowFarM))
     }
 
     /** Two-fist scale: ratio of the angle between the hands now vs. at grab start. */

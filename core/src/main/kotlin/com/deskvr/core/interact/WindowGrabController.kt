@@ -15,6 +15,8 @@ interface WindowAccess {
     fun state(id: Int): ScreenState?
     fun setPose(id: Int, pose: ScreenPose)
     fun setSize(id: Int, size: ScreenSize)
+    /** Lean of the panel about its horizontal axis (radians, positive = top away from you). */
+    fun setTilt(id: Int, tilt: Float) {}
 }
 
 /** Everything the grab logic needs from one hand for one frame. */
@@ -27,6 +29,11 @@ data class HandInput(
     val handDir: Vec3?,
     /** 0..1 smoothed reach. */
     val reach: Float,
+    /**
+     * Twist of the hand in the camera picture (radians, the knuckle line's angle; grows when the hand turns
+     * clockwise as you see it), or null. Twisting a fist while holding a window tilts it.
+     */
+    val roll: Float? = null,
 )
 
 /**
@@ -40,6 +47,8 @@ class WindowGrabController(config: GestureConfig = GestureConfig()) {
 
     val machines = mapOf(Hand.LEFT to GrabMachine(config), Hand.RIGHT to GrabMachine(config))
     private val filters = mapOf(Hand.LEFT to GrabFilter(config), Hand.RIGHT to GrabFilter(config))
+    private val rollStart = HashMap<Hand, Float>()
+    private val tiltStart = HashMap<Hand, Float>()
     private var scaleStartA: Vec3? = null
     private var scaleStartB: Vec3? = null
 
@@ -78,6 +87,19 @@ class WindowGrabController(config: GestureConfig = GestureConfig()) {
                     val start = m.startPose ?: continue
                     val t = GrabMotion.targetPose(start, m.startHandDir, m.lastHandDir, m.startReach, inp.reach, config)
                     windows.setPose(id, filters.getValue(h).filter(t, dtSec))
+                    // Twist the fist like a knob to tilt the window: clockwise leans its top away from you,
+                    // anticlockwise toward you (flat overhead for a ceiling screen). A small dead zone keeps
+                    // ordinary moves from tilting anything.
+                    val roll = inp.roll
+                    val r0 = rollStart[h]
+                    if (roll != null && r0 == null) { rollStart[h] = roll; tiltStart[h] = s.tilt }
+                    else if (roll != null && r0 != null) {
+                        val d = wrap(roll - r0)
+                        val dz = Math.toRadians(TILT_DEAD_ZONE_DEG.toDouble()).toFloat()
+                        val eff = if (kotlin.math.abs(d) <= dz) 0f else (d - kotlin.math.sign(d) * dz) * TILT_GAIN
+                        val tilt = ((tiltStart[h] ?: 0f) + eff).coerceIn(-MAX_TILT, MAX_TILT)
+                        if (eff != 0f && kotlin.math.abs(tilt - s.tilt) > 1e-3f) windows.setTilt(id, tilt)
+                    }
                 }
                 GrabMode.RESIZE -> {
                     val ray = Ray(Vec3.ZERO, m.lastHandDir)
@@ -105,6 +127,7 @@ class WindowGrabController(config: GestureConfig = GestureConfig()) {
         val inp = inputs[h] ?: return
         val dir = inp.handDir ?: m.lastHandDir
         m.anchor(s.pose, s.size, dir, inp.reach)
+        if (inp.roll != null) { rollStart[h] = inp.roll; tiltStart[h] = s.tilt } else { rollStart.remove(h); tiltStart.remove(h) }
         filters.getValue(h).reset(s.pose)
         resizeAnchors.remove(h)
         if (m.mode == GrabMode.RESIZE) ScreenManipulator.resizeAnchor(s, Ray(Vec3.ZERO, dir))?.let { resizeAnchors[h] = it }
@@ -126,7 +149,7 @@ class WindowGrabController(config: GestureConfig = GestureConfig()) {
                 }
             }
             is GrabEvent.Ended -> {
-                resizeAnchors.remove(h)
+                resizeAnchors.remove(h); rollStart.remove(h); tiltStart.remove(h)
                 val other = machine(h.other())
                 if (other.isHolding && other.mode == GrabMode.SCALE) {
                     // Back to a one-hand move with the remaining hand, re-anchored where it is.
@@ -140,5 +163,22 @@ class WindowGrabController(config: GestureConfig = GestureConfig()) {
 
     fun cancelAll() {
         for (h in Hand.entries) machine(h).cancel()?.let { events += h to it }
+    }
+
+    private fun wrap(a: Float): Float {
+        var x = a
+        val pi = Math.PI.toFloat()
+        while (x > pi) x -= 2f * pi
+        while (x < -pi) x += 2f * pi
+        return x
+    }
+
+    companion object {
+        /** Twist (degrees) ignored before a held window starts to tilt. */
+        const val TILT_DEAD_ZONE_DEG = 12f
+        /** Window tilt per radian of twist past the dead zone. */
+        const val TILT_GAIN = 1.3f
+        /** Up to flat (90 degrees) either way. */
+        const val MAX_TILT = (Math.PI / 2).toFloat()
     }
 }
