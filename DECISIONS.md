@@ -302,6 +302,15 @@ The brief changed: the Windows PC is the computer, the phone is the display clie
     row to end), because his fists came through as FIST, OPEN, FIST. The log now records grab start/end and,
     every 5 s, hand results per second and the share with a hand. Not yet confirmed on his phone.
 
+94. **Your real hand in front of the screens; PC hand tracking only when it is faster (10 Dec, 673fe07 test).**
+    Hands were drawn after the screens with depth testing off, but only as a pale 30% ghost: against a white
+    web page it all but vanished, and the camera picture of the real hand sat behind the screen, so the hand
+    still looked behind the monitor. Now, with a camera picture, the real hand is drawn over the screens at
+    85% plus a light outline (the ghost shape alone is kept for passthrough off). The 673fe07 log showed grabs
+    starting but all ending "LOST": tracking had moved to the busy laptop (100 ms to 5 s an answer) while the
+    phone managed 30 a second at ~33 ms. A PC slower than 90 ms an answer is now skipped for a minute, and a
+    held window waits 600 ms (was 300) for a lost hand to come back. Not yet confirmed on his phone.
+
 ## Things deliberately left out
 
 39. **Position tracking (6DoF) is off by default**: seated, rotation only, unless turned on in Settings (see 78).

@@ -1851,14 +1851,26 @@ class VrScene(
     /** Hands (ghost or camera cut-out), drawn over your room but under every virtual screen and panel. */
     private fun drawRealHands() {
         if (RenderLayer.GHOST_HANDS in plan && !debugMask) {
-            // Ghost hands need only the hand's shape, not the camera picture (they show with passthrough off too).
             val geom = passGeometry()
             for (h in hands.values) {
                 val m = h.mask ?: continue
-                // A held window makes the hand a little more solid, so you can tell it is holding.
-                val fill = if (grabs.held(h.hand) != null) (settings.ghostHandOpacity + 0.15f).coerceAtMost(1f) else settings.ghostHandOpacity
-                draw.handMask(m, geom, passthrough.uprightAspect, passthrough.oesTexture, passthrough.texMatrix, 1f, headLockedVP,
-                    ghostFill = fill)
+                val holding = grabs.held(h.hand) != null
+                if (passthrough.hasFrame) {
+                    // Your REAL hand from the camera, drawn over the screens (Dylan, 10 Dec: "I need it to be in
+                    // the front"). The pale 30% ghost alone vanished against a white web page, and the camera
+                    // picture of the hand was behind the screen, so the hand looked behind the monitor.
+                    // 85% solid: clearly in front, the screen still faintly shows through.
+                    draw.handMask(m, geom, passthrough.uprightAspect, passthrough.oesTexture, passthrough.texMatrix,
+                        REAL_HAND_IN_FRONT_ALPHA, headLockedVP)
+                    // A light outline on top so the hand's edge reads against any picture; brighter while holding.
+                    draw.handMask(m, geom, passthrough.uprightAspect, passthrough.oesTexture, passthrough.texMatrix,
+                        if (holding) 0.9f else 0.6f, headLockedVP, ghostFill = 0f)
+                } else {
+                    // No camera picture (passthrough off): the ghost shape only. A held window makes it more solid.
+                    val fill = if (holding) (settings.ghostHandOpacity + 0.15f).coerceAtMost(1f) else settings.ghostHandOpacity
+                    draw.handMask(m, geom, passthrough.uprightAspect, passthrough.oesTexture, passthrough.texMatrix, 1f, headLockedVP,
+                        ghostFill = fill)
+                }
             }
             return
         }
@@ -1882,6 +1894,8 @@ class VrScene(
         private val LOADING_COLOR = Draw.rgba(0x1C2230FFL)
         private val LETTERBOX_COLOR = Draw.rgba(0x050608FFL)
         private const val HAND_LOST_MS = 200L
+        /** Opacity of the camera picture of your hand drawn in front of the screens. */
+        private const val REAL_HAND_IN_FRONT_ALPHA = 0.85f
         private val DEBUG_MASK_TINT = floatArrayOf(0.2f, 0.9f, 0.5f, 0.35f)
         private val DEBUG_GRAB_TINT = floatArrayOf(0.4f, 0.6f, 1f, 0.45f)
     }

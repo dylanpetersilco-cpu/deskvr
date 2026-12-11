@@ -68,6 +68,11 @@ class HandTracker(private val context: Context) : ImageAnalysis.Analyzer {
     @Volatile var source = "none"
         private set
     private var nextRemoteId = 1L
+    /** PC answer time (ms, smoothed) and how many answers it is based on. */
+    @Volatile private var remoteLatencyMs = 0f
+    @Volatile private var remoteAnswers = 0
+    /** Until then the phone's own model is used because the PC was slower (see [submit]). */
+    @Volatile private var remoteSlowUntilMs = 0L
 
     private var landmarker: HandLandmarker? = null
     private var localTried = false
@@ -156,7 +161,11 @@ class HandTracker(private val context: Context) : ImageAnalysis.Analyzer {
             rem?.ensureConnected()
             // Still connecting to the PC (first few seconds): wait rather than load the phone's model for nothing.
             if (rem != null && rem.waiting(nowMs)) return
-            val useRemote = rem != null && rem.usable(nowMs)
+            // The PC only helps when it is actually faster. On 10 Dec his busy laptop took 100 ms to 5 s an
+            // answer (the phone: ~33 ms at 30 a second), so hands dropped out and every grab ended "LOST".
+            // A slow PC is skipped for a minute, then tried again.
+            val pcSlow = nowMs < remoteSlowUntilMs
+            val useRemote = rem != null && !pcSlow && rem.usable(nowMs)
             val lm = if (useRemote) null else ensureLocal()
             if (!useRemote && lm == null) return
             lastSubmitMs = nowMs
@@ -209,8 +218,17 @@ class HandTracker(private val context: Context) : ImageAnalysis.Analyzer {
 
     private fun onRemoteResult(id: Long, @Suppress("UNUSED_PARAMETER") pcMs: Long, dets: List<RemoteHands.Det>) {
         val meta = pending.remove(id) ?: return
+        val now = SystemClock.uptimeMillis()
+        val latency = now - meta.submitMs
+        remoteLatencyMs = if (remoteAnswers == 0) latency.toFloat() else remoteLatencyMs + (latency - remoteLatencyMs) * 0.15f
+        remoteAnswers++
+        if (remoteAnswers >= 10 && remoteLatencyMs > PC_TOO_SLOW_MS && localTried.not().or(landmarker != null)) {
+            Log.i(TAG, "PC hand tracking too slow (%.0f ms an answer): using the phone's own model for a minute".format(remoteLatencyMs))
+            remoteSlowUntilMs = now + PC_RETRY_AFTER_MS
+            remoteAnswers = 0
+        }
         source = "PC"
-        deliver(meta, dets, SystemClock.uptimeMillis() - meta.submitMs)
+        deliver(meta, dets, latency)
     }
 
     /** Same path for the phone's own model and the PC's: rotate upright, keep hand identity, smooth, publish. */
@@ -254,5 +272,10 @@ class HandTracker(private val context: Context) : ImageAnalysis.Analyzer {
         if (now - resultWindowStart >= 1000) { resultFps = resultCount * 1000f / (now - resultWindowStart); resultCount = 0; resultWindowStart = now }
     }
 
-    companion object { private const val TAG = "DeskVR-Hands" }
+    companion object {
+        private const val TAG = "DeskVR-Hands"
+        /** Slower than this (smoothed) and the phone's own model (~33 ms on an S23) is better. */
+        private const val PC_TOO_SLOW_MS = 90f
+        private const val PC_RETRY_AFTER_MS = 60_000L
+    }
 }
