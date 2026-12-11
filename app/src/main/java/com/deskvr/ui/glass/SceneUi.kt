@@ -234,10 +234,13 @@ object HandsGlass {
         for ((p, closeness) in cursors) {
             val m = UiMetrics.metersPerDp(p.length().coerceAtLeast(0.2f), 1f)
             val c = closeness.coerceIn(0f, 1f)
-            val r = 11f - 5f * c
-            val f = billboard(p, 32f, 32f, m)
-            val fill = if (c > 0.95f) 0xFFFFFFFFL else 0x66FFFFFFL
-            b.circle(f, 16f, 16f, r, fill, 0xFF101418L, 1.5f)
+            // Big and high-contrast enough to find at a glance on any picture: a white ring with a dark edge
+            // that closes into a solid dot as you pinch.
+            val r = 16f - 7f * c
+            val f = billboard(p, 44f, 44f, m)
+            val fill = if (c > 0.95f) 0xFFFFFFFFL else 0x8CFFFFFFL
+            b.circle(f, 22f, 22f, r + 2f, 0x00000000L, 0xCC000000L, 2f)
+            b.circle(f, 22f, 22f, r, fill, 0xFFFFFFFFL, 2.5f)
         }
     }
 

@@ -500,7 +500,7 @@ class VrScene(
         val look = settings.handLook
         val aspect = passthrough.uprightAspect
         for (h in hands.values) {
-            if (!h.present) { h.touchRay = null; h.palmRay = null; h.mask = null; h.world = null; h.shown = null; continue }
+            if (!h.present) { h.touchRay = null; h.palmRay = null; h.mask = null; h.frontMask = null; h.world = null; h.shown = null; continue }
             val shown = h.predictedAt(shownMs) ?: continue
             h.shown = shown
             val aim = h.predictedAt(shownMs + settings.gestures.predictionMs.toLong()) ?: shown
@@ -517,6 +517,11 @@ class VrScene(
                     HandMaskBuilder.build(shown, aspect, HandMaskBuilder.GHOST_SIZE * settings.handMaskSize, HandMaskBuilder.GHOST_SOFTNESS)
                 else -> null
             }
+            // The camera picture of the hand drawn over the screens uses a roomier shape than the outline:
+            // the hand result is a few frames older than the picture, so a tight shape cut fingertips and edges
+            // off a moving hand and let the screen show through them (Dylan: "works kind of, but not really well").
+            // A thin band of real room around the hand is far better than a chopped hand.
+            h.frontMask = if (h.mask != null) HandMaskBuilder.build(shown, aspect, FRONT_MASK_SIZE * settings.handMaskSize, 0.35f) else null
         }
     }
 
@@ -1929,7 +1934,7 @@ class VrScene(
                     // the front"). The pale 30% ghost alone vanished against a white web page, and the camera
                     // picture of the hand was behind the screen, so the hand looked behind the monitor.
                     // 85% solid: clearly in front, the screen still faintly shows through.
-                    draw.handMask(m, geom, passthrough.uprightAspect, passthrough.oesTexture, passthrough.texMatrix,
+                    draw.handMask(h.frontMask ?: m, geom, passthrough.uprightAspect, passthrough.oesTexture, passthrough.texMatrix,
                         REAL_HAND_IN_FRONT_ALPHA, headLockedVP)
                     // A light outline on top so the hand's edge reads against any picture; brighter while holding.
                     draw.handMask(m, geom, passthrough.uprightAspect, passthrough.oesTexture, passthrough.texMatrix,
@@ -1950,7 +1955,7 @@ class VrScene(
         for (h in hands.values) {
             val m = h.mask ?: continue
             val tintCol = if (debugMask) (if (grabs.held(h.hand) != null) DEBUG_GRAB_TINT else DEBUG_MASK_TINT) else null
-            draw.handMask(m, geom, passthrough.uprightAspect, passthrough.oesTexture, passthrough.texMatrix, 1f, headLockedVP, tintCol)
+            draw.handMask(if (debugMask) m else (h.frontMask ?: m), geom, passthrough.uprightAspect, passthrough.oesTexture, passthrough.texMatrix, 1f, headLockedVP, tintCol)
             // The same light outline as ghost hands, so the hand reads as in front of a screen.
             if (!debugMask) draw.handMask(m, geom, passthrough.uprightAspect, passthrough.oesTexture, passthrough.texMatrix, 1f, headLockedVP, ghostFill = 0f)
         }
@@ -1968,7 +1973,9 @@ class VrScene(
         /** A pinch that turns into a fist sooner than this was a fist forming, not a click. */
         private const val FIST_FORMING_MS = 150L
         /** Opacity of the camera picture of your hand drawn in front of the screens. */
-        private const val REAL_HAND_IN_FRONT_ALPHA = 0.85f
+        private const val REAL_HAND_IN_FRONT_ALPHA = 1f
+        /** Size of the shape that carries the camera hand over the screens (1 = snug around the fingers). */
+        private const val FRONT_MASK_SIZE = 1.45f
         private val DEBUG_MASK_TINT = floatArrayOf(0.2f, 0.9f, 0.5f, 0.35f)
         private val DEBUG_GRAB_TINT = floatArrayOf(0.4f, 0.6f, 1f, 0.45f)
     }

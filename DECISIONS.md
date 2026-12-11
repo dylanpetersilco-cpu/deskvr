@@ -355,6 +355,14 @@ The brief changed: the Windows PC is the computer, the phone is the display clie
     sensor's slow drift. Not yet confirmed on his phone. ARCore also lost tracking 54 times in his last test
     (few features); the position is held during those, so the screens pause rather than slide.
 
+100. **Hand in front, made solid (Dylan's top priority, 10 Dec).** His ff1c792 screenshot showed the hand
+    over the YouTube window as a pale, see-through shape with soft edges, and he said it "works kind of, but
+    not really well". The camera hand is now fully opaque over the screens, carried by a roomier shape (1.45x)
+    than the outline: the hand result is a few frames older than the picture, so a snug shape cut fingertips
+    and edges off a moving hand and let the screen show through. A thin band of real room around the hand is
+    better than a chopped hand. The click cursor is bigger and high-contrast (white ring, dark edge, solid dot
+    when pinched). Not yet confirmed on his phone.
+
 ## Things deliberately left out
 
 39. **Position tracking (6DoF) is off by default**: seated, rotation only, unless turned on in Settings (see 78).

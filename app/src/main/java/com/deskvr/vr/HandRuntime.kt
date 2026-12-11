@@ -96,6 +96,8 @@ class HandRuntime(val hand: Hand, cfg: GestureConfig) {
     /** Uncalibrated pinch point in the image (for the reach calibration). */
     var rawPinch: Pair<Float, Float>? = null
     var mask: HandMaskShape? = null
+    /** Roomier shape that carries the camera picture of the hand over the screens. */
+    var frontMask: HandMaskShape? = null
 
     var hoverTarget: Target? = null
     var touching: Touching? = null
@@ -124,7 +126,7 @@ class HandRuntime(val hand: Hand, cfg: GestureConfig) {
     }
 
     fun clearTracking() {
-        landmarks = null; shown = null; world = null; touchRay = null; palmRay = null; mask = null
+        landmarks = null; shown = null; world = null; touchRay = null; palmRay = null; mask = null; frontMask = null
         hoverTarget = null; shape = null
         predictor.reset(); depth.reset(); classifier.reset(); hover.reset(); grabHover.reset()
         gesture = HandGesture.NONE; wasPinching = false; reach = 0f
