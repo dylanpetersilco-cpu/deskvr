@@ -166,6 +166,34 @@ class GrabTest {
         return t
     }
 
+    @Test fun aGrabLastsUntilTheHandOpens() {
+        val m = GrabMachine(cfg)
+        m.update(true, HandGesture.OPEN, body, dirYaw(0f), 0)
+        assertTrue(m.update(true, HandGesture.FIST, null, dirYaw(0f), 33) is GrabEvent.Started)
+        // A moving fist read as relaxed or pinch for a moment: still held, and the window still follows.
+        assertNull(m.update(true, HandGesture.NONE, null, dirYaw(5f), 100))
+        assertNull(m.update(true, HandGesture.PINCH, null, dirYaw(8f), 250))
+        assertEquals(GrabPhase.GRABBING, m.phase)
+        assertEquals(dirYaw(8f).x, m.lastHandDir.x, 1e-4f)
+        // Out of the camera for over a second, back as anything but open: still held.
+        assertNull(m.update(false, HandGesture.NONE, null, null, 300))
+        assertNull(m.update(false, HandGesture.NONE, null, null, 1500))
+        assertNull(m.update(true, HandGesture.NONE, null, dirYaw(8f), 1600))
+        assertTrue(m.isHolding)
+        // Opening the hand lets go at once.
+        val ev = m.update(true, HandGesture.OPEN, null, dirYaw(8f), 1700)
+        assertTrue(ev is GrabEvent.Ended && ev.reason == GrabEvent.EndReason.OPENED)
+    }
+
+    @Test fun aHandThatStaysRelaxedLetsGo() {
+        val m = GrabMachine(cfg)
+        m.update(true, HandGesture.OPEN, body, dirYaw(0f), 0)
+        m.update(true, HandGesture.FIST, null, dirYaw(0f), 33)
+        assertNull(m.update(true, HandGesture.NONE, null, dirYaw(0f), 100))
+        val ev = m.update(true, HandGesture.NONE, null, dirYaw(0f), 100 + GrabMachine.RELAX_RELEASE_MS)
+        assertTrue(ev is GrabEvent.Ended)
+    }
+
     @Test fun twistingAHeldFistTiltsTheWindowPastADeadZone() {
         val c = WindowGrabController(noSmoothing())
         val w = Windows(window())
@@ -175,12 +203,21 @@ class GrabTest {
             c.update(mapOf(Hand.RIGHT to HandInput(true, g, over, d, 0.5f, roll = Math.toRadians(rollDeg.toDouble()).toFloat())), w, 0.033f, t); t += 33
         }
         step(HandGesture.OPEN, 0f, body); step(HandGesture.FIST, 0f)
-        step(HandGesture.FIST, 8f)   // inside the dead zone: an ordinary move never tilts
+        step(HandGesture.FIST, 6f)   // inside the dead zone: an ordinary move never tilts
         assertEquals(0f, w.s.tilt, 1e-4f)
-        step(HandGesture.FIST, 47f)  // 35 degrees past the dead zone
-        assertEquals(35f * WindowGrabController.TILT_GAIN, Math.toDegrees(w.s.tilt.toDouble()).toFloat(), 0.5f)
+        step(HandGesture.FIST, 40f)
+        assertEquals((40f - WindowGrabController.TILT_DEAD_ZONE_DEG) * WindowGrabController.TILT_GAIN, Math.toDegrees(w.s.tilt.toDouble()).toFloat(), 0.5f)
         step(HandGesture.FIST, -120f) // far the other way: stops at flat
         assertEquals(-90f, Math.toDegrees(w.s.tilt.toDouble()).toFloat(), 0.5f)
+    }
+
+    @Test fun aWindowMovedOverheadLiesFlatFacingYou() {
+        val c = WindowGrabController(noSmoothing())
+        val w = Windows(window())
+        var t = grabWith(c, w, Hand.RIGHT, dirYaw(0f), 0.5f, 0)
+        for (p in listOf(15f, 30f, 45f)) { c.update(mapOf(Hand.RIGHT to HandInput(true, HandGesture.FIST, null, dirYaw(0f, p), 0.5f)), w, 0.033f, t); t += 33 }
+        assertEquals(45f, Math.toDegrees(w.s.pose.pitch.toDouble()).toFloat(), 1f)
+        assertEquals(-45f, Math.toDegrees(w.s.tilt.toDouble()).toFloat(), 1f) // leans to face you
     }
 
     @Test fun aScreenCanGoAlmostOverhead() {

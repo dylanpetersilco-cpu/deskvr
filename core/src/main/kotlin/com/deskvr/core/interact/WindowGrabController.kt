@@ -86,20 +86,23 @@ class WindowGrabController(config: GestureConfig = GestureConfig()) {
                 GrabMode.MOVE -> {
                     val start = m.startPose ?: continue
                     val t = GrabMotion.targetPose(start, m.startHandDir, m.lastHandDir, m.startReach, inp.reach, config)
-                    windows.setPose(id, filters.getValue(h).filter(t, dtSec))
-                    // Twist the fist like a knob to tilt the window: clockwise leans its top away from you,
-                    // anticlockwise toward you (flat overhead for a ceiling screen). A small dead zone keeps
-                    // ordinary moves from tilting anything.
+                    val pose = filters.getValue(h).filter(t, dtSec)
+                    windows.setPose(id, pose)
+                    // Like a headset, a moved window turns to face you: move it overhead and it lies flat on the
+                    // ceiling, 45 degrees up and it leans 45 degrees. Twisting the fist like a knob adds a lean
+                    // of your own on top (clockwise: top away; anticlockwise: top toward you), after a small dead
+                    // zone so ordinary moves don't add any.
+                    var twist = 0f
                     val roll = inp.roll
                     val r0 = rollStart[h]
-                    if (roll != null && r0 == null) { rollStart[h] = roll; tiltStart[h] = s.tilt }
+                    if (roll != null && r0 == null) rollStart[h] = roll
                     else if (roll != null && r0 != null) {
                         val d = wrap(roll - r0)
                         val dz = Math.toRadians(TILT_DEAD_ZONE_DEG.toDouble()).toFloat()
-                        val eff = if (kotlin.math.abs(d) <= dz) 0f else (d - kotlin.math.sign(d) * dz) * TILT_GAIN
-                        val tilt = ((tiltStart[h] ?: 0f) + eff).coerceIn(-MAX_TILT, MAX_TILT)
-                        if (eff != 0f && kotlin.math.abs(tilt - s.tilt) > 1e-3f) windows.setTilt(id, tilt)
+                        twist = if (kotlin.math.abs(d) <= dz) 0f else (d - kotlin.math.sign(d) * dz) * TILT_GAIN
                     }
+                    val tilt = (-pose.pitch + (tiltStart[h] ?: 0f) + twist).coerceIn(-MAX_TILT, MAX_TILT)
+                    if (kotlin.math.abs(tilt - s.tilt) > 1e-3f) windows.setTilt(id, tilt)
                 }
                 GrabMode.RESIZE -> {
                     val ray = Ray(Vec3.ZERO, m.lastHandDir)
@@ -127,7 +130,8 @@ class WindowGrabController(config: GestureConfig = GestureConfig()) {
         val inp = inputs[h] ?: return
         val dir = inp.handDir ?: m.lastHandDir
         m.anchor(s.pose, s.size, dir, inp.reach)
-        if (inp.roll != null) { rollStart[h] = inp.roll; tiltStart[h] = s.tilt } else { rollStart.remove(h); tiltStart.remove(h) }
+        tiltStart[h] = s.tilt + s.pose.pitch // your own lean on top of facing you
+        if (inp.roll != null) rollStart[h] = inp.roll else rollStart.remove(h)
         filters.getValue(h).reset(s.pose)
         resizeAnchors.remove(h)
         if (m.mode == GrabMode.RESIZE) ScreenManipulator.resizeAnchor(s, Ray(Vec3.ZERO, dir))?.let { resizeAnchors[h] = it }
@@ -175,9 +179,9 @@ class WindowGrabController(config: GestureConfig = GestureConfig()) {
 
     companion object {
         /** Twist (degrees) ignored before a held window starts to tilt. */
-        const val TILT_DEAD_ZONE_DEG = 12f
+        const val TILT_DEAD_ZONE_DEG = 8f
         /** Window tilt per radian of twist past the dead zone. */
-        const val TILT_GAIN = 1.3f
+        const val TILT_GAIN = 1.5f
         /** Up to flat (90 degrees) either way. */
         const val MAX_TILT = (Math.PI / 2).toFloat()
     }

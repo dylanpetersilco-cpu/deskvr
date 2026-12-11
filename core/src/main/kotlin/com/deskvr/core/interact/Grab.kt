@@ -141,6 +141,7 @@ class GrabMachine(var config: GestureConfig = GestureConfig()) {
     private var lastHoverMs = -1L
     private var lostSinceMs = -1L
     private var otherSinceMs = -1L
+    private var relaxedSinceMs = -1L
 
     // Grab anchors (set by the coordinator through [anchor]).
     var startPose: ScreenPose? = null
@@ -179,7 +180,7 @@ class GrabMachine(var config: GestureConfig = GestureConfig()) {
                     val t = lastHover?.takeIf { nowMs - lastHoverMs <= HOVER_MEMORY_MS }
                     lastHover = null
                     if (t != null && handDir != null) {
-                        phase = GrabPhase.GRABBING; target = t; lastHandDir = handDir
+                        phase = GrabPhase.GRABBING; target = t; lastHandDir = handDir; relaxedSinceMs = -1L
                         mode = if (t.part is WindowPart.Corner) GrabMode.RESIZE else GrabMode.MOVE
                         return GrabEvent.Started(t, mode)
                     }
@@ -195,11 +196,15 @@ class GrabMachine(var config: GestureConfig = GestureConfig()) {
             }
             GrabPhase.GRABBING -> {
                 if (!present) { phase = GrabPhase.LOST_HOLD; lostSinceMs = nowMs; return null }
-                // Only a clearly open hand lets go at once. A relaxed or pinch-like reading during a grab is
-                // usually a blurred frame from a moving fist (Dylan: "the fist grab works but not always"):
-                // the window waits, frozen, for up to grabLossHoldMs for the fist to come back.
+                // Like a headset: a grab lasts until you open your hand. On Dylan's phone (10 Dec, 29 grabs) 23
+                // grabs ended because a moving fist read as "relaxed" or "pinch" for a moment, which froze and
+                // then dropped the window. Now only a clearly open hand lets go at once; a relaxed hand keeps
+                // moving the window and lets go only if it stays relaxed for RELAX_RELEASE_MS.
                 if (gesture in OPENED) return end(GrabEvent.EndReason.OPENED)
-                if (gesture != HandGesture.FIST) { phase = GrabPhase.LOST_HOLD; lostSinceMs = nowMs; return null }
+                if (gesture == HandGesture.NONE) {
+                    if (relaxedSinceMs < 0) relaxedSinceMs = nowMs
+                    if (nowMs - relaxedSinceMs >= RELAX_RELEASE_MS) return end(GrabEvent.EndReason.OPENED)
+                } else relaxedSinceMs = -1L
                 if (handDir != null) {
                     // A sudden huge jump is a tracking glitch or identity swap: ignore that frame.
                     if (GrabMotion.angleBetween(handDir, lastHandDir) < MAX_JUMP_RAD) lastHandDir = handDir
@@ -207,13 +212,14 @@ class GrabMachine(var config: GestureConfig = GestureConfig()) {
                 return null
             }
             GrabPhase.LOST_HOLD -> {
-                if (present && gesture == HandGesture.FIST) {
-                    phase = GrabPhase.GRABBING
+                // The hand left tracking (fast move, out of the camera): the window waits where it is.
+                if (present && gesture in OPENED) return end(GrabEvent.EndReason.OPENED)
+                if (present) {
+                    phase = GrabPhase.GRABBING; relaxedSinceMs = -1L
                     // Re-anchor at the current hand direction so the window doesn't jump.
                     if (handDir != null) { reanchorPending = true; lastHandDir = handDir }
                     return null
                 }
-                if (present && gesture in OPENED) return end(GrabEvent.EndReason.OPENED)
                 if (nowMs - lostSinceMs >= config.grabLossHoldMs) return end(GrabEvent.EndReason.LOST)
                 return null
             }
@@ -238,6 +244,8 @@ class GrabMachine(var config: GestureConfig = GestureConfig()) {
     companion object {
         /** How long a hover is remembered while the hand closes into a fist. */
         const val HOVER_MEMORY_MS = 600L
+        /** A held window lets go when the hand stays relaxed (neither fist nor open) this long. */
+        const val RELAX_RELEASE_MS = 500L
         /** A pinch / web pose / palm held this long forgets the hovered window (it was not a grab). */
         const val OTHER_POSE_FORGET_MS = 200L
         private val MAX_JUMP_RAD = Math.toRadians(25.0).toFloat()
