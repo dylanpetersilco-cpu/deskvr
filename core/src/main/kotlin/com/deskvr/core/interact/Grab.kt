@@ -55,7 +55,7 @@ object GrabMotion {
         val dPitch = pitch(handDir) - pitch(startHandDir)
         val ratio = (cfg.windowFarM / cfg.windowNearM).coerceAtLeast(1.01f)
         val dist = start.distance * exp(ln(ratio) * (reach - startReach))
-        return ScreenPose(start.yaw + dYaw, (start.pitch + dPitch).coerceIn(-1.2f, 1.2f), dist.coerceIn(cfg.windowNearM, cfg.windowFarM))
+        return ScreenPose(start.yaw + dYaw, (start.pitch + dPitch).coerceIn(-ScreenPose.MAX_PITCH, ScreenPose.MAX_PITCH), dist.coerceIn(cfg.windowNearM, cfg.windowFarM))
     }
 
     /** Two-fist scale: ratio of the angle between the hands now vs. at grab start. */
@@ -163,7 +163,13 @@ class GrabMachine(var config: GestureConfig = GestureConfig()) {
     fun update(present: Boolean, gesture: HandGesture, over: GrabTarget?, handDir: Vec3?, nowMs: Long): GrabEvent? {
         when (phase) {
             GrabPhase.IDLE, GrabPhase.HOVER -> {
+<<<<<<< HEAD
                 if (!present) { phase = GrabPhase.IDLE; target = null; lastHover = null; otherSinceMs = -1L; return null }
+=======
+                // A hand that blurs out for a moment while closing into a fist keeps its hover memory
+                // (HOVER_MEMORY_MS still expires it), so the fist that follows still grabs.
+                if (!present) { phase = GrabPhase.IDLE; target = null; otherSinceMs = -1L; return null }
+>>>>>>> ff1c79297fa47b990f5bb24d0ca8823fc6505b37
                 if (gesture == HandGesture.OPEN || gesture == HandGesture.NONE) {
                     otherSinceMs = -1L
                     // A relaxed hand (NONE: fingers neither stretched nor curled) hovers too. On Dylan's

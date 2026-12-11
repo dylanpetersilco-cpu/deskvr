@@ -225,6 +225,22 @@ object HandsGlass {
     }
 
     /** Advanced debug only: a small dot where the touch ray lands. Overlay layer. */
+    /**
+     * Where each hand will click, like a headset's hand cursor: a ring on the surface under the pinch point
+     * that shrinks into a solid dot as the thumb and finger close ([closeness] 0 open .. 1 pinched).
+     */
+    fun composeCursors(ctx: UiCtx, cursors: List<Pair<Vec3, Float>>) {
+        val b = ctx.batch
+        for ((p, closeness) in cursors) {
+            val m = UiMetrics.metersPerDp(p.length().coerceAtLeast(0.2f), 1f)
+            val c = closeness.coerceIn(0f, 1f)
+            val r = 11f - 5f * c
+            val f = billboard(p, 32f, 32f, m)
+            val fill = if (c > 0.95f) 0xFFFFFFFFL else 0x66FFFFFFL
+            b.circle(f, 16f, 16f, r, fill, 0xFF101418L, 1.5f)
+        }
+    }
+
     fun composeDebugAim(ctx: UiCtx, points: List<Vec3>) {
         val b = ctx.batch
         for (p in points) {

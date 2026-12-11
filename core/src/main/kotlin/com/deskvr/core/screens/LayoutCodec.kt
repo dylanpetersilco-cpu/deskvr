@@ -44,7 +44,7 @@ object LayoutCodec {
                 val res = ContentResolution(p[7].toInt().coerceIn(2, 2560), p[8].toInt().coerceIn(2, 2560))
                 var st = ScreenState(id++, kind, pose, size, p[6] == "1", res, unescape(p[9]))
                 if (fields == 14) {
-                    val lim = 1.2f
+                    val lim = 1.58f
                     fun ang(t: String) = t.toFloat().takeIf { it.isFinite() }?.coerceIn(-lim, lim) ?: 0f
                     st = st.copy(tilt = ang(p[10]), turn = ang(p[11]),
                         aspectLocked = p[12] != "0", minimized = p[13] == "1")

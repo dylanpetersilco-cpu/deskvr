@@ -78,7 +78,7 @@ class SettingsRepository(private val context: Context) {
         val haptics = booleanPreferencesKey("ui_haptics")
         val blur = booleanPreferencesKey("ui_glass_blur")
         // "_v2" keys: the defaults changed (ghost hands, USB cable), so older saved values are not reused.
-        val handLook = stringPreferencesKey("hand_look_v2")
+        val handLook = stringPreferencesKey("hand_look_v3")
         val handsOn = booleanPreferencesKey("hands_on")
         val positionTracking = booleanPreferencesKey("position_tracking_v2") // v2: on by default (Dylan, 10 Dec)
         val handCompute = stringPreferencesKey("hand_compute")

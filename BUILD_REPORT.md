@@ -19,9 +19,13 @@ Checked against `main` plus PR 7 (pass 4) and the pass 5 branch. Plain words:
   the S23 or your PC yet.
 - **Partly done** / **Not possible** (with the reason).
 
-Nothing is **verified on hardware** yet. Dylan has opened the phone app on his S23 and reported problems
-(a sideways camera picture, a small picture in each lens, unreadable settings), which PR 6 fixed; a full test
-pass on his PC and S23 is still to come.
+**Seen working on hardware (10 December 2026, Dylan's laptop and S23 over USB-C, phone held in the hand, no
+goggles yet):** ghost hands; gesture recognition after recalibration; the app menu appearing and its buttons
+pressing; moving a screen with one hand; fist grab (better, not yet proven reliable); sharper 1080p screens;
+the screen-flashing fix. **Not yet seen on hardware:** two-hand resize, apps launching visibly from the menu,
+clicking and typing inside a Windows app, screens staying anchored while the head moves (fix built), and every
+other row marked "not hardware-tested" below. The rows below keep their CI or code verdicts; this list is the
+only hardware evidence.
 
 | # | Requirement (brief) | Verdict | Notes |
 |---|---|---|---|
@@ -58,7 +62,7 @@ pass on his PC and S23 is still to come.
 | 31 | Android apps alongside Windows | Partly done | Web pages as screens; arbitrary Android apps **not possible** (Android allows it only for system apps) |
 | 32 | Research of all 16 resources, licences | Done | AUDIT.md |
 | 33 | Automated tests and regression testing | Verified in CI | Every push: core, app, PC tests, Windows smoke tests. The emulator launch check is manual only |
-| 34 | Performance measured | Partly done | PC capture/encode measured on VMs. The phone now records a measured report of every VR session (fps, CPU frame time, camera picture age, hand tracking capture-to-result latency, inference time, per-display PC-to-decoded latency, decode time and fps, memory, thermal status, battery temperature and drain per hour; median, 95th percentile, min, max). It is saved when VR closes and included in the debug report. No numbers from the S23 exist yet: they appear the first time a session is run on it |
+| 34 | Performance measured | Done, not hardware-tested | PC capture/encode measured on VMs. The phone now records a measured report of every VR session (fps, CPU frame time, camera picture age, hand tracking capture-to-result latency, inference time, per-display PC-to-decoded latency, decode time and fps, memory, thermal status, battery temperature and drain per hour; median, 95th percentile, min, max). It is saved when VR closes and included in the debug report. No numbers from the S23 exist yet: they appear the first time a session is run on it |
 | 35 | Thermal control | Done, not hardware-tested | Thermal status, low-power offer, auto-throttle |
 | 36 | Free tools only | Done | ARCore and Play Services for AR are free |
 | 37 | Docs, decisions, continuation point | Done | This file, DECISIONS.md, KNOWN_ISSUES.md, QUICKSTART.md |

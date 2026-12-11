@@ -163,8 +163,9 @@ class HandTracker(private val context: Context) : ImageAnalysis.Analyzer {
             if (rem != null && rem.waiting(nowMs)) return
             // The PC only helps when it is actually faster. On 10 Dec his busy laptop took 100 ms to 5 s an
             // answer (the phone: ~33 ms at 30 a second), so hands dropped out and every grab ended "LOST".
-            // A slow PC is skipped for a minute, then tried again.
-            val pcSlow = nowMs < remoteSlowUntilMs
+            // A slow PC is skipped for 10 minutes (retrying every minute dropped a grab each time), then tried again.
+            // Never switch back to the PC in the middle of a grab or a pinch.
+            val pcSlow = nowMs < remoteSlowUntilMs || (remoteSlowUntilMs > 0L && lockedHands.isNotEmpty() && source != "PC")
             val useRemote = rem != null && !pcSlow && rem.usable(nowMs)
             val lm = if (useRemote) null else ensureLocal()
             // The phone's model couldn't load: a slow PC is still better than none.
@@ -227,7 +228,7 @@ class HandTracker(private val context: Context) : ImageAnalysis.Analyzer {
         remoteLatencyMs = if (remoteAnswers == 0) latency.toFloat() else remoteLatencyMs + (latency - remoteLatencyMs) * 0.15f
         remoteAnswers++
         if (remoteAnswers >= 10 && remoteLatencyMs > PC_TOO_SLOW_MS && localTried.not().or(landmarker != null)) {
-            Log.i(TAG, "PC hand tracking too slow (%.0f ms an answer): using the phone's own model for a minute".format(remoteLatencyMs))
+            Log.i(TAG, "PC hand tracking too slow (%.0f ms an answer): using the phone's own model for 10 minutes".format(remoteLatencyMs))
             remoteSlowUntilMs = now + PC_RETRY_AFTER_MS
             remoteAnswers = 0
         }
@@ -280,6 +281,6 @@ class HandTracker(private val context: Context) : ImageAnalysis.Analyzer {
         private const val TAG = "DeskVR-Hands"
         /** Slower than this (smoothed) and the phone's own model (~33 ms on an S23) is better. */
         private const val PC_TOO_SLOW_MS = 90f
-        private const val PC_RETRY_AFTER_MS = 60_000L
+        private const val PC_RETRY_AFTER_MS = 600_000L
     }
 }

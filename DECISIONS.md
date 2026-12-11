@@ -311,13 +311,28 @@ The brief changed: the Windows PC is the computer, the phone is the display clie
     85% plus a light outline (the ghost shape alone is kept for passthrough off). The 673fe07 log showed grabs
     starting but all ending "LOST": tracking had moved to the busy laptop (100 ms to 5 s an answer) while the
     phone managed 30 a second at ~33 ms. A PC slower than 90 ms an answer is now skipped for a minute, and a
-    held window waits 600 ms (was 300) for a lost hand to come back. Not yet confirmed on his phone.
+    held window waits 600 ms (was 300) for a lost hand to come back. After his 673fe07/acaa73a recording the
+    hand is drawn last of all (the app menu had covered it), and a slow PC is retried only every 10 minutes
+    and never mid-grab (the 1-minute retry dropped a grab). His phone had hand look "Real" saved from an
+    earlier test; the setting key moved to hand_look_v3 so everyone starts on the in-front hand, both looks
+    draw the outline, and the log reports every 5 s whether the hand pass ran and with how many hand shapes.
+    Not yet confirmed on his phone.
 
 95. **Easier clicks (hand-controls sweep, 10 Dec).** Closing a pinch moves the fingertip itself, and a 2.5
     degree drag slop turned many clicks into tiny drags (no click on a video or text box). The slop is now 4
     degrees, doubled in a pinch's first 200 ms. A pinch that turns into a fist within 150 ms is a fist forming
     and is cancelled; a longer one whose release reads as a fist for a moment still clicks (it used to be
-    cancelled, losing the click). Not yet confirmed on his phone.
+    cancelled, losing the click). A hand that blurs out for a moment while closing into a fist keeps
+    its hover memory, so the fist still grabs. Not yet confirmed on his phone.
+
+96. **Hand cursor, twist to tilt, screens overhead (Dylan, 10 Dec: "it should be like the MetaQuest").**
+    Like a headset's hand tracking, a cursor ring now shows on the surface where a pinch will click, shrinking
+    into a dot as the fingers close; it is drawn over everything, the hand included. Hands are drawn after
+    the screens and the menu (hands in front is a hard rule: without it he can't see where he clicks).
+    Twisting a held fist like a knob tilts the window (clockwise: top away; anticlockwise: top toward you),
+    after a 12 degree dead zone so ordinary moves never tilt, up to flat either way. Screens can now be moved
+    up to 85 degrees above or below you (was 69), so one can lie flat on the ceiling. Not yet confirmed on
+    his phone.
 
 ## Things deliberately left out
 
