@@ -1854,7 +1854,20 @@ class VrScene(
     private val tint = FloatArray(4)
 
     /** Hands (ghost or camera cut-out), drawn over your room but under every virtual screen and panel. */
+    private var handDrawLogMs = 0L
+    private var handDrawFrames = 0
+    private var handDrawMasks = 0
+
     private fun drawRealHands() {
+        // Evidence, every 5 s: is the hand pass running, and with how many hand shapes?
+        handDrawFrames++
+        handDrawMasks += hands.values.count { it.mask != null }
+        val nowMs = SystemClock.uptimeMillis()
+        if (nowMs - handDrawLogMs >= 5000L) {
+            if (handDrawLogMs > 0L) Log.i(TAG, "Hand drawing: look=${settings.handLook} ghost=${RenderLayer.GHOST_HANDS in plan} " +
+                "cutout=${RenderLayer.REAL_HANDS_CUTOUT in plan} camera=${passthrough.hasFrame} frames=$handDrawFrames handShapes=$handDrawMasks")
+            handDrawLogMs = nowMs; handDrawFrames = 0; handDrawMasks = 0
+        }
         if (RenderLayer.GHOST_HANDS in plan && !debugMask) {
             val geom = passGeometry()
             for (h in hands.values) {
@@ -1887,6 +1900,8 @@ class VrScene(
             val m = h.mask ?: continue
             val tintCol = if (debugMask) (if (grabs.held(h.hand) != null) DEBUG_GRAB_TINT else DEBUG_MASK_TINT) else null
             draw.handMask(m, geom, passthrough.uprightAspect, passthrough.oesTexture, passthrough.texMatrix, 1f, headLockedVP, tintCol)
+            // The same light outline as ghost hands, so the hand reads as in front of a screen.
+            if (!debugMask) draw.handMask(m, geom, passthrough.uprightAspect, passthrough.oesTexture, passthrough.texMatrix, 1f, headLockedVP, ghostFill = 0f)
         }
     }
 

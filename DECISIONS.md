@@ -311,7 +311,10 @@ The brief changed: the Windows PC is the computer, the phone is the display clie
     phone managed 30 a second at ~33 ms. A PC slower than 90 ms an answer is now skipped for a minute, and a
     held window waits 600 ms (was 300) for a lost hand to come back. After his 673fe07/acaa73a recording the
     hand is drawn last of all (the app menu had covered it), and a slow PC is retried only every 10 minutes
-    and never mid-grab (the 1-minute retry dropped a grab). Not yet confirmed on his phone.
+    and never mid-grab (the 1-minute retry dropped a grab). His phone had hand look "Real" saved from an
+    earlier test; the setting key moved to hand_look_v3 so everyone starts on the in-front hand, both looks
+    draw the outline, and the log reports every 5 s whether the hand pass ran and with how many hand shapes.
+    Not yet confirmed on his phone.
 
 95. **Easier clicks (hand-controls sweep, 10 Dec).** Closing a pinch moves the fingertip itself, and a 2.5
     degree drag slop turned many clicks into tiny drags (no click on a video or text box). The slop is now 4
