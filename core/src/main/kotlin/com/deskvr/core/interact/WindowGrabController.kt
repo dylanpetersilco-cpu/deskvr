@@ -109,13 +109,20 @@ class WindowGrabController(config: GestureConfig = GestureConfig()) {
                     val anchor = resizeAnchors[h] ?: ScreenManipulator.resizeAnchor(s, ray)?.also { resizeAnchors[h] = it }
                     if (anchor != null) ScreenManipulator.resizeRelative(s, ray, lockAspect = s.aspectLocked, anchor)?.let { windows.setSize(id, it) }
                 }
-                GrabMode.SCALE -> if (h == Hand.LEFT) {
-                    val other = machine(Hand.RIGHT)
-                    val a0 = scaleStartA; val b0 = scaleStartB; val size0 = m.startSize
-                    if (a0 != null && b0 != null && size0 != null && other.phase == GrabPhase.GRABBING) {
-                        windows.setSize(id, GrabMotion.twoHandReshape(size0, a0, b0, m.lastHandDir, other.lastHandDir, s.aspectLocked))
-                    }
-                }
+                GrabMode.SCALE -> Unit // both hands together, below
+            }
+        }
+        // Two-hand resize. Runs while BOTH hands hold the window, even if one is briefly out of tracking (its
+        // last direction is used): before, it only ran on frames where the left hand was tracked as a fist,
+        // so it stalled or jumped whenever that hand flickered (Dylan, 11 Dec: two-hand resize "does not work").
+        val left = machine(Hand.LEFT); val right = machine(Hand.RIGHT)
+        if (left.isHolding && right.isHolding && left.mode == GrabMode.SCALE && right.mode == GrabMode.SCALE &&
+            left.target?.windowId == right.target?.windowId) {
+            val id = left.target?.windowId
+            val s = id?.let { windows.state(it) }
+            val a0 = scaleStartA; val b0 = scaleStartB; val size0 = left.startSize
+            if (id != null && s != null && a0 != null && b0 != null && size0 != null) {
+                windows.setSize(id, GrabMotion.twoHandReshape(size0, a0, b0, left.lastHandDir, right.lastHandDir, s.aspectLocked))
             }
         }
     }
@@ -135,6 +142,13 @@ class WindowGrabController(config: GestureConfig = GestureConfig()) {
         filters.getValue(h).reset(s.pose)
         resizeAnchors.remove(h)
         if (m.mode == GrabMode.RESIZE) ScreenManipulator.resizeAnchor(s, Ray(Vec3.ZERO, dir))?.let { resizeAnchors[h] = it }
+        if (m.mode == GrabMode.SCALE) {
+            // A hand came back from a tracking gap mid two-hand resize: restart the stretch from where both
+            // hands and the window are now, so the size never jumps.
+            val left = machine(Hand.LEFT); val right = machine(Hand.RIGHT)
+            scaleStartA = left.lastHandDir; scaleStartB = right.lastHandDir
+            left.startSize = s.size; right.startSize = s.size
+        }
     }
 
     private fun onEvent(h: Hand, ev: GrabEvent, inputs: Map<Hand, HandInput>, windows: WindowAccess) {

@@ -688,7 +688,7 @@ class VrScene(
                 is GrabEvent.Started -> {
                     screens.firstOrNull { it.id == ev.target.windowId }?.let { focus(it) }
                     feedback.grab()
-                    Log.i(TAG, "Grab started: ${hand.name} ${ev.mode} ${ev.target.windowId}")
+                    Log.i(TAG, "Grab started: ${hand.name} ${grabs.machine(hand).mode} ${ev.target.windowId}")
                 }
                 is GrabEvent.Ended -> {
                     Log.i(TAG, "Grab ended: ${hand.name} ${ev.windowId} (${ev.reason})")

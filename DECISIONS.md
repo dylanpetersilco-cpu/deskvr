@@ -387,6 +387,13 @@ The brief changed: the Windows PC is the computer, the phone is the display clie
     version 6 so these defaults replace the saved ones. One-hand resize no longer needs the small corner
     handle that only appears after a hover: a fist in the outer fifth of a window in both directions (a
     corner region) resizes. Two fists on one window still resize too. Untested on his phone.
+104. **Two-hand resize survives tracking flicker (Dylan, 11 Dec: two-hand resize "does not work").** The
+    stretch maths only ran on frames where the LEFT hand was a tracked fist, so whenever that hand flickered
+    out of tracking the window froze, and when it came back the stretch restarted from the wrong size (a
+    jump). Now it runs whenever both hands hold the window, using a briefly lost hand's last position, and a
+    returning hand restarts the stretch from where both hands and the window are now. Test:
+    twoHandResizeKeepsWorkingThroughATrackingGap. The phone log now says SCALE when the second fist joins.
+    Untested on his phone.
 
 ## Things deliberately left out
 

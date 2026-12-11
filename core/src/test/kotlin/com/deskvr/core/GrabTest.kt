@@ -278,6 +278,33 @@ class GrabTest {
         assertEquals(GrabMode.MOVE, c.machine(Hand.RIGHT).mode)
     }
 
+    @Test fun twoHandResizeKeepsWorkingThroughATrackingGap() {
+        // Dylan, 11 Dec: two-hand resize "does not work". It only ran on frames where the LEFT hand was a
+        // tracked fist, so a flicker of that hand froze it, and its return made the size jump.
+        val c = WindowGrabController(noSmoothing())
+        val w = Windows(window())
+        val startW = w.s.size.widthIn
+        fun both(l: HandInput, r: HandInput, t: Long) = c.update(mapOf(Hand.LEFT to l, Hand.RIGHT to r), w, 0.033f, t)
+        fun fist(yaw: Float) = HandInput(true, HandGesture.FIST, null, dirYaw(yaw), 0.5f)
+        val gone = HandInput(false, HandGesture.NONE, null, null, 0f)
+        var t = grabWith(c, w, Hand.LEFT, dirYaw(10f), 0.5f, 0)
+        both(fist(10f), HandInput(true, HandGesture.OPEN, body, dirYaw(-10f), 0.5f), t); t += 33
+        both(fist(10f), fist(-10f), t); t += 33
+        assertEquals(GrabMode.SCALE, c.machine(Hand.RIGHT).mode)
+        // Left hand drops out of tracking; the right hand keeps stretching: 20 -> 25 degrees apart.
+        both(gone, fist(-15f), t); t += 33
+        assertEquals(GrabMode.SCALE, c.machine(Hand.RIGHT).mode)
+        assertEquals(startW * 1.25f, w.s.size.widthIn, 0.3f)
+        val during = w.s.size.widthIn
+        // Left hand comes back where it was: no jump.
+        both(fist(10f), fist(-15f), t); t += 33
+        both(fist(10f), fist(-15f), t); t += 33
+        assertEquals(during, w.s.size.widthIn, 0.3f)
+        // And stretching still works after it: 25 -> 30 degrees => 1.2x more.
+        both(fist(15f), fist(-15f), t); t += 33
+        assertEquals(during * 1.2f, w.s.size.widthIn, 0.4f)
+    }
+
     @Test fun cornerResizeKeepsAspectAndLimits() {
         val c = WindowGrabController(noSmoothing())
         val w = Windows(window())
