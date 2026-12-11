@@ -167,6 +167,8 @@ class HandTracker(private val context: Context) : ImageAnalysis.Analyzer {
             val pcSlow = nowMs < remoteSlowUntilMs
             val useRemote = rem != null && !pcSlow && rem.usable(nowMs)
             val lm = if (useRemote) null else ensureLocal()
+            // The phone's model couldn't load: a slow PC is still better than none.
+            if (pcSlow && lm == null) { remoteSlowUntilMs = 0L; return }
             if (!useRemote && lm == null) return
             lastSubmitMs = nowMs
             val bitmap: Bitmap = makeBitmap()
