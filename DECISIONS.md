@@ -315,7 +315,8 @@ The brief changed: the Windows PC is the computer, the phone is the display clie
     degree drag slop turned many clicks into tiny drags (no click on a video or text box). The slop is now 4
     degrees, doubled in a pinch's first 200 ms. A pinch that turns into a fist within 150 ms is a fist forming
     and is cancelled; a longer one whose release reads as a fist for a moment still clicks (it used to be
-    cancelled, losing the click). Not yet confirmed on his phone.
+    cancelled, losing the click). A hand that blurs out for a moment while closing into a fist keeps
+    its hover memory, so the fist still grabs. Not yet confirmed on his phone.
 
 ## Things deliberately left out
 

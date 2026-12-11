@@ -367,6 +367,14 @@ class GrabTest {
         assertTrue(p.release(TouchPoint(0.5f, 0.5f), cfg.longPressMs + 200) is TouchEvent.LongPressEnd)
     }
 
+    @Test fun aHandBlurringOutWhileClosingStillGrabs() {
+        val m = GrabMachine(cfg)
+        m.update(true, HandGesture.OPEN, body, dirYaw(0f), 0)
+        m.update(false, HandGesture.NONE, null, null, 100) // blurred while curling
+        val ev = m.update(true, HandGesture.FIST, null, dirYaw(0f), 200)
+        assertTrue(ev is GrabEvent.Started)
+    }
+
     @Test fun pinchAndMoveScrolls() {
         val p = PinchTouch(cfg)
         p.press(TouchPoint(0.5f, 0.5f), dirYaw(0f), 0)
