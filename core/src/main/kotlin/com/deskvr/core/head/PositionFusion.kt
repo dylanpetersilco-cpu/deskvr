@@ -21,7 +21,7 @@ class PositionFusion(
     /** Movement further than this from the recenter point is clamped (seated use; also limits a bad ARCore jump). */
     val maxRadiusM: Float = 1.5f,
     /** How fast the heading difference follows a new measurement (per second). */
-    val yawFollowPerS: Float = 2f,
+    val yawFollowPerS: Float = 0.5f,
     /** ARCore poses arrive at the camera rate (~30 Hz); the shown position eases toward them over this time. */
     val smoothS: Float = 0.033f,
     /** An ARCore position that moves further than this between two frames is a relocalisation, not real movement. */
@@ -29,6 +29,7 @@ class PositionFusion(
 ) {
     private var origin: Vec3? = null
     private var yawOffset = Float.NaN
+    private var lastHeadYaw = Float.NaN
     private var lastAr: Vec3? = null
     private var target = Vec3.ZERO
 
@@ -44,7 +45,7 @@ class PositionFusion(
 
     /** Makes the current place the origin and forgets the heading difference. */
     fun recenter() {
-        origin = null; yawOffset = Float.NaN; lastAr = null
+        origin = null; yawOffset = Float.NaN; lastAr = null; lastHeadYaw = Float.NaN
         target = Vec3.ZERO; position = Vec3.ZERO
     }
 
@@ -63,7 +64,17 @@ class PositionFusion(
         }
         tracking = true
         val diff = wrap(headYaw - arYaw)
-        yawOffset = if (yawOffset.isNaN()) diff else wrap(yawOffset + wrap(diff - yawOffset) * min(1f, yawFollowPerS * dtS))
+        // The rotation sensor runs 50-100 ms ahead of the camera, so while the head turns the measured
+        // difference swings by several degrees. Following it then turned the whole room a little with every
+        // head turn (Dylan, 10 Dec: "the monitors still move a bit"). It is only followed while the head is
+        // nearly still, where the two agree; it only has to absorb the sensor's slow drift.
+        val turnRate = if (lastHeadYaw.isNaN() || dtS <= 0f) 0f else kotlin.math.abs(wrap(headYaw - lastHeadYaw)) / dtS
+        lastHeadYaw = headYaw
+        yawOffset = when {
+            yawOffset.isNaN() -> diff
+            turnRate > STILL_RAD_PER_S -> yawOffset
+            else -> wrap(yawOffset + wrap(diff - yawOffset) * min(1f, yawFollowPerS * dtS))
+        }
         val prev = lastAr
         if (origin == null || prev == null || arPos.distanceTo(prev) > jumpM) {
             // Start, recenter, tracking regained or a relocalisation jump: continue from where we are.
@@ -84,6 +95,8 @@ class PositionFusion(
     }
 
     companion object {
+        /** Below this turn rate (radians per second) the head counts as still. */
+        const val STILL_RAD_PER_S = 0.2f
         private val TWO_PI = (2 * PI).toFloat()
         private val PI_F = PI.toFloat()
         fun wrap(a: Float): Float {

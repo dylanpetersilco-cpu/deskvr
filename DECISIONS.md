@@ -348,6 +348,13 @@ The brief changed: the Windows PC is the computer, the phone is the display clie
     points first (it scrolled wherever the pointer was last left), and a notch takes 3% of the screen (was 4%).
     Not yet confirmed on his phone.
 
+99. **Screens no longer swing with head turns (position tracking).** The heading difference between the
+    rotation sensor and ARCore was followed at 2/s all the time, but the sensor runs 50-100 ms ahead of the
+    camera, so during every head turn the difference swung and the whole room turned a little with it. It is
+    now followed only while the head is nearly still (under 0.2 rad/s), at 0.5/s, which still absorbs the
+    sensor's slow drift. Not yet confirmed on his phone. ARCore also lost tracking 54 times in his last test
+    (few features); the position is held during those, so the screens pause rather than slide.
+
 ## Things deliberately left out
 
 39. **Position tracking (6DoF) is off by default**: seated, rotation only, unless turned on in Settings (see 78).

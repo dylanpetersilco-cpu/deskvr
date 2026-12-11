@@ -31,4 +31,17 @@ class CameraSyncedHeadTest {
         assertEquals(sensorYaw, mapped.yaw(), 1e-3f)
         assertEquals(arQ.pitch(), mapped.pitch(), 1e-3f)
     }
+
+    @Test fun theRoomDoesNotTurnWhileYouTurnYourHead() {
+        val f = PositionFusion()
+        f.update(Vec3.ZERO, 0f, 0f, 0.016f)
+        val start = f.headingOffset
+        // Turning at 1.5 rad/s with the sensor 80 ms ahead of the camera: the difference reads 0.12 rad.
+        var yaw = 0f
+        repeat(40) { yaw += 1.5f * 0.016f; f.update(Vec3.ZERO, yaw - 0.12f, yaw, 0.016f) }
+        assertEquals(start, f.headingOffset, 1e-4f)
+        // Still again, the two agree, and a slow sensor drift (0.02 rad) is absorbed.
+        repeat(400) { f.update(Vec3.ZERO, yaw, yaw + 0.02f, 0.016f) }
+        assertEquals(0.02f, f.headingOffset, 0.005f)
+    }
 }
