@@ -634,7 +634,20 @@ class VrScene(
     private fun grabTargetAt(ray: Ray, nowMs: Long): GrabTarget? {
         val hit = findHit(null, ray, nowMs) ?: return null
         val sp = hit.target as? Target.ScreenPart ?: return null
-        val part = when (val p = sp.part) { is ChromeHit.Corner -> WindowPart.Corner(p.index); else -> WindowPart.Body }
+        val part = when (val p = sp.part) {
+            is ChromeHit.Corner -> WindowPart.Corner(p.index)
+            // One-hand resize, made easy to hit: a fist anywhere in a corner region of the picture (the outer
+            // fifth each way) resizes, not just on the small corner handle that only shows after a hover
+            // (Dylan, 11 Dec: "the screen resizing does not work").
+            is ChromeHit.Content -> {
+                val r = sp.entity.rect
+                val fx = p.hit.localX / r.halfWidth; val fy = p.hit.localY / r.halfHeight
+                if (kotlin.math.abs(fx) > 1f - CORNER_ZONE && kotlin.math.abs(fy) > 1f - CORNER_ZONE) {
+                    WindowPart.Corner(when { fx < 0f && fy > 0f -> 0; fx > 0f && fy > 0f -> 1; fx > 0f -> 2; else -> 3 })
+                } else WindowPart.Body
+            }
+            else -> WindowPart.Body
+        }
         return GrabTarget(sp.entity.id, part)
     }
 
@@ -1970,6 +1983,8 @@ class VrScene(
         private val LOADING_COLOR = Draw.rgba(0x1C2230FFL)
         private val LETTERBOX_COLOR = Draw.rgba(0x050608FFL)
         private const val HAND_LOST_MS = 200L
+        /** Share of a window's half-width/height, from each edge, that counts as a corner for one-hand resize. */
+        private const val CORNER_ZONE = 0.4f
         /** A pinch that turns into a fist sooner than this was a fist forming, not a click. */
         private const val FIST_FORMING_MS = 150L
         /** Opacity of the camera picture of your hand drawn in front of the screens. */

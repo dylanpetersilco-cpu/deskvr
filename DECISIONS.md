@@ -378,6 +378,16 @@ The brief changed: the Windows PC is the computer, the phone is the display clie
     minutes. The video read timeout is 20 s (was 8 s). The saved hand look on his phone was "Real"; both
     looks draw the solid hand in front with the outline, so that is fine. Untested until the next build.
 
+103. **Forgiving pinch-to-click and one-hand resize (Dylan, 11 Dec: "fix the pinching to click", "the screen
+    resizing does not work").** A still pinch released after the 450 ms click window used to be thrown away
+    (no click, no right-click): now any pinch that didn't move or reach the long press is a click. The long
+    press (right-click) waits 900 ms (was 700) so a slow pinch isn't a right-click, and a held pinch now ends
+    only above 0.65 palm widths (was 0.60), so it doesn't break mid-click. (Loosening the curled-pinch close
+    threshold to 0.36 was tried and rejected: his logged fists read 0.34 and became pinches.) Gesture settings
+    version 6 so these defaults replace the saved ones. One-hand resize no longer needs the small corner
+    handle that only appears after a hover: a fist in the outer fifth of a window in both directions (a
+    corner region) resizes. Two fists on one window still resize too. Untested on his phone.
+
 ## Things deliberately left out
 
 39. **Position tracking (6DoF) is off by default**: seated, rotation only, unless turned on in Settings (see 78).

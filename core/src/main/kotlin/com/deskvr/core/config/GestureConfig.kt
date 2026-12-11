@@ -11,7 +11,7 @@ data class GestureConfig(
     // and 1.8-2.1 open, and settled on 0.4 / 0.8 (adopted from the Windows-first branch, DECISIONS D-B3).
     // Dylan's S23 + PC MediaPipe (10 Dec 2026): pinched 0.14-0.35, open 0.54-1.3.
     val pinchCloseRatio: Float = 0.40f,
-    val pinchOpenRatio: Float = 0.60f,
+    val pinchOpenRatio: Float = 0.65f,
     /**
      * When the index finger is half curled (reach between [pinchIndexMinReach] and [pinchIndexOpenReach]) a
      * pinch must close tighter than this: fists read 0.2-0.75 with the thumb over the fingers, and a
@@ -79,7 +79,7 @@ data class GestureConfig(
      */
     val clickMaxMs: Long = 450,
     /** Pinch held still at least this long is a long press (right click on a PC screen). */
-    val longPressMs: Long = 700,
+    val longPressMs: Long = 900,
     /**
      * Fingertip must move more than this (degrees of view) before a pinch becomes a drag/scroll.
      * 2.5, not 1.2: closing and opening the fingers, tracking jitter and a hand-held phone moved the

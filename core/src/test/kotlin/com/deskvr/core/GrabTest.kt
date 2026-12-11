@@ -417,10 +417,10 @@ class GrabTest {
         assertEquals(TouchEvent.Click(at), p.release(TouchPoint(0.31f, 0.4f), 200))
     }
 
-    @Test fun slowPinchIsNotAClickAndLongHoldIsALongPress() {
+    @Test fun slowPinchStillClicksAndLongHoldIsALongPress() {
         val p = PinchTouch(cfg)
         p.press(TouchPoint(0.5f, 0.5f), dirYaw(0f), 0)
-        assertEquals(TouchEvent.Cancel, p.release(TouchPoint(0.5f, 0.5f), cfg.clickMaxMs + 100))
+        assertTrue(p.release(TouchPoint(0.5f, 0.5f), cfg.clickMaxMs + 100) is TouchEvent.Click)
         p.press(TouchPoint(0.5f, 0.5f), dirYaw(0f), 0)
         assertNull(p.move(TouchPoint(0.5f, 0.5f), dirYaw(0f), cfg.longPressMs - 10))
         assertTrue(p.move(TouchPoint(0.5f, 0.5f), dirYaw(0f), cfg.longPressMs + 1) is TouchEvent.LongPress)
