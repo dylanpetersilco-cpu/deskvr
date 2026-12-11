@@ -1799,9 +1799,6 @@ class VrScene(
         // Hands are drawn AFTER the screens, so your hand is always in front of a screen (Dylan, 10 Dec: "my
         // hand should always be in front of the monitors"). The ghost hand is see-through, so the screen's
         // picture still shows through it; nothing cuts a hole in the screen.
-        GLES30.glDisable(GLES30.GL_DEPTH_TEST)
-        drawRealHands()
-        GLES30.glEnable(GLES30.GL_DEPTH_TEST)
         // Glass UI: world layer depth-tested without depth writes, overlay always on top.
         if (g != null) {
             GLES30.glDepthMask(false)
@@ -1810,6 +1807,11 @@ class VrScene(
             g.drawBatch(draw.viewProj, rot, worldEnd, g.batch.vertexCount)
             GLES30.glDepthMask(true)
         }
+        // Your hand last of all, over the screens AND the menu and panels (10 Dec recording: the app menu was
+        // drawn over his hand). No depth test, so nothing can hide it.
+        GLES30.glDisable(GLES30.GL_DEPTH_TEST)
+        drawRealHands()
+        GLES30.glEnable(GLES30.GL_DEPTH_TEST)
         // Keyboard-and-mouse mode: a small ring where you look ("select" acts there).
         if (RenderLayer.GAZE_DOT in plan) {
             GLES30.glDisable(GLES30.GL_DEPTH_TEST)
@@ -1867,7 +1869,7 @@ class VrScene(
                         REAL_HAND_IN_FRONT_ALPHA, headLockedVP)
                     // A light outline on top so the hand's edge reads against any picture; brighter while holding.
                     draw.handMask(m, geom, passthrough.uprightAspect, passthrough.oesTexture, passthrough.texMatrix,
-                        if (holding) 0.9f else 0.6f, headLockedVP, ghostFill = 0f)
+                        1f, headLockedVP, ghostFill = if (holding) 0.15f else 0f)
                 } else {
                     // No camera picture (passthrough off): the ghost shape only. A held window makes it more solid.
                     val fill = if (holding) (settings.ghostHandOpacity + 0.15f).coerceAtMost(1f) else settings.ghostHandOpacity

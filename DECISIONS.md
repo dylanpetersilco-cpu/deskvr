@@ -309,7 +309,9 @@ The brief changed: the Windows PC is the computer, the phone is the display clie
     85% plus a light outline (the ghost shape alone is kept for passthrough off). The 673fe07 log showed grabs
     starting but all ending "LOST": tracking had moved to the busy laptop (100 ms to 5 s an answer) while the
     phone managed 30 a second at ~33 ms. A PC slower than 90 ms an answer is now skipped for a minute, and a
-    held window waits 600 ms (was 300) for a lost hand to come back. Not yet confirmed on his phone.
+    held window waits 600 ms (was 300) for a lost hand to come back. After his 673fe07/acaa73a recording the
+    hand is drawn last of all (the app menu had covered it), and a slow PC is retried only every 10 minutes
+    and never mid-grab (the 1-minute retry dropped a grab). Not yet confirmed on his phone.
 
 95. **Easier clicks (hand-controls sweep, 10 Dec).** Closing a pinch moves the fingertip itself, and a 2.5
     degree drag slop turned many clicks into tiny drags (no click on a video or text box). The slop is now 4
