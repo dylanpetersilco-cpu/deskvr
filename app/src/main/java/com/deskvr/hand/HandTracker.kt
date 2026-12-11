@@ -158,7 +158,16 @@ class HandTracker(private val context: Context) : ImageAnalysis.Analyzer {
             val nowMs = SystemClock.uptimeMillis()
             if (!wantsFrame(nowMs)) return
             val rem = remote
-            rem?.ensureConnected()
+            // A PC that is too slow, or whose hand link keeps failing, is left alone for 10 minutes: no
+            // reconnect every few seconds. Each reconnect made the PC load its hand model again, which on
+            // his laptop (11 Dec) kept the PC app so busy that video streams timed out before they started.
+            if (rem != null && remoteSlowUntilMs <= nowMs && rem.failuresInARow >= 2) {
+                Log.i(TAG, "PC hand tracking link failed ${rem.failuresInARow} times: using the phone's own model for 10 minutes")
+                remoteSlowUntilMs = nowMs + PC_RETRY_AFTER_MS
+                rem.close()
+            }
+            if (rem != null && nowMs >= remoteSlowUntilMs) rem.ensureConnected()
+            else if (rem != null && lockedHands.isEmpty()) rem.close()
             // Still connecting to the PC (first few seconds): wait rather than load the phone's model for nothing.
             if (rem != null && rem.waiting(nowMs)) return
             // The PC only helps when it is actually faster. On 10 Dec his busy laptop took 100 ms to 5 s an
@@ -229,6 +238,7 @@ class HandTracker(private val context: Context) : ImageAnalysis.Analyzer {
             Log.i(TAG, "PC hand tracking too slow (%.0f ms an answer): using the phone's own model for 10 minutes".format(remoteLatencyMs))
             remoteSlowUntilMs = now + PC_RETRY_AFTER_MS
             remoteAnswers = 0
+            remote?.close()
         }
         source = "PC"
         deliver(meta, dets, latency)

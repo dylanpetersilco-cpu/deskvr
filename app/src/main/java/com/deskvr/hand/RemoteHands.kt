@@ -93,8 +93,13 @@ class RemoteHands(private val api: PcApi, private val controlPort: () -> Int) {
         }
     }
 
+    /** Links that failed or closed in a row without ever answering (reset by any answer). */
+    @Volatile var failuresInARow = 0
+        private set
+
     private fun lost(why: String) {
         socket = null
+        failuresInARow++
         if (state != State.UNAVAILABLE) { state = State.OFF; reason = why }
         inFlight.set(0); sentAt.clear()
     }
@@ -107,7 +112,7 @@ class RemoteHands(private val api: PcApi, private val controlPort: () -> Int) {
         try {
             val o = JSONObject(text)
             when (o.optString("type")) {
-                "ready" -> { state = State.READY; reason = ""; lastAnswerMs = SystemClock.uptimeMillis() }
+                "ready" -> { state = State.READY; reason = ""; lastAnswerMs = SystemClock.uptimeMillis(); failuresInARow = 0 }
                 "unavailable" -> { state = State.UNAVAILABLE; reason = o.optString("reason") }
                 "hands" -> {
                     val id = o.getLong("id")

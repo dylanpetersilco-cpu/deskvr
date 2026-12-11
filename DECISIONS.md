@@ -370,6 +370,14 @@ The brief changed: the Windows PC is the computer, the phone is the display clie
     that takes 45 frames in a row without producing anything is treated as dead: the stream ends and later
     streams use the next encoder (software x264 at worst) until the app restarts. Untested on his laptop.
 
+102. **The phone stops hammering a slow PC (11 Dec install check).** With VR running, the PC app sat at
+    90-100% of a core and took 4-28 s to answer; every video stream timed out (8 s) before it started, so
+    no PC picture arrived. The phone's PC hand-tracking link failed ("Read timed out") and was re-opened
+    every 8-10 s, and each re-open made the PC load its hand model again. After two failed links in a row
+    (or answers slower than 90 ms) the phone now uses its own model and leaves the PC link closed for 10
+    minutes. The video read timeout is 20 s (was 8 s). The saved hand look on his phone was "Real"; both
+    looks draw the solid hand in front with the outline, so that is fine. Untested until the next build.
+
 ## Things deliberately left out
 
 39. **Position tracking (6DoF) is off by default**: seated, rotation only, unless turned on in Settings (see 78).

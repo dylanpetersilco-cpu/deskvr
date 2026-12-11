@@ -102,7 +102,9 @@ class PcVideoContent(
                 // A planned reconnect (new resolution) keeps showing the last picture instead of a blank
                 // "Connecting" card: on Dylan's S23 that card flashed black every few seconds.
                 if (!hasFrame) statusText = "Connecting to PC…"
-                val call = api.client.newBuilder().readTimeout(java.time.Duration.ofSeconds(8)).build()
+                // 20 s: a busy laptop took 5-18 s to send the first byte of a stream (11 Dec), and with 8 s every
+                // stream timed out and retried, adding more load. A live stream sends at least once a second.
+                val call = api.client.newBuilder().readTimeout(java.time.Duration.ofSeconds(20)).build()
                     .newCall(Request.Builder().url(url).build())
                 call.execute().use { r ->
                     currentResponse = r
