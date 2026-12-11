@@ -35,6 +35,7 @@ sealed class TouchEvent {
  * fingertip a little, and that must not move the click.
  */
 class PinchTouch(var config: GestureConfig = GestureConfig()) {
+    private companion object { const val SETTLE_MS = 200L }
     enum class State { IDLE, PRESSED, LONG, DRAGGING }
 
     var state = State.IDLE
@@ -56,7 +57,9 @@ class PinchTouch(var config: GestureConfig = GestureConfig()) {
         return when (state) {
             State.IDLE -> null
             State.PRESSED, State.LONG -> when {
-                movedDeg > config.dragSlopDeg -> {
+                // Closing a pinch moves the fingertip itself: in its first moments a pinch needs twice the
+                // slop to become a drag, so a click on a video or a text box stays a click.
+                movedDeg > (if (nowMs - startMs < SETTLE_MS) config.dragSlopDeg * 2f else config.dragSlopDeg) -> {
                     afterLong = state == State.LONG
                     state = State.DRAGGING
                     TouchEvent.DragStart(startPoint, afterLong)

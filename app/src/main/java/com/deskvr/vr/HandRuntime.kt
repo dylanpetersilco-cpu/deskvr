@@ -80,6 +80,8 @@ class HandRuntime(val hand: Hand, cfg: GestureConfig) {
     var shape: HandShape? = null
     var gesture = HandGesture.NONE
     var wasPinching = false
+    /** When the current pinch began (render clock, ms). */
+    var pinchStartMs = 0L
 
     /** Landmarks predicted to the passthrough frame on screen (drives the hand mask). */
     var shown: HandLandmarks? = null

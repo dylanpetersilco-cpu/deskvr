@@ -85,7 +85,7 @@ data class GestureConfig(
      * 2.5, not 1.2: closing and opening the fingers, tracking jitter and a hand-held phone moved the
      * point more than 1.2 degrees, so many clicks turned into tiny scrolls instead.
      */
-    val dragSlopDeg: Float = 2.5f,
+    val dragSlopDeg: Float = 4f,
     /** Magnetic snap: a target this close (degrees) to the fingertip still counts as touched. */
     val hoverSnapDeg: Float = 1.5f,
     /** The hovered target grows by this much (degrees) so hover doesn't flicker at its edge. */
