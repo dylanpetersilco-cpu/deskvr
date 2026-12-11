@@ -760,6 +760,13 @@ def make_control_handler(cfg: common.Config):
                 elif t == "scroll":
                     dx = max(-20, min(20, int(msg.get("dx", 0))))
                     dy = max(-20, min(20, int(msg.get("dy", 0))))
+                    # Scroll what the hand points at (Windows scrolls the window under the pointer). Before,
+                    # it scrolled wherever the pointer was last left, often another window or display.
+                    if "x" in msg and "y" in msg and not held_buttons and not msg.get("window"):
+                        mons = monitors()
+                        idx = int(msg.get("monitor", 1))
+                        smon = mons[idx - 1] if 1 <= idx <= len(mons) else mons[0]
+                        mouse.position = common.normalized_to_absolute(smon, msg["x"], msg["y"])
                     mouse.scroll(dx, dy)
                 elif t == "key":
                     name = str(msg.get("key", "")).lower()

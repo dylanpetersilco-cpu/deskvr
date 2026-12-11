@@ -418,7 +418,11 @@ class VrScene(
             for (lm in frame.hands) {
                 val h = hands.getValue(lm.hand)
                 // Ignore stray far-away "hands" and single-result flickers (CardboardXR's gate).
-                if (!h.gate.onResult(proj?.palmDepth(lm) ?: 0.4f)) continue
+                // The "far stray hand" check is only for a NEW hand. A hand seen in the last second (or holding a
+                // window) is the same hand: a fist looks narrower, so its depth guess reads far, and after one
+                // missed result the gate refused the fist again and again (10 Dec: grabs dropped with a steady fist).
+                val known = grabs.held(h.hand) != null || h.touch.active || (h.lastSeenMs > 0L && nowMs - h.lastSeenMs < 1000L)
+                if (!h.gate.onResult(proj?.palmDepth(lm) ?: 0.4f, known)) continue
                 h.present = true; h.lastSeenMs = nowMs
                 h.pushLandmarks(lm, captureMs)
                 if (proj != null) h.depth.update(proj.palmDepth(lm), frame.captureNs / 1e9)

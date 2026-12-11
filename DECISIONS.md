@@ -337,6 +337,17 @@ The brief changed: the Windows PC is the computer, the phone is the display clie
     toward the camera for 1.5 s now also brings every screen back in front of you: PC screens in the desk
     preset, upright, others on a row below. Not yet confirmed on his phone.
 
+98. **Forgiving grabs, face-you tilt, scroll where you point (ff1c792 log, 10 Dec).** 23 of his 29 grabs
+    ended "LOST" after 0.5-5 s, six of them with the hand a steady fist. Cause: after a single missed result
+    the stray-hand gate treated the hand as new, and a fist (narrower palm) reads over 0.8 m away, so it was
+    refused again and again. A hand seen in the last second, or holding something, now passes at once. Like a
+    headset, a grab now lasts until the hand opens: relaxed or pinch readings keep the window moving (a hand
+    relaxed for 500 ms lets go), and a hand gone from view holds the window for 1.5 s (was 0.6 s). Twisting
+    to tilt was hard, so a moved window now turns to face you by itself (overhead: flat on the ceiling); the
+    twist only adds extra lean (8 degree dead zone, x1.5). Scrolling now moves the PC pointer to where the hand
+    points first (it scrolled wherever the pointer was last left), and a notch takes 3% of the screen (was 4%).
+    Not yet confirmed on his phone.
+
 ## Things deliberately left out
 
 39. **Position tracking (6DoF) is off by default**: seated, rotation only, unless turned on in Settings (see 78).
