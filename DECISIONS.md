@@ -363,6 +363,13 @@ The brief changed: the Windows PC is the computer, the phone is the display clie
     better than a chopped hand. The click cursor is bigger and high-contrast (white ring, dark edge, solid dot
     when pinched). Not yet confirmed on his phone.
 
+101. **Streams survive the laptop sleeping (ff1c792 log).** Four minutes into his test the laptop locked and
+    went into Modern Standby for 13 minutes; afterwards no stream ever decoded again (255 reconnects, the
+    encoder started each time but the phone timed out). The PC app now asks Windows to stay awake with the
+    display on while a headset watches (SetThreadExecutionState, per stream thread), and a hardware encoder
+    that takes 45 frames in a row without producing anything is treated as dead: the stream ends and later
+    streams use the next encoder (software x264 at worst) until the app restarts. Untested on his laptop.
+
 ## Things deliberately left out
 
 39. **Position tracking (6DoF) is off by default**: seated, rotation only, unless turned on in Settings (see 78).

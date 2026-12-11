@@ -132,6 +132,28 @@ def list_monitors() -> list[dict]:
 EVENTS = headset.EventBus()
 
 
+
+class EncoderStalled(RuntimeError):
+    """A hardware encoder that takes frames but gives nothing back."""
+
+
+# Encoders that stalled this run (see EncoderStalled); skipped for new streams until the app restarts.
+_STALLED_ENCODERS: set = set()
+# A hardware encoder may hold a few frames; this many in a row with no output means it is dead.
+STALL_FRAMES = 45
+def _keep_awake(on: bool) -> None:
+    """While a headset watches a display, keep Windows from sleeping or turning the display off (10 Dec: the
+    laptop went into Modern Standby 4 minutes into a session and the streams never recovered). The request
+    belongs to the calling thread, and each stream has its own thread, so it ends with that stream."""
+    if sys.platform != "win32":
+        return
+    try:
+        ES_CONTINUOUS, ES_SYSTEM_REQUIRED, ES_DISPLAY_REQUIRED = 0x80000000, 0x00000001, 0x00000002
+        flags = ES_CONTINUOUS | ((ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED) if on else 0)
+        ctypes.windll.kernel32.SetThreadExecutionState(flags)
+    except Exception:
+        pass
+
 class Stats:
     """Per-stream timings for /stats and the headset's diagnostics panel."""
     lock = threading.Lock()
@@ -377,12 +399,21 @@ class Handler(BaseHTTPRequestHandler):
                 mon = monitors[index]
                 tw, th = video.even_size(*common.fit_size(mon["width"], mon["height"], w, h))
                 try:
-                    enc = video.H264Encoder(tw, th, fps, kbps)
+                    order = [n for n in video.ENCODER_ORDER if n not in _STALLED_ENCODERS] or ["libx264"]
+                    enc = video.H264Encoder(tw, th, fps, kbps, order=order)
                 except Exception as e:
                     return self._deny(503, f"no H.264 encoder: {e}")
+                _keep_awake(True)
                 try:
                     self._send_video(enc, sct, mon, index, fps, key)
+                except EncoderStalled as e:
+                    # After the laptop slept (Modern Standby) the Quick Sync session can come back dead: no
+                    # error, just no output, so every viewer timed out and retried for ever (10 Dec log: 255
+                    # reconnects). Use the next encoder for the rest of this run.
+                    _STALLED_ENCODERS.add(enc.info.name)
+                    print(f"Video: {e}; {enc.info.name} disabled until DeskVR-PC restarts")
                 finally:
+                    _keep_awake(False)
                     enc.close()
         except DISCONNECTED:
             print(f"Video viewer {self.client_address[0]} disconnected (display {index})")
@@ -407,6 +438,7 @@ class Handler(BaseHTTPRequestHandler):
         n, cap_ms, enc_ms, sent, skipped = 0, 0.0, 0.0, 0, 0
         t_report = time.perf_counter()
         last_frame, last_sent, last_captured_us = None, 0.0, 0
+        silent = 0
         try:
             while True:
                 t0 = time.perf_counter()
@@ -429,6 +461,9 @@ class Handler(BaseHTTPRequestHandler):
                 if bgra is not None:
                     last_frame, last_captured_us = bgra, captured_us
                     packets = enc.encode(pointer.apply(bgra))
+                    silent = 0 if packets else silent + 1
+                    if silent >= STALL_FRAMES and enc.info.name != "libx264":
+                        raise EncoderStalled(f"{enc.info.name} returned nothing for {silent} frames")
                     t2 = time.perf_counter()
                     pts = captured_us
                     for flags, data in packets:
