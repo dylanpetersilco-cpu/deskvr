@@ -77,6 +77,9 @@ let `/open` and the pointer reach a disabled display; old headset shortcut press
 opening an app could move a chat window that jumped to the front; the PC's port check disagreed with its real
 bind; the hand worker could leak on disconnect. Two review findings were left on purpose (DECISIONS 73 settings
 reset; Windows port-reuse behaviour that can't be checked off Windows).
+Process slip: while merging the testing branch's latest hand fixes, commit 2b5dd22 was pushed with unresolved
+merge-conflict markers in four files. It never built; 229f099 resolved them minutes later (all core tests pass,
+Android build green). No build from 2b5dd22 reached the phone.
 
 **Not possible with this hardware (and what DeskVR does instead):** video into the S23 over USB-C (the cable
 carries the stream as data); arbitrary Android apps as screens (web screens and Windows apps instead);
