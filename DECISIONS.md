@@ -429,6 +429,12 @@ The brief changed: the Windows PC is the computer, the phone is the display clie
     marks these streams with an `X-DeskVR-Source` header; a PC without it (older build) would ignore
     `?source=` and send display 1, so the headset then falls back to MJPEG. Tests: three in
     test_server_http.py. Not tried on a real PC window.
+108. **The real mouse pointer shape (12 Dec).** Screens showed a fixed arrow even over text, so you couldn't
+    tell where a click would land in a text box. The PC now reads the pointer's current shape handle and has
+    Windows itself paint it (DrawIconEx) once on black and once on white; the difference gives colour and
+    transparency, including the inverting text cursor, which is drawn dark so it shows on white pages. Shapes
+    are cached per handle, a shape change re-sends the frame, and the old arrow remains the fallback. Pure
+    maths tested everywhere; drawing the real arrow and text cursor is tested on the Windows CI machine.
 
 ## Things deliberately left out
 
