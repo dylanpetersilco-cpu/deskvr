@@ -83,6 +83,8 @@ class HandRuntime(val hand: Hand, cfg: GestureConfig) {
     var wasPinching = false
     /** When the current pinch began (render clock, ms). */
     var pinchStartMs = 0L
+    /** When a real pinch (longer than a forming fist) last ended; a fist right after it is the pinch curling, not a grab. */
+    var pinchClickEndMs = -1_000_000L
 
     /** Landmarks predicted to the passthrough frame on screen (drives the hand mask). */
     var shown: HandLandmarks? = null

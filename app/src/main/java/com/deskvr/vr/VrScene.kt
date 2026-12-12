@@ -525,8 +525,11 @@ class VrScene(
         if (pinching && !h.wasPinching) { beginTouch(h, nowMs); h.pinchStartMs = nowMs }
         // A fist right after a pinch began is a fist forming (thumb meets index on the way): cancel, no click.
         // A pinch held longer was a real click whose release looked like a fist for a moment: still a click.
-        else if (!pinching && h.wasPinching) endTouch(h, nowMs,
-            cancelled = h.gesture == HandGesture.FIST && nowMs - h.pinchStartMs < FIST_FORMING_MS)
+        else if (!pinching && h.wasPinching) {
+            val forming = h.gesture == HandGesture.FIST && nowMs - h.pinchStartMs < FIST_FORMING_MS
+            if (!forming && h.touching != null) h.pinchClickEndMs = nowMs
+            endTouch(h, nowMs, cancelled = forming)
+        }
         h.wasPinching = pinching
     }
 
@@ -727,9 +730,13 @@ class VrScene(
             val ray = h.palmRay
             val canHover = h.present && ray != null && (h.gesture == HandGesture.OPEN || h.gesture == HandGesture.NONE) && !h.touch.active &&
                 h.reach >= cfg.hoverMinReach && !(h.web.isActive)
+            // A pinch that tightens into a fist is the click hand curling, not a grab: on 12 Dec two of Dylan's
+            // YouTube pinches turned into fists and dragged the window instead of clicking. No grab starts
+            // while pinching or for a moment after a pinch-click.
+            val pinchCurl = grabs.held(h.hand) == null && (h.touch.active || nowMs - h.pinchClickEndMs < PINCH_CURL_NO_GRAB_MS)
             val over = if (canHover) h.grabHover.update(nowMs) { dx, dy -> grabTargetAt(offsetRay(ray!!, dx, dy), nowMs) }
                 else { h.grabHover.reset(); null }
-            inputs[h.hand] = HandInput(h.present, h.gesture, over, ray?.direction, h.reach, ray?.origin ?: headPos, roll = h.shown?.let { lm ->
+            inputs[h.hand] = HandInput(h.present, if (pinchCurl) HandGesture.NONE else h.gesture, if (pinchCurl) null else over, ray?.direction, h.reach, ray?.origin ?: headPos, roll = h.shown?.let { lm ->
                 kotlin.math.atan2(lm.py(LM.PINKY_MCP) - lm.py(LM.INDEX_MCP), lm.px(LM.PINKY_MCP) - lm.px(LM.INDEX_MCP))
             })
         }
@@ -2239,6 +2246,8 @@ class VrScene(
         private const val CORNER_ZONE = 0.4f
         /** A pinch that turns into a fist sooner than this was a fist forming, not a click. */
         private const val FIST_FORMING_MS = 150L
+        /** No window grab starts this long after a pinch-click ended (the hand curling into a fist). */
+        private const val PINCH_CURL_NO_GRAB_MS = 700L
         /** Opacity of the camera picture of your hand drawn in front of the screens. */
         private const val REAL_HAND_IN_FRONT_ALPHA = 1f
         /** Size of the shape that carries the camera hand over the screens (1 = snug around the fingers). */

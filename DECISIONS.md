@@ -465,6 +465,13 @@ collide with the hardware-testing thread's numbers.
     each touch outcome ("Touch PC_MONITOR 3: Click") and the PC logs each mouse press and release, so the
     next test proves where clicks go. Gesture settings version 7. Test: HeldPinchClickTest.
 
+111. **A pinch that curls into a fist doesn't grab the window (12 Dec YouTube test).** Two of Dylan's pinches on
+    YouTube tightened into a fist 0.5-1 s later; the fist then started a window grab, so instead of a click
+    the window moved. A pinch-click that ends as a fist now still clicks, and no grab can start while
+    pinching or for 0.7 s after a pinch-click; to move a window, open the hand first, then make a fist (as
+    before). (That test ran on the older build, where a held pinch was also a long touch on the web page;
+    decision 110 already fixed that.)
+
 DX1. **Samsung's own DeX can't be the picture; DeskVR builds the same thing.** DeX (One UI 8 rebuilt
      it on Android 16's desktop mode) starts only on a physical HDMI/USB-C or Miracast display; no app
      can host it in its own view (see 88). So DeX mode makes its own phone desktop: a virtual display
