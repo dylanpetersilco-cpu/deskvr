@@ -22,7 +22,8 @@ data class ScreenState(
     /** Hidden from view; its stream is paused. Brought back by Home (gather) or Show all. */
     val minimized: Boolean = false,
 ) {
-    val rect: WorldRect get() = WorldRect.forScreen(pose, size, curved, tilt, turn)
+    // Always drawn straight: tilt and turn (from old saved layouts) are ignored (Dylan, 12 Dec: no rotating).
+    val rect: WorldRect get() = WorldRect.forScreen(pose, size, curved)
     val isWeb: Boolean get() = kind == ScreenKind.BROWSER || kind == ScreenKind.CLAUDE || kind == ScreenKind.YOUTUBE
 }
 

@@ -217,26 +217,21 @@ class GrabTest {
         assertTrue(ev is GrabEvent.Ended)
     }
 
-    @Test fun twistingAHeldFistTiltsTheWindowInSteps() {
+    @Test fun screensNeverTiltOrRotate() {
+        // Dylan, 12 Dec: "The monitor should always be just straight ... No rotating them at all."
         val c = WindowGrabController(noSmoothing())
         val w = Windows(window())
         val d = dirYaw(0f)
         var t = 0L
-        fun step(g: HandGesture, rollDeg: Float, over: GrabTarget? = null, frames: Int = 1) = repeat(frames) {
-            c.update(mapOf(Hand.RIGHT to HandInput(true, g, over, d, 0.5f, roll = Math.toRadians(rollDeg.toDouble()).toFloat())), w, 0.033f, t); t += 33
-        }
-        fun tiltDeg() = Math.toDegrees(w.s.tilt.toDouble()).toFloat()
+        fun step(g: HandGesture, rollDeg: Float, over: GrabTarget? = null) =
+            c.update(mapOf(Hand.RIGHT to HandInput(true, g, over, d, 0.5f, roll = Math.toRadians(rollDeg.toDouble()).toFloat())), w, 0.033f, t).also { t += 33 }
         step(HandGesture.OPEN, 0f, body); step(HandGesture.FIST, 0f)
-        step(HandGesture.FIST, 6f, frames = 10)   // inside the dead zone: an ordinary move never tilts
-        assertEquals(0f, w.s.tilt, 1e-4f)
-        // Wobbling +-5 degrees around a 20 degree twist never flickers between steps.
-        val seen = HashSet<Float>()
-        for (i in 0 until 30) { step(HandGesture.FIST, if (i % 2 == 0) 25f else 15f); if (i > 10) seen += tiltDeg() }
-        assertEquals(1, seen.size)
-        step(HandGesture.FIST, 40f, frames = 15) // 32 past the dead zone -> 2 steps of 15
-        assertEquals(30f, tiltDeg(), 0.5f)
-        step(HandGesture.FIST, -120f, frames = 15) // far the other way: stops at flat
-        assertEquals(-90f, tiltDeg(), 0.5f)
+        for (r in listOf(20f, 60f, -90f, 120f)) repeat(10) { step(HandGesture.FIST, r) }
+        assertEquals(0f, w.s.tilt, 1e-6f)
+        // Old saved tilts are ignored when drawing.
+        val tilted = w.s.copy(tilt = 0.8f, turn = 0.5f)
+        assertEquals(w.s.rect.normal.x, tilted.rect.normal.x, 1e-5f)
+        assertEquals(w.s.rect.normal.y, tilted.rect.normal.y, 1e-5f)
     }
 
     @Test fun aDroppedWindowStaysWhereItWasWhenTheHandOpened() {
@@ -267,18 +262,9 @@ class GrabTest {
         assertEquals(Math.toDegrees(dropped.toDouble()), Math.toDegrees(w.s.pose.yaw.toDouble()), 0.6)
     }
 
-    @Test fun aWindowMovedOverheadLiesFlatFacingYou() {
-        val c = WindowGrabController(noSmoothing())
-        val w = Windows(window())
-        var t = grabWith(c, w, Hand.RIGHT, dirYaw(0f), 0.5f, 0)
-        for (p in listOf(15f, 30f, 45f)) { c.update(mapOf(Hand.RIGHT to HandInput(true, HandGesture.FIST, null, dirYaw(0f, p), 0.5f)), w, 0.033f, t); t += 33 }
-        assertEquals(45f, Math.toDegrees(w.s.pose.pitch.toDouble()).toFloat(), 1f)
-        assertEquals(-45f, Math.toDegrees(w.s.tilt.toDouble()).toFloat(), 1f) // leans to face you
-    }
-
-    @Test fun aScreenCanGoAlmostOverhead() {
-        val p = GrabMotion.targetPose(ScreenPose(0f, 1.0f, 1.2f), dirYaw(0f), dirYaw(0f, 40f), 0.5f, 0.5f, cfg)
-        assertTrue(Math.toDegrees(p.pitch.toDouble()) > 80.0)
+    @Test fun anUprightScreenStopsWhereItCanStillBeRead() {
+        val p = GrabMotion.targetPose(ScreenPose(0f, 0.6f, 1.2f), dirYaw(0f), dirYaw(0f, 40f), 0.5f, 0.5f, cfg)
+        assertEquals(ScreenPose.MAX_PITCH, p.pitch, 1e-4f)
     }
 
     @Test fun heldWindowFollowsHandKeepingOffset() {

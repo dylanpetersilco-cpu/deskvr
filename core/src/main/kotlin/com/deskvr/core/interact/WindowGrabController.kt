@@ -98,34 +98,10 @@ class WindowGrabController(config: GestureConfig = GestureConfig()) {
                     val t = GrabMotion.targetPose(start, m.startHandDir, m.lastHandDir, m.startReach, inp.reach, config)
                     val pose = filters.getValue(h).filter(t, dtSec)
                     windows.setPose(id, pose)
-                    // Like a headset, a moved window turns to face you: move it overhead and it lies flat on the
-                    // ceiling, 45 degrees up and it leans 45 degrees. Twisting the fist like a knob adds a lean
-                    // of your own on top (clockwise: top away; anticlockwise: top toward you), after a small dead
-                    // zone so ordinary moves don't add any.
-                    // The twist is smoothed and moves the window in 15-degree steps (detents) with some
-                    // hysteresis: the knuckle line wobbles by several degrees from frame to frame, and a
-                    // continuous mapping made the tilt jitter and hard to set (Dylan, 11 Dec: "you can barely
-                    // control the tilting").
-                    val roll = inp.roll
-                    val r0 = rollStart[h]
-                    if (roll != null && r0 == null) rollStart[h] = roll
-                    else if (roll != null && r0 != null) {
-                        val raw = wrap(roll - r0)
-                        val prev = twistSmooth[h] ?: raw
-                        val a = (dtSec / TILT_SMOOTH_S).coerceIn(0f, 1f)
-                        val d = prev + (raw - prev) * a
-                        twistSmooth[h] = d
-                        val dz = Math.toRadians(TILT_DEAD_ZONE_DEG.toDouble()).toFloat()
-                        val past = if (kotlin.math.abs(d) <= dz) 0f else (d - kotlin.math.sign(d) * dz) * TILT_GAIN
-                        val stepRad = Math.toRadians(TILT_STEP_DEG.toDouble()).toFloat()
-                        val cur = twistStep[h] ?: 0
-                        val x = past / stepRad
-                        // Change detent only once clearly past the halfway point (hysteresis).
-                        twistStep[h] = if (kotlin.math.abs(x - cur) > 0.5f + TILT_HYSTERESIS) kotlin.math.round(x).toInt() else cur
-                    }
-                    val twist = (twistStep[h] ?: 0) * Math.toRadians(TILT_STEP_DEG.toDouble()).toFloat()
-                    val tilt = (-pose.pitch + (tiltStart[h] ?: 0f) + twist).coerceIn(-MAX_TILT, MAX_TILT)
-                    if (kotlin.math.abs(tilt - s.tilt) > 1e-3f) windows.setTilt(id, tilt)
+                    // Screens are never tilted or turned (Dylan, 12 Dec: "The monitor should always be just
+                    // straight ... No rotating them at all"). A moved screen simply faces you.
+                    if (s.tilt != 0f) windows.setTilt(id, 0f)
+                    val tilt = 0f
                     val hist = poseHistory.getValue(h)
                     hist.addLast(Triple(nowMs, pose, tilt))
                     while (hist.size > 2 && nowMs - hist.first().first > 1000) hist.removeFirst()
@@ -206,7 +182,6 @@ class WindowGrabController(config: GestureConfig = GestureConfig()) {
                     val back = poseHistory.getValue(h).lastOrNull { it.first <= at }
                     if (back != null && windows.state(ev.windowId) != null) {
                         windows.setPose(ev.windowId, back.second)
-                        windows.setTilt(ev.windowId, back.third)
                     }
                 }
                 poseHistory.getValue(h).clear(); twistSmooth.remove(h); twistStep.remove(h); lastFirmMs.remove(h)
