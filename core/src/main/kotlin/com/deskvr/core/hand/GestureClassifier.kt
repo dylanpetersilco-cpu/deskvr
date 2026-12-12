@@ -117,7 +117,11 @@ class GestureClassifier(var config: GestureConfig = GestureConfig()) {
         if (wasFist && (s.middle + s.ring) / 2f < c.fistReleaseAbove && s.index < 0.95f) return HandGesture.FIST
         // Pinch before fist: a pinch with the other fingers curled looks like a fist except for the thumb
         // touching the index (Dylan's pinches were all being read as fists).
-        val wasPinch = current == HandGesture.PINCH
+        // Hysteresis also while a pinch is only starting (the previous raw result was a pinch): on Dylan's goggles
+        // test every pinch read 0.28-0.39 for one or two samples, then 0.43+ while the fingers were still
+        // together, so it never lasted the debounce and no click happened. A Schmitt trigger on the raw value
+        // (close below the close threshold, open only above the open threshold) holds it.
+        val wasPinch = current == HandGesture.PINCH || raw == HandGesture.PINCH
         val closeAt = if (s.index >= c.pinchIndexOpenReach) c.pinchCloseRatio else c.pinchCloseCurledRatio
         val pinchClosed = if (wasPinch) s.pinchRatio < c.pinchOpenRatio else s.pinchRatio < closeAt
         if (pinchClosed && s.index > c.pinchIndexMinReach) return HandGesture.PINCH

@@ -436,6 +436,16 @@ The brief changed: the Windows PC is the computer, the phone is the display clie
     are cached per handle, a shape change re-sends the frame, and the old arrow remains the fallback. Pure
     maths tested everywhere; drawing the real arrow and text cursor is tested on the Windows CI machine.
 
+109. **Goggles test, 12 Dec: no tilt, pinch hysteresis, PC-offline notice.** Dylan decided screens are never
+    tilted or rotated ("The monitor should always be just straight ... No rotating them at all"): the twist
+    tilt, the orientation and portrait-rotate buttons are gone, saved tilts are ignored when drawing, and
+    since an upright screen overhead can't be read, screens go up or down at most 1.0 rad (was 1.48). His
+    log showed no PC connection at all (the laptop app wasn't running), so PC clicks could not have worked;
+    the headset now says "Can't reach your PC" at start. It also showed every pinch reading tight
+    (0.28-0.39) for only one or two samples and then 0.43+ with the fingers still together, so no pinch ever
+    passed the debounce: the classifier now keeps a starting pinch until the fingers clearly open (the same
+    0.65 release threshold as a held pinch). Test: aPinchThatReadsLooseAfterItsFirstSampleStillPinches.
+
 ## Things deliberately left out
 
 39. **Position tracking (6DoF) is off by default**: seated, rotation only, unless turned on in Settings (see 78).

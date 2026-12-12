@@ -66,4 +66,19 @@ class RealHandThresholdsTest {
         c.update(shape(0.50f, 0.24f, 0.20f, 0.33f, 0.40f, false, false), t); t += 33
         assertEquals(HandGesture.FIST, c.current)
     }
+
+    // Goggles test (12 Dec): a pinch read 0.36 for one sample, then 0.43-0.5 with the fingers still together,
+    // so it never lasted the 35 ms debounce and nothing was clicked.
+    @Test fun aPinchThatReadsLooseAfterItsFirstSampleStillPinches() {
+        val c = GestureClassifier(GestureConfig())
+        var t = 0L
+        var g = HandGesture.NONE
+        for (p in listOf(1.1f, 0.9f, 0.36f, 0.45f, 0.48f, 0.44f)) {
+            g = c.update(shape(1.00f, 0.71f, 0.60f, 0.69f, p, true, false), t); t += 33
+        }
+        assertEquals(HandGesture.PINCH, g)
+        // And it lets go once the fingers clearly part.
+        repeat(4) { g = c.update(shape(1.00f, 0.71f, 0.60f, 0.69f, 0.9f, true, false), t); t += 33 }
+        assertEquals(false, g == HandGesture.PINCH)
+    }
 }

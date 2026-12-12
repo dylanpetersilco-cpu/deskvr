@@ -279,6 +279,12 @@ class VrScene(
             // Only with no PC reachable does a web page open on the phone instead.
             val firstStart = saved.isEmpty()
             refreshPcInfo { info, _ ->
+                // PC screens but no PC: say so plainly instead of leaving blank screens (12 Dec: Dylan tested
+                // with the laptop app not running and read it as "clicking does not work").
+                if (info == null && pcApi.configured && screens.any { it.state.kind == ScreenKind.PC_MONITOR }) {
+                    showMessage("Can't reach your PC. Start DeskVR on the laptop and keep the cable plugged in.", SystemClock.uptimeMillis(), icon = "alert")
+                    Log.w(TAG, "PC not reachable at VR start")
+                }
                 if (!firstStart || screens.isNotEmpty()) return@refreshPcInfo
                 val now = SystemClock.uptimeMillis()
                 if (info != null && info.monitors.isNotEmpty()) addAllMonitors(now)
