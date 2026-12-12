@@ -44,6 +44,7 @@ The hand-landmark model file comes from Google's MediaPipe model card (Apache-2.
 | websockets | 17.4 | BSD-3-Clause | input bridge |
 | cryptography | 51.0.1 | Apache-2.0 OR BSD-3-Clause | makes the PC's TLS certificate once (encrypted link) |
 | pynput | 1.8.2 | LGPL-3.0 | mouse/keyboard (used unmodified) |
+| psutil | 7.2.2 | BSD-3-Clause | PC CPU and memory numbers for the performance report |
 | mediapipe (with opencv-contrib-python, matplotlib, absl-py, flatbuffers, sounddevice) | 1.3.0 | Apache-2.0 (deps: Apache-2.0 / PSF-style / BSD / MIT) | hand tracking on the PC; model file hand_landmarker.task (Apache-2.0) bundled |
 | Android platform-tools (adb) | latest | Android SDK licence | **not bundled**: downloaded by the user's own click from Google, after agreeing to Google's terms |
 | qrcode | 8.2 | BSD-3-Clause | pairing QR |

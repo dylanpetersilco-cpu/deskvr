@@ -39,6 +39,7 @@ import com.deskvr.core.interact.TouchRay
 import com.deskvr.core.interact.WindowAccess
 import com.deskvr.core.interact.WindowGrabController
 import com.deskvr.core.perf.PerfLog
+import com.deskvr.perf.PhoneLoad
 import com.deskvr.core.interact.WindowPart
 import com.deskvr.core.render.RenderLayer
 import com.deskvr.core.render.RenderPlan
@@ -239,6 +240,11 @@ class VrScene(
     private var perfTempC = Float.NaN
     private var handLatencySumMs = 0f
     private var handLatencyCount = 0
+    private val phoneLoad = PhoneLoad()
+    /** The PC's own measured load, fetched off the GL thread every 5 s while VR runs. */
+    @Volatile private var pcLoad: Map<String, Float> = emptyMap()
+    @Volatile private var pcLoadFetching = false
+    private var lastPcLoadMs = 0L
     private var lastThermalCheckMs = 0L
     private var lastThermalOffer = -1
     private var lastThermal = 0
@@ -1699,6 +1705,21 @@ class VrScene(
         if (settings.handTrackingEnabled) perf.add("hand results per second", handTracker.resultFps)
         lastHandFrame?.let { perf.add("hand model inference (ms)", it.inferenceMs.toFloat()) }
         perf.add("head sensor rate (Hz)", head.sampleRateHz)
+        if (head.lastSampleNs > 0) perf.add("head sample age at sampling (ms)",
+            (SystemClock.elapsedRealtimeNanos() - head.lastSampleNs) / 1e6f)
+        perf.add("phone CPU use by DeskVR (%)", phoneLoad.cpuPercent())
+        perf.add("phone GPU busy (%)", phoneLoad.gpuPercent())
+        if (pcApi.configured) {
+            pcApi.clock.errorUs?.let { perf.add("network round trip, best (ms)", it * 2 / 1000f) }
+            for ((k, v) in pcLoad) perf.add(k, v)
+            if (nowMs - lastPcLoadMs >= 5000 && !pcLoadFetching && screens.any { it.content is PcScreen }) {
+                lastPcLoadMs = nowMs; pcLoadFetching = true
+                Thread {
+                    try { pcLoad = pcApi.fetchLoad() } catch (e: Exception) { Log.d(TAG, "PC load: ${e.message}") }
+                    finally { pcLoadFetching = false }
+                }.start()
+            }
+        }
         val rt = Runtime.getRuntime()
         perf.add("app memory, Java + native (MB)",
             ((rt.totalMemory() - rt.freeMemory()) + android.os.Debug.getNativeHeapAllocatedSize()) / 1_048_576f)
@@ -1709,6 +1730,7 @@ class VrScene(
             perf.add("display ${pc.monitor} PC capture to decoded (ms)", pc.videoLatencyMs)
             perf.add("display ${pc.monitor} decode (ms)", pc.videoDecodeMs)
             perf.add("display ${pc.monitor} video fps", pc.videoFps)
+            perf.add("display ${pc.monitor} bandwidth (Mbit/s)", pc.videoMbit)
         }
     }
 

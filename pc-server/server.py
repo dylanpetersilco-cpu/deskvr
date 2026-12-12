@@ -55,6 +55,7 @@ import deskvr_hands as hands
 import deskvr_headset as headset
 import deskvr_modes as modes
 import deskvr_pairing as pairing
+import deskvr_perf as perf
 import deskvr_tls as tls
 import deskvr_usb as usb
 import deskvr_video as video
@@ -252,7 +253,7 @@ class Handler(BaseHTTPRequestHandler):
                                if data["windows_supported"] else [])
             return self._json(data)
         if url.path == "/stats":
-            return self._json({"streams": Stats.snapshot()})
+            return self._json({"streams": Stats.snapshot(), "pc": perf.LOAD.snapshot()})
         if url.path == "/time":
             return self._json({"now_us": video.now_us()})
         if url.path == "/events":

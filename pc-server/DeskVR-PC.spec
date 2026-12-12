@@ -15,7 +15,7 @@ a = Analysis(
     binaries=_mp_bins,
     hiddenimports=["app", "vdd", "deskvr_common", "deskvr_capture", "deskvr_displays", "deskvr_pairing",
                    "deskvr_usb", "deskvr_video", "deskvr_windows", "deskvr_apppage", "deskvr_tls", "dxcam", "av", "numpy",
-                   "deskvr_cursor", "deskvr_hands", "deskvr_headset", "deskvr_modes",
+                   "deskvr_cursor", "deskvr_hands", "deskvr_headset", "deskvr_modes", "deskvr_perf", "psutil",
                    "pystray._win32", "pynput.keyboard._win32", "pynput.mouse._win32",
                    ] + _mp_hidden,
     excludes=["pytest"],

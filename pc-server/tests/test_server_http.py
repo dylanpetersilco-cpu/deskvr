@@ -259,3 +259,12 @@ def test_pointer_follows_gaze_moves_only_when_on_another_display(running, monkey
     assert json.load(urllib.request.urlopen(f"{base}/pointer/to?token=tok123&monitor=1"))["moved"] is False
     assert json.load(urllib.request.urlopen(f"{base}/pointer/to?token=tok123&monitor=2"))["moved"] is True
     assert moved_to == [(1920 + 960, 540)]
+
+
+def test_stats_reports_pc_cpu_and_memory(running):
+    base, _ = running
+    data = json.load(urllib.request.urlopen(f"{base}/stats?token=tok123", timeout=10))
+    pc = data["pc"]
+    assert 0 <= pc["cpu_pct"] <= 100
+    assert pc["companion_mem_mb"] > 0
+    assert "streams" in data

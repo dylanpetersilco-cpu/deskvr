@@ -16,4 +16,5 @@ interface PcScreen {
     val videoLatencyMs: Float get() = -1f
     val videoDecodeMs: Float get() = -1f
     val videoFps: Float get() = -1f
+    val videoMbit: Float get() = -1f
 }
