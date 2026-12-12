@@ -436,6 +436,60 @@ The brief changed: the Windows PC is the computer, the phone is the display clie
     are cached per handle, a shape change re-sends the frame, and the old arrow remains the fallback. Pure
     maths tested everywhere; drawing the real arrow and text cursor is tested on the Windows CI machine.
 
+## Phone-only Samsung DeX mode (12 December 2026)
+
+Dylan asked (9 Dec) for a mode that drops the Windows PC and runs everything from the S23 alone,
+chosen on the menu before starting. He accepted one real desktop plus floating DeskVR windows (not
+three independent monitors) and Android apps instead of Windows apps. Numbered DX so they can't
+collide with the hardware-testing thread's numbers.
+
+DX1. **Samsung's own DeX can't be the picture; DeskVR builds the same thing.** DeX (One UI 8 rebuilt
+     it on Android 16's desktop mode) starts only on a physical HDMI/USB-C or Miracast display; no app
+     can host it in its own view (see 88). So DeX mode makes its own phone desktop: a virtual display
+     with Android apps in resizable windows, drawn into the headset. The label says "Samsung DeX mode"
+     because that is what Dylan asked for by name; README 5e says plainly what it is.
+DX2. **Shizuku (API: MIT; app: Apache-2.0, free) gives the needed rights without a PC or root.** An
+     ordinary app may only make private virtual displays, and Android refuses to open other apps on
+     them (only apps marked "allowEmbedded" may). A trusted display needs the shell user's rights.
+     Shizuku starts once per phone restart through Wireless debugging on the phone itself, then runs
+     DeskVR's helper (`DexUserService`) as the shell user. Alternatives rejected: root (not on his
+     phone), a PC with adb (the mode is PC-free), writing our own wireless-adb pairing (Shizuku is the
+     maintained, solved version of exactly that; Dylan asked to reuse rather than rebuild).
+DX3. **Display and input code follows scrcpy (Apache-2.0).** Flags per Android version as in scrcpy's
+     `--new-display` (public, presentation, own content only, trusted, own focus, always unlocked,
+     destroy content on removal; the desktop also gets system decorations), a context that names the
+     shell package, `injectInputEvent` with `setDisplayId`, and the IME placed inside the display
+     (`setDisplayImePolicy` LOCAL) so a text box's keyboard shows in the headset, not over the VR view.
+     Credited in THIRD_PARTY.md. scrcpy's own server isn't used: it encodes video for a PC, while here
+     the display draws straight into a DeskVR SurfaceTexture (passed over the binder): no encoding,
+     no copy beyond the usual mipmapped texture copy.
+DX4. **One desktop plus up to three app windows (4 phone displays at most).** Apps open on the
+     desktop in freeform windows when the phone supports them (Samsung does), otherwise full-screen;
+     "Own window" gives an app its own floating screen. Every display costs phone GPU time, so 4 is the
+     cap. Desktop: 1600x900 at 220 dpi ("Bigger text", default, readable in a headset) or 1920x1080 at
+     180 dpi ("More space"); app windows 1280x800. The picture keeps its shape (letterboxed) when a
+     screen is resized, like PC displays.
+DX5. **Input is touch, not mouse.** A pinch is a finger on that display: tap, long press and
+     pinch-drag scrolling are each app's own touch handling, so they behave like on the phone. Back is
+     a button on the screen's top bar (Android's Back for that display). Keys from a Bluetooth
+     keyboard, DeskVR's keyboard and dictation go to the focused phone display.
+DX6. **Same hands, same rules.** DeX screens are ordinary DeskVR screens, so hands are drawn in front
+     of them, and moving (fist), two-handed resize, tilt, minimize and layouts all work unchanged. Hand
+     tracking always runs on the phone in DeX mode (there is no PC). Everything in the Apps panel is
+     reachable with one hand (Dylan tests holding the phone in the other).
+DX7. **Menu and dock: "Apps" replaces "PC Screen" in DeX mode.** Browser, Claude and YouTube open in
+     the phone's browser on the DeX desktop (as PC mode opens them on a PC screen); without the helper
+     they open as DeskVR web screens. Generic icons only: no app logos are drawn.
+DX8. **Nothing is left running.** Leaving VR stops the helper; its displays and the apps on them
+     close (the same lesson as the PC's virtual displays left on). If DeskVR crashes the helper notices
+     (binder death) and does the same. When VR is only paused, the displays stay and reconnect to the
+     new GL context, so apps keep their state. DeX mode keeps its own saved layout, separate from the
+     PC layout; workspaces skip screens of the other mode.
+DX9. **Without Shizuku DeX mode still starts**, with DeskVR's web screens only, and the start screen
+     shows the setup steps (Get Shizuku, Open Shizuku, Allow DeskVR), re-checked every 2 s.
+     **Not tried on a phone:** the trusted display, app launching, injection and the keyboard
+     placement all depend on Samsung's Android build, and only the S23 can prove them.
+
 ## Things deliberately left out
 
 39. **Position tracking (6DoF) is off by default**: seated, rotation only, unless turned on in Settings (see 78).

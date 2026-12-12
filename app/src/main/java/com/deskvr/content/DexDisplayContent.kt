@@ -104,7 +104,7 @@ class DexDisplayContent(
             statusText = if (desktop) null else "Opening $title…"
             Log.i(TAG, "Screen $screenId shows phone display $id (${spec.width}x${spec.height}, desktop=$desktop)")
             if (component != null) {
-                val why = svc.launchApp(id, component, freeform = desktop && DexBridge.freeformSupported(context))
+                val why = svc.launchApp(id, component, desktop && DexBridge.freeformSupported(context))
                 if (why.isNotEmpty()) { statusText = "$title didn't open: $why"; onNotice("$title didn't open: $why") }
             }
             runPending(svc, id)
@@ -116,13 +116,13 @@ class DexDisplayContent(
 
     /** Opens another app on this display (desktop: in a new window). Waits for the display if it is still being made. */
     fun launch(component: String, label: String) = call(queue = true) { svc, id ->
-        val why = svc.launchApp(id, component, freeform = desktop && DexBridge.freeformSupported(context))
+        val why = svc.launchApp(id, component, desktop && DexBridge.freeformSupported(context))
         if (why.isNotEmpty()) onNotice("$label didn't open: $why")
     }
 
     /** Opens a web address in the phone's browser on this display. */
     fun openUrl(url: String, label: String) = call(queue = true) { svc, id ->
-        val why = svc.openUrl(id, url, freeform = desktop && DexBridge.freeformSupported(context))
+        val why = svc.openUrl(id, url, desktop && DexBridge.freeformSupported(context))
         if (why.isNotEmpty()) onNotice("$label didn't open: $why")
     }
 
