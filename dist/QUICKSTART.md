@@ -6,6 +6,14 @@
 2. Plug the phone into the PC with a USB-C cable (the default connection; it works on school Wi-Fi).
 3. Open DeskVR on the phone and put it in the headset. Your screens come back where you left them.
 
+**No PC: Samsung DeX mode (phone only)**
+1. Open DeskVR on the phone and tap **Samsung DeX mode (phone only)** instead of **My laptop / PC**.
+2. First time only: follow the **Samsung DeX mode** card on the same screen (install the free
+   Shizuku app, start it via Wireless debugging, tap **Allow DeskVR**). After a phone restart, open
+   Shizuku and start it again.
+3. In the headset: **Apps** (menu or dock) lists your phone's apps. Pinch one to open it on the
+   desktop, or choose **Own window** first for a floating screen of its own. Exit VR closes them.
+
 **USB-C cable, once**
 1. In the DeskVR window on the PC, press **Get USB tools (adb) from Google** (about 7 MB, free).
 2. On the phone: Settings > About phone > Software information > tap **Build number** 7 times, then

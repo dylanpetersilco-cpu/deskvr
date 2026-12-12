@@ -13,6 +13,8 @@ okhttp = "5.5.1"
 junit = "4.13.2"
 zxing = "3.5.4"
 arcore = "1.57.0"
+# Shizuku API (MIT): lets DeX mode run a small helper with Android's shell rights, no PC and no root.
+shizuku = "13.1.5"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -32,6 +34,8 @@ geckoview = { group = "org.mozilla.geckoview", name = "geckoview", version.ref =
 okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 arcore = { group = "com.google.ar", name = "core", version.ref = "arcore" }
+shizuku-api = { group = "dev.rikka.shizuku", name = "api", version.ref = "shizuku" }
+shizuku-provider = { group = "dev.rikka.shizuku", name = "provider", version.ref = "shizuku" }
 zxing-core = { group = "com.google.zxing", name = "core", version.ref = "zxing" }
 android-gradle-plugin = { group = "com.android.tools.build", name = "gradle", version.ref = "agp" }
 

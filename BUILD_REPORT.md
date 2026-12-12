@@ -40,7 +40,7 @@ only hardware evidence.
 | 9 | Resolution, refresh rate, portrait of a Windows display | Resolution and portrait verified in CI | Refresh rate is set with the mode; not on your PC |
 | 10 | Connection quality, error messages, reconnect | Done, not hardware-tested | Back-off reconnect, live overlay, PC window status |
 | 11 | USB-C investigated honestly; Wi-Fi alternative; Bluetooth not for video | Done, not hardware-tested | Cable = data (adb or tethering), default; S23 can't take video in. Comparison table: ARCHITECTURE.md |
-| 12 | Samsung DeX evaluated | Done | Not used for the PC mode; reasons in DECISIONS 80 |
+| 12 | Samsung DeX evaluated | Done | Not used for the PC mode; reasons in DECISIONS 88. Phone-only DeX mode built: row 38 |
 | 13 | Android app builds | Verified in CI | Debug + release APK, lint as error |
 | 14 | Android app launches | Phone screen verified once on an emulator in CI; opened by Dylan on his S23 | One emulator run (x86_64, ARM translation, software GPU, fake camera) showed the phone screen running without a crash. The VR view started and set up the camera, then the emulator's ARM translation aborted inside MediaPipe (an emulator limit). The fixed check (VR with hands off) never completed: on GitHub's 2-core machines the emulator didn't finish booting. The check is now **manual only** (Run workflow), not run on every push, so launch is proven by that one run, not by each build |
 | 15 | Stereo VR rendering for the headset's lenses | Done, not hardware-tested | Lens fill fixed after Dylan's report |
@@ -59,13 +59,14 @@ only hardware evidence.
 | 28 | Windows keyboard, text, focus per monitor | Done, not hardware-tested | Focus follows the screen you use |
 | 29 | Physical keyboard and mouse; virtual keyboard; dictation | Done, not hardware-tested | Keyboard-and-mouse mode with gaze focus |
 | 30 | Polished interface, settings for quality and tracking | Done, not hardware-tested | "Feels finished" is Dylan's call |
-| 31 | Android apps alongside Windows | Partly done | Web pages as screens; arbitrary Android apps **not possible** (Android allows it only for system apps) |
+| 31 | Android apps alongside Windows | Partly done | PC mode: web pages as screens. Arbitrary Android apps now run in phone-only DeX mode (row 38) through the Shizuku helper; mixing them into PC mode is not done |
 | 32 | Research of all 16 resources, licences | Done | AUDIT.md |
 | 33 | Automated tests and regression testing | Verified in CI | Every push: core, app, PC tests, Windows smoke tests. The emulator launch check is manual only |
 | 34 | Performance measured | Done, not hardware-tested | PC capture/encode measured on VMs. The phone now records a measured report of every VR session, covering every stage-6 item: fps and CPU frame time; camera picture age; hand tracking capture-to-result latency and inference time; head sensor rate and sample age; per display PC capture time, PC encode time, PC-to-decoded latency, decode time, fps and bandwidth; network round trip; phone CPU use, phone GPU busy (only where the phone lets apps read it), memory; PC CPU, GPU 3D use (Windows performance counters), memory and the companion's own CPU and memory (psutil, BSD-3); thermal status, battery temperature and drain per hour. Each with median, 95th percentile, min and max. It is saved when VR closes and included in the debug report. No numbers from the S23 exist yet: they appear the first time a session is run on it |
 | 35 | Thermal control | Done, not hardware-tested | Thermal status, low-power offer, auto-throttle |
 | 36 | Free tools only | Done | ARCore and Play Services for AR are free |
 | 37 | Docs, decisions, continuation point | Done | This file, DECISIONS.md, KNOWN_ISSUES.md, QUICKSTART.md |
+| 38 | Samsung DeX mode, phone only (Dylan's request, 9 Dec): choice on the start screen; no PC, no dock; one desktop plus floating app windows; Android apps | Built, not hardware-tested (12 Dec) | Start screen asks "My laptop / PC" or "Samsung DeX mode (phone only)". A Shizuku-started helper makes trusted phone displays that draw straight into the headset, opens apps on them, injects touch/keys/text (DECISIONS DX1-DX9). Core logic unit-tested (16 tests); app compiles and lints in CI. Nothing of it has run on a phone yet: needs the S23 with Shizuku started |
 
 **Error sweep (11 December 2026).** A full review of the code found and fixed 13 real bugs, each with a test
 where the logic is testable off the phone: corner resize measured from the wrong point once the head had moved;

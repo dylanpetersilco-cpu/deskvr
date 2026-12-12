@@ -189,6 +189,39 @@ The cable carries data, not video, so any USB-C cable that transfers data works.
    windows always use MJPEG.
 5. Something wrong? Settings > **Check my setup**, then **Copy debug report**.
 
+## 5e. Samsung DeX mode (phone only, no PC)
+
+The start screen asks **Start with: My laptop / PC** or **Samsung DeX mode (phone only)**. DeX mode
+drops the PC entirely: your phone's own Android apps run on a desktop in the headset, plus up to three
+apps in floating windows of their own. It works on the phone alone (no PC, no dock, no cable).
+
+What it is, honestly: Samsung's own DeX desktop only starts on a real HDMI/USB-C or Miracast screen,
+which a phone in a headset doesn't have. So DeskVR makes the same thing itself: a phone desktop
+(a virtual display) with Android apps in resizable windows, drawn straight into the headset. One
+desktop plus floating app windows, not several independent monitors (the PC mode is for that).
+
+**One-time setup (about 5 minutes):** DeX mode needs **Shizuku**, a free, open-source app that lets
+DeskVR's helper use the phone's own "shell" rights (no PC, no root).
+
+1. On the start screen, under **Samsung DeX mode**, tap **Get Shizuku** and install it.
+2. Connect to any Wi-Fi (nothing leaves the phone; it talks to itself), tap **Open Shizuku** and
+   choose **Start via Wireless debugging**. The first time it asks you to pair once through a
+   notification; Shizuku shows each step.
+3. Back in DeskVR tap **Allow DeskVR** and choose **Allow**. The card says **Status: ready**.
+4. After every phone restart, open Shizuku and start it again (step 2, no pairing).
+
+Without Shizuku, DeX mode still starts, with DeskVR's built-in web screens (Browser, Claude,
+YouTube) instead of Android apps.
+
+**In VR:** the desktop opens in front of you. **Apps** (menu or dock) shows your phone's apps,
+recent ones first. Pinch an app: **On desktop** opens it in a window on the desktop, **Own window**
+gives it its own floating screen. A pinch is a tap, pinch-and-hold a long press, pinch-and-drag
+scrolls. The arrow on a screen's top bar is Android's **Back**. Type with a Bluetooth keyboard paired
+to the phone, the **Keyboard** button, or the app's own keyboard (it appears inside that screen).
+Browser, Claude and YouTube open in your phone's browser on the desktop. Hands are drawn in front of
+every screen, as in PC mode. **Exit VR closes the apps on these screens.**
+Desktop size: Settings > Samsung DeX mode > Desktop (**Bigger text** or **More space**).
+
 ## 6. Calibration guide (the lenses in your case are unknown, so tune these)
 
 Do these in order, inside the headset, using **quick settings** (the clock and battery pill on the dock, live sliders) or the full settings screen.

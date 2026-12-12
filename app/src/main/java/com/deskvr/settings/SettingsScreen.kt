@@ -44,6 +44,12 @@ import com.deskvr.core.config.HandCompute
 import com.deskvr.core.config.HandLook
 import com.deskvr.core.config.PcConnection
 import com.deskvr.core.config.PcVideoMode
+import com.deskvr.core.config.StartMode
+import com.deskvr.core.dex.Dex
+import com.deskvr.core.dex.DexDesktopSize
+import com.deskvr.core.dex.DexSetup
+import com.deskvr.core.dex.DexSetupState
+import com.deskvr.dex.DexBridge
 import com.deskvr.core.screens.AspectPreset
 import com.deskvr.core.screens.ResizeMode
 import com.deskvr.net.FoundPc
@@ -59,7 +65,8 @@ import kotlinx.coroutines.withContext
 fun SettingsScreen(
     repo: SettingsRepository,
     deviceModel: String,
-    onStartVr: () -> Unit,
+    /** Start the headset view, on the Windows PC (the main mode) or in phone-only DeX mode. */
+    onStartVr: (StartMode) -> Unit,
     onCalibrate: () -> Unit,
     onOpenDebug: () -> Unit,
     onOpenGallery: () -> Unit,
@@ -83,9 +90,24 @@ fun SettingsScreen(
         ) {
             Text("DeskVR", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
             Text("Phone: $deviceModel", style = MaterialTheme.typography.bodySmall)
-            Button(onClick = { scope.launch { repo.save(cur); onStartVr() } }, modifier = Modifier.fillMaxWidth().height(64.dp), shape = CircleShape) {
-                Text("Start VR", style = MaterialTheme.typography.titleLarge)
+            // The choice before starting: the laptop/PC (the computer, streamed in) or Samsung DeX mode
+            // (phone alone: Android apps on a desktop in the headset). The last one used is highlighted.
+            Text("Start with:", style = MaterialTheme.typography.titleMedium)
+            val pcFirst = cur.startMode == StartMode.PC
+            val startPc = { scope.launch { val n = cur.copy(startMode = StartMode.PC); update(n); repo.save(n); onStartVr(StartMode.PC) }; Unit }
+            val startDex = { scope.launch { val n = cur.copy(startMode = StartMode.DEX); update(n); repo.save(n); onStartVr(StartMode.DEX) }; Unit }
+            if (pcFirst) Button(onClick = startPc, modifier = Modifier.fillMaxWidth().height(64.dp), shape = CircleShape) {
+                Text("My laptop / PC", style = MaterialTheme.typography.titleLarge)
+            } else OutlinedButton(onClick = startPc, modifier = Modifier.fillMaxWidth().height(64.dp), shape = CircleShape) {
+                Text("My laptop / PC", style = MaterialTheme.typography.titleLarge)
             }
+            if (!pcFirst) Button(onClick = startDex, modifier = Modifier.fillMaxWidth().height(64.dp), shape = CircleShape) {
+                Text("Samsung DeX mode (phone only)", style = MaterialTheme.typography.titleLarge)
+            } else OutlinedButton(onClick = startDex, modifier = Modifier.fillMaxWidth().height(64.dp), shape = CircleShape) {
+                Text("Samsung DeX mode (phone only)", style = MaterialTheme.typography.titleLarge)
+            }
+            Text("Laptop / PC: your Windows screens in the headset. DeX mode: no PC needed; your phone's Android apps on a desktop in the headset.",
+                style = MaterialTheme.typography.bodySmall)
             OutlinedButton(onClick = onSelfTest, modifier = Modifier.fillMaxWidth(), shape = CircleShape) { Text("Check my setup") }
             Text("Put the phone in the headset after tapping Start. Recenter: hold an open palm toward the camera for 1.5 s, or press volume-down.",
                 style = MaterialTheme.typography.bodySmall)
@@ -132,6 +154,9 @@ fun SettingsScreen(
                 ChoiceRow("When resizing", listOf("Reflow (more content)" to ResizeMode.REFLOW, "Zoom" to ResizeMode.ZOOM), cur.resizeMode) {
                     update(cur.copy(resizeMode = it))
                 }
+            }
+            GlassSection("Samsung DeX mode (phone only)") {
+                DexSetupCard(cur) { update(it) }
             }
             GlassSection("Windows PC") {
                 Button(onClick = onPair, shape = CircleShape, modifier = Modifier.fillMaxWidth()) { Text("Pair with PC (scan QR code)") }
@@ -378,4 +403,49 @@ private fun PcSetup(cur: DeskVrSettings, deviceModel: String, update: (DeskVrSet
             else "PC security check code: ${CertPin.checkCode(pin)} (compare with the PC window)",
             style = MaterialTheme.typography.bodySmall)
     }
+}
+
+
+/**
+ * DeX mode's one-time setup, step by step: Shizuku (free, open source) gives DeskVR's helper the
+ * rights to make phone displays and open apps on them. Re-checked every 2 s while shown, so the next
+ * step appears as soon as the person comes back from Shizuku.
+ */
+@Composable
+private fun DexSetupCard(cur: DeskVrSettings, update: (DeskVrSettings) -> Unit) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var state by remember { mutableStateOf(DexSetupState.NOT_INSTALLED) }
+    var note by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) {
+        while (true) {
+            state = withContext(Dispatchers.IO) { DexBridge.setupState(ctx) }
+            kotlinx.coroutines.delay(2000)
+        }
+    }
+    fun open(uri: String) = try {
+        ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(uri)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)); true
+    } catch (_: Exception) { false }
+    Text(if (state == DexSetupState.READY) "Status: ready" else "Status: setup needed (one time; Shizuku is started again after each phone restart)",
+        style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+    for (line in DexSetup.steps(state)) Text(line, style = MaterialTheme.typography.bodyMedium)
+    when (state) {
+        DexSetupState.NOT_INSTALLED, DexSetupState.TOO_OLD -> Button(onClick = {
+            // Play Store if there is one, else Shizuku's own GitHub releases page.
+            if (!open(Dex.SHIZUKU_STORE)) open(Dex.SHIZUKU_PAGE)
+        }, shape = CircleShape, modifier = Modifier.fillMaxWidth()) { Text("Get Shizuku") }
+        DexSetupState.NOT_RUNNING, DexSetupState.DENIED -> Button(onClick = {
+            val launch = ctx.packageManager.getLaunchIntentForPackage(Dex.SHIZUKU_PACKAGE)
+            if (launch != null) ctx.startActivity(launch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) else note = "Shizuku isn't installed."
+        }, shape = CircleShape, modifier = Modifier.fillMaxWidth()) { Text("Open Shizuku") }
+        DexSetupState.NEEDS_PERMISSION -> Button(onClick = {
+            DexBridge.requestPermission { ok -> note = if (ok) "Allowed. DeX mode is ready." else "Not allowed. Tap Allow DeskVR again and choose Allow." }
+        }, shape = CircleShape, modifier = Modifier.fillMaxWidth()) { Text("Allow DeskVR") }
+        DexSetupState.READY -> Unit
+    }
+    if (note.isNotEmpty()) Text(note, style = MaterialTheme.typography.bodySmall)
+    if (state != DexSetupState.READY) Text(DexSetup.WEB_ONLY_NOTE, style = MaterialTheme.typography.bodySmall)
+    ChoiceRow("Desktop", DexDesktopSize.entries.map { it.label to it }, cur.dexDesktop) { update(cur.copy(dexDesktop = it)) }
+    Text("Open apps from the Apps button (menu or dock). Pinch = tap, pinch and hold = long press, pinch and drag = scroll. " +
+        "Each app can also get its own floating window (up to 3, plus the desktop). Leaving VR closes the apps on these screens.",
+        style = MaterialTheme.typography.bodySmall)
 }

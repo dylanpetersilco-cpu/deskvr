@@ -1,7 +1,8 @@
 package com.deskvr.core.screens
 
 /** What a screen shows. */
-enum class ScreenKind { BROWSER, CLAUDE, YOUTUBE, PC_MONITOR, TEST_PATTERN }
+/** DEX_DESKTOP / DEX_APP: phone-only DeX mode, a phone virtual display with Android apps on it. */
+enum class ScreenKind { BROWSER, CLAUDE, YOUTUBE, PC_MONITOR, TEST_PATTERN, DEX_DESKTOP, DEX_APP }
 
 /** Pure state of one floating screen (no GL or Android objects). */
 data class ScreenState(
@@ -25,6 +26,7 @@ data class ScreenState(
     // Always drawn straight: tilt and turn (from old saved layouts) are ignored (Dylan, 12 Dec: no rotating).
     val rect: WorldRect get() = WorldRect.forScreen(pose, size, curved)
     val isWeb: Boolean get() = kind == ScreenKind.BROWSER || kind == ScreenKind.CLAUDE || kind == ScreenKind.YOUTUBE
+    val isDex: Boolean get() = kind == ScreenKind.DEX_DESKTOP || kind == ScreenKind.DEX_APP
 }
 
 object ScreenLimits {
@@ -36,5 +38,8 @@ object ScreenLimits {
         ScreenKind.BROWSER, ScreenKind.CLAUDE, ScreenKind.YOUTUBE -> existing.count { it.isWeb } < MAX_WEB_SCREENS
         ScreenKind.PC_MONITOR -> existing.count { it.kind == ScreenKind.PC_MONITOR } < MAX_PC_SCREENS
         ScreenKind.TEST_PATTERN -> true
+        // One DeX desktop; the rest of the phone's virtual displays are single-app windows.
+        ScreenKind.DEX_DESKTOP -> existing.none { it.kind == ScreenKind.DEX_DESKTOP } && existing.count { it.isDex } < com.deskvr.core.dex.Dex.MAX_DISPLAYS
+        ScreenKind.DEX_APP -> existing.count { it.isDex } < com.deskvr.core.dex.Dex.MAX_DISPLAYS
     }
 }

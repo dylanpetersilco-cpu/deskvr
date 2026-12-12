@@ -52,6 +52,8 @@ class ScreenEntity(var state: ScreenState, val content: ScreenContent, val creat
     fun topIds(): List<String> = if (state.isWeb) listOf("back", "reload", "address", "size", "lock", "curve", "min", "max")
     else if (state.kind == com.deskvr.core.screens.ScreenKind.PC_MONITOR && state.source.removePrefix("monitor:").all { it.isDigit() })
         listOf("title", "size", "lock", "res", "curve", "min", "max")
+    // Phone (DeX mode) screens: Android's Back first, like a phone's back button. The picture has a fixed shape.
+    else if (state.isDex) listOf("back", "title", "size", "lock", "curve", "min", "max")
     else listOf("title", "size", "lock", "curve", "min", "max")
 
     fun chrome(): ChromeGeometry {

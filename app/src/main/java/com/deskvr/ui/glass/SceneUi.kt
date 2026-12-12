@@ -120,7 +120,7 @@ object WindowChrome {
 
 /** The web-pose menu as glass discs on an arc, with a springy pop-in. */
 object MenuGlass {
-    private fun iconFor(g: Glyph) = when (g) { Glyph.GLOBE -> "browser"; Glyph.SPARK -> "assistant"; Glyph.PLAY -> "video"; Glyph.MONITOR -> "pc"; Glyph.RECENTER -> "recenter" }
+    private fun iconFor(g: Glyph) = when (g) { Glyph.GLOBE -> "browser"; Glyph.SPARK -> "assistant"; Glyph.PLAY -> "video"; Glyph.MONITOR -> "pc"; Glyph.RECENTER -> "recenter"; Glyph.APPS -> "grid2x2" }
 
     /** Ease-out with a little overshoot (a spring feel without per-button state). */
     private fun pop(t: Float, reduce: Boolean): Float {
