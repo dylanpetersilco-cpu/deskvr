@@ -11,7 +11,7 @@ import kotlin.math.atan2
 import kotlin.math.sqrt
 
 /** Simple original glyphs drawn by the renderer (no trademarked logos). */
-enum class Glyph { GLOBE, SPARK, PLAY, MONITOR, RECENTER }
+enum class Glyph { GLOBE, SPARK, PLAY, MONITOR, RECENTER, APPS }
 
 /** [kind] null = not a screen: an action (Recenter). */
 data class MenuItem(val label: String, val kind: ScreenKind?, val url: String, val glyph: Glyph)
@@ -24,6 +24,19 @@ object MenuConfig {
         MenuItem("YouTube", ScreenKind.YOUTUBE, "https://m.youtube.com/", Glyph.PLAY),
         MenuItem("PC Screen", ScreenKind.PC_MONITOR, "", Glyph.MONITOR),
         // Like a headset's quick menu: a button that always recenters, for when the palm hold doesn't read.
+        MenuItem("Recenter", null, "", Glyph.RECENTER),
+    )
+
+    /**
+     * DeX mode (phone only): the same five slots, with "Apps" (the phone's app library and its desktop)
+     * where "PC Screen" was. Browser, Claude and YouTube open in the phone's own browser on the DeX
+     * desktop when the Shizuku helper runs, otherwise as DeskVR web screens.
+     */
+    val DEX_ITEMS = listOf(
+        MenuItem("Browser", ScreenKind.BROWSER, "https://www.google.com/", Glyph.GLOBE),
+        MenuItem("Claude", ScreenKind.CLAUDE, "https://claude.ai/", Glyph.SPARK),
+        MenuItem("YouTube", ScreenKind.YOUTUBE, "https://m.youtube.com/", Glyph.PLAY),
+        MenuItem("Apps", ScreenKind.DEX_DESKTOP, "", Glyph.APPS),
         MenuItem("Recenter", null, "", Glyph.RECENTER),
     )
 }

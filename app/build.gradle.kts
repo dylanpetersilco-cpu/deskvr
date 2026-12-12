@@ -76,6 +76,8 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+        // DeX mode's helper (runs with shell rights through Shizuku) is reached over an AIDL interface.
+        aidl = true
     }
 
     androidResources {
@@ -115,6 +117,8 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.zxing.core)
     implementation(libs.arcore)
+    implementation(libs.shizuku.api)
+    implementation(libs.shizuku.provider)
 
     testImplementation(libs.junit)
 }

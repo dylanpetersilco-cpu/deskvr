@@ -63,7 +63,7 @@ class MainActivity : ComponentActivity() {
                     else -> SettingsScreen(
                     repo = repo,
                     deviceModel = "${Build.MANUFACTURER} ${Build.MODEL}",
-                    onStartVr = { launchWithPermissions(VrActivity::class.java) },
+                    onStartVr = { mode -> launchWithPermissions(VrActivity::class.java) { putExtra(VrActivity.EXTRA_MODE, mode.name) } },
                     onCalibrate = { launchWithPermissions(VrActivity::class.java) { putExtra(VrActivity.EXTRA_CALIBRATE, true) } },
                     onOpenDebug = { launchWithPermissions(DebugActivity::class.java) },
                     onOpenGallery = { startActivity(Intent(this, com.deskvr.gallery.GalleryActivity::class.java)) },
