@@ -46,7 +46,10 @@ def command_for(vk: int | None, ctrl: bool, alt: bool, shift: bool, win: bool = 
 
 
 class EventBus:
-    """Numbered events for the headset. Keeps the last 64; a poll returns everything after `after`."""
+    """Numbered events for the headset. Keeps the last 64; a poll returns those after `after` that are
+    at most MAX_AGE_S old (older presses are dropped, not replayed)."""
+
+    MAX_AGE_S = 3.0
 
     def __init__(self, keep: int = 64):
         self._events: deque[tuple[int, dict]] = deque(maxlen=keep)
@@ -74,7 +77,10 @@ class EventBus:
                     # New headset, or one that knew an earlier run of DeskVR (its numbers are from before
                     # a restart): answer at once with the current number so it starts over from here.
                     return self._seq, []
-                new = [e for s, e in self._events if s > after]
+                # Shortcuts are for now: a headset that was away (cable out, PC asleep) must not replay
+                # presses made in the meantime when it comes back.
+                fresh_after = time.time() - self.MAX_AGE_S
+                new = [e for s, e in self._events if s > after and e["at"] >= fresh_after]
                 if new or timeout <= 0:
                     return self._seq, new
                 left = deadline - time.monotonic()
@@ -185,6 +191,11 @@ def open_on_display(url: str, mon: dict, windows_mod, wait_s: float = 6.0, log=p
         time.sleep(0.25)
         fg = windows_mod.foreground_window() if hasattr(windows_mod, "foreground_window") else None
         if fg and fg != before:
+            # Only a browser window: a chat app or notification that takes the front meanwhile is not
+            # moved and maximised in its place. (When the exe can't be read, trust the new window.)
+            fg_exe = windows_mod.window_exe(fg) if hasattr(windows_mod, "window_exe") else ""
+            if fg_exe and fg_exe not in BROWSER_EXES:
+                continue
             time.sleep(0.4)  # let the browser finish creating its window
             if windows_mod.move_to_display(fg, mon):
                 return "Opened on the PC"

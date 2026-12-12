@@ -38,6 +38,8 @@ import com.deskvr.core.interact.TouchPoint
 import com.deskvr.core.interact.TouchRay
 import com.deskvr.core.interact.WindowAccess
 import com.deskvr.core.interact.WindowGrabController
+import com.deskvr.core.perf.PerfLog
+import com.deskvr.perf.PhoneLoad
 import com.deskvr.core.interact.WindowPart
 import com.deskvr.core.render.RenderLayer
 import com.deskvr.core.render.RenderPlan
@@ -131,6 +133,8 @@ interface SceneHost {
     val displayWidthMeters: Float
     /** Battery percent (or -1) and whether it is charging. */
     fun battery(): Pair<Int, Boolean>
+    /** Battery temperature in °C, or NaN when the phone doesn't say. */
+    fun batteryTempC(): Float = Float.NaN
     /** Media volume 0..1. */
     fun mediaVolume(): Float
     fun setMediaVolume(v: Float)
@@ -215,6 +219,8 @@ class VrScene(
 
     @Volatile private var pcInfo: PcInfo? = null
     private var headQ = Quat.IDENTITY
+    /** The hand look to bring back when the PC's ghost-hands shortcut shows hands again. */
+    private var lookBeforeHiding = HandLook.GHOST
     /** Head position (metres from the last recenter); stays zero unless ARCore position tracking runs. */
     private var headPos = Vec3.ZERO
     private val positionFusion = PositionFusion()
@@ -226,6 +232,19 @@ class VrScene(
     private val fps = FpsCounter()
     private var frameMsAvg = 0f
     private var lastHudMs = 0L
+    /** Measured numbers of this VR session (one sample per second), saved when VR pauses. */
+    private val perf = PerfLog()
+    private var lastPerfMs = 0L
+    private var lastPerfBatteryMs = 0L
+    private var perfBattery = -1 to false
+    private var perfTempC = Float.NaN
+    private var handLatencySumMs = 0f
+    private var handLatencyCount = 0
+    private val phoneLoad = PhoneLoad()
+    /** The PC's own measured load, fetched off the GL thread every 5 s while VR runs. */
+    @Volatile private var pcLoad: Map<String, Float> = emptyMap()
+    @Volatile private var pcLoadFetching = false
+    private var lastPcLoadMs = 0L
     private var lastThermalCheckMs = 0L
     private var lastThermalOffer = -1
     private var lastThermal = 0
@@ -395,6 +414,9 @@ class VrScene(
         if (frame != null && frame !== lastHandFrame) {
             val firstFrame = lastHandFrame == null
             lastHandFrame = frame
+            // Camera capture to result in hand: the whole hand-tracking delay (inference, PC round trip, queues).
+            val handAgeMs = (SystemClock.elapsedRealtimeNanos() - frame.captureNs) / 1e6f
+            if (handAgeMs in 0f..2000f) { handLatencySumMs += handAgeMs; handLatencyCount++ }
             // Every 5 s: how fast hand results arrive and how many contain a hand (a slow or blind tracker
             // shows here, not as "gestures don't work").
             statResults++; if (frame.hands.isNotEmpty()) statWithHand++
@@ -679,7 +701,7 @@ class VrScene(
                 h.reach >= cfg.hoverMinReach && !(h.web.isActive)
             val over = if (canHover) h.grabHover.update(nowMs) { dx, dy -> grabTargetAt(offsetRay(ray!!, dx, dy), nowMs) }
                 else { h.grabHover.reset(); null }
-            inputs[h.hand] = HandInput(h.present, h.gesture, over, ray?.direction, h.reach, roll = h.shown?.let { lm ->
+            inputs[h.hand] = HandInput(h.present, h.gesture, over, ray?.direction, h.reach, ray?.origin ?: headPos, roll = h.shown?.let { lm ->
                 kotlin.math.atan2(lm.py(LM.PINKY_MCP) - lm.py(LM.INDEX_MCP), lm.px(LM.PINKY_MCP) - lm.px(LM.INDEX_MCP))
             })
         }
@@ -981,7 +1003,9 @@ class VrScene(
             }
             HeadsetCommand.TOGGLE_GHOST -> {
                 val show = settings.handLook == HandLook.OFF
-                updateSettings(settings.copy(handLook = if (show) HandLook.GHOST else HandLook.OFF), persist = true)
+                // Showing again brings back the look you had (Real, Both...), not always Ghost.
+                if (!show) lookBeforeHiding = settings.handLook
+                updateSettings(settings.copy(handLook = if (show) lookBeforeHiding else HandLook.OFF), persist = true)
                 showMessage(if (show) "Ghost hands shown" else "Ghost hands hidden (hands still work)", nowMs)
             }
             HeadsetCommand.RECENTER -> recenter(nowMs)
@@ -1003,20 +1027,24 @@ class VrScene(
         }
     }
 
+    /** Each start gets a new number; a poller whose number is no longer current stops (one may still be inside a 20 s poll). */
+    private val eventsGeneration = java.util.concurrent.atomic.AtomicInteger(0)
     @Volatile private var eventsRunning = false
 
     /** Listens for PC keyboard shortcuts while the headset is running (a long poll, so it works over USB too). */
     fun startEventPolling() {
         if (eventsRunning) return
         eventsRunning = true
+        val gen = eventsGeneration.incrementAndGet()
         Thread({
             var seq = -1L
-            while (eventsRunning) {
+            while (eventsRunning && gen == eventsGeneration.get()) {
                 if (!pcApi.configured) { Thread.sleep(3000); continue }
                 try {
                     val (latest, cmds) = pcApi.pollEvents(seq)
                     // latest < seq: the PC app restarted and numbers from 0 again. Starting over from its
                     // number keeps shortcuts working (they used to stop until the headset app restarted).
+                    if (gen != eventsGeneration.get()) break // paused (and maybe resumed) while waiting: the new poller takes over
                     if (seq >= 0 && latest >= seq) cmds.forEach { onHeadsetCommand(it) }
                     seq = latest
                 } catch (e: Exception) {
@@ -1027,7 +1055,7 @@ class VrScene(
         }, "deskvr-pc-events").apply { isDaemon = true }.start()
     }
 
-    fun stopEventPolling() { eventsRunning = false }
+    fun stopEventPolling() { eventsRunning = false; eventsGeneration.incrementAndGet() }
 
     /** Control port of the PC app (hand tracking and input), as the PC reported it. */
     fun pcControlPort(): Int = pcInfo?.controlPort ?: knownControlPort()
@@ -1659,7 +1687,71 @@ class VrScene(
         lastLayoutSaveMs = SystemClock.uptimeMillis()
     }
 
+    /** One sample of every measured number; called once a second from the GL thread. */
+    private fun samplePerf(nowMs: Long) {
+        if (nowMs - lastPerfBatteryMs >= 30_000 || lastPerfBatteryMs == 0L) {
+            lastPerfBatteryMs = nowMs
+            perfBattery = host.battery(); perfTempC = host.batteryTempC()
+        }
+        perf.tick(nowMs, perfBattery.first, perfBattery.second)
+        perf.add("frame rate (fps)", fps.fps)
+        perf.add("CPU time per frame (ms)", frameMsAvg)
+        if (passthrough.hasFrame) perf.add("camera picture age on screen (ms)",
+            (SystemClock.elapsedRealtimeNanos() - passthrough.frameTimestampNs) / 1e6f)
+        if (handLatencyCount > 0) {
+            perf.add("hand tracking, capture to result (ms)", handLatencySumMs / handLatencyCount)
+            handLatencySumMs = 0f; handLatencyCount = 0
+        }
+        if (settings.handTrackingEnabled) perf.add("hand results per second", handTracker.resultFps)
+        lastHandFrame?.let { perf.add("hand model inference (ms)", it.inferenceMs.toFloat()) }
+        perf.add("head sensor rate (Hz)", head.sampleRateHz)
+        if (head.lastSampleNs > 0) perf.add("head sample age at sampling (ms)",
+            (SystemClock.elapsedRealtimeNanos() - head.lastSampleNs) / 1e6f)
+        perf.add("phone CPU use by DeskVR (%)", phoneLoad.cpuPercent())
+        perf.add("phone GPU busy (%)", phoneLoad.gpuPercent())
+        if (pcApi.configured) {
+            pcApi.clock.errorUs?.let { perf.add("network round trip, best (ms)", it * 2 / 1000f) }
+            for ((k, v) in pcLoad) perf.add(k, v)
+            if (nowMs - lastPcLoadMs >= 5000 && !pcLoadFetching && screens.any { it.content is PcScreen }) {
+                lastPcLoadMs = nowMs; pcLoadFetching = true
+                Thread {
+                    try { pcLoad = pcApi.fetchLoad() } catch (e: Exception) { Log.d(TAG, "PC load: ${e.message}") }
+                    finally { pcLoadFetching = false }
+                }.start()
+            }
+        }
+        val rt = Runtime.getRuntime()
+        perf.add("app memory, Java + native (MB)",
+            ((rt.totalMemory() - rt.freeMemory()) + android.os.Debug.getNativeHeapAllocatedSize()) / 1_048_576f)
+        perf.add("thermal status (0 none .. 6 shutdown)", lastThermal.toFloat())
+        if (!perfTempC.isNaN()) perf.add("battery temperature (C)", perfTempC)
+        for (sc in screens) {
+            val pc = sc.content as? PcScreen ?: continue
+            perf.add("display ${pc.monitor} PC capture to decoded (ms)", pc.videoLatencyMs)
+            perf.add("display ${pc.monitor} decode (ms)", pc.videoDecodeMs)
+            perf.add("display ${pc.monitor} video fps", pc.videoFps)
+            perf.add("display ${pc.monitor} bandwidth (Mbit/s)", pc.videoMbit)
+        }
+    }
+
+    private fun perfHudLine(): String {
+        val mb = perf.stats("app memory, Java + native (MB)")?.max ?: 0f
+        val t = if (perfTempC.isNaN()) "-" else String.format(Locale.US, "%.0f C", perfTempC)
+        val cam = if (passthrough.hasFrame) String.format(Locale.US, "%.0f",
+            (SystemClock.elapsedRealtimeNanos() - passthrough.frameTimestampNs) / 1e6f) else "-"
+        val hand = perf.stats("hand tracking, capture to result (ms)")?.median
+        return String.format(Locale.US, "camera %s ms  hand e2e %s ms  mem %.0f MB  batt %d%% %s",
+            cam, hand?.let { String.format(Locale.US, "%.0f", it) } ?: "-", mb, perfBattery.first, t)
+    }
+
+    /**
+     * This session's measured performance, as text. Call it only while the GL thread is paused
+     * (after GLSurfaceView.onPause), since the numbers are written on that thread.
+     */
+    fun perfReport(): String = perf.report("DeskVR VR session, ended ${java.util.Date()}")
+
     private fun housekeeping(nowMs: Long) {
+        if (nowMs - lastPerfMs >= 1000) { lastPerfMs = nowMs; samplePerf(nowMs) }
         if (layoutDirty && nowMs - lastLayoutSaveMs > 3000) saveLayoutNow()
         if (nowMs - lastThermalCheckMs > 1000) {
             lastThermalCheckMs = nowMs
@@ -1680,6 +1772,7 @@ class VrScene(
             hud.warning = lastThermal >= ThermalStatus.MODERATE
             hud.lines = listOf(
                 String.format(Locale.US, "%.0f fps  %.1f ms cpu", fps.fps, frameMsAvg),
+                perfHudLine(),
                 String.format(Locale.US, "hands %.0f/s  %s ms  %s", handTracker.resultFps, f?.inferenceMs ?: "-", handTracker.source),
                 String.format(Locale.US, "head %.0f Hz  %s  thermal %s", head.sampleRateHz, positionLine(), ThermalStatus.name(lastThermal)),
             ) + screens.mapNotNull { (it.content as? PcScreen)?.diagnostics() }
@@ -1896,8 +1989,8 @@ class VrScene(
         if (RenderLayer.GAZE_DOT in plan) {
             GLES30.glDisable(GLES30.GL_DEPTH_TEST)
             val fwd = headQ.forward()
-            val p = gazePoint ?: (fwd * 1.5f)
-            val d = p.length().coerceAtLeast(0.3f)
+            val p = gazePoint ?: (headPos + fwd * 1.5f)
+            val d = (p - headPos).length().coerceAtLeast(0.3f)
             draw.ring(p - fwd * 0.01f, headQ.rotate(Vec3.RIGHT), headQ.rotate(Vec3.UP), 0.006f * d, 0.0018f * d, 1f, GAZE_COLOR)
         }
         // Recenter progress ring around an open palm.

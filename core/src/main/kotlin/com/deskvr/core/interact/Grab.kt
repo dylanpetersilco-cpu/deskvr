@@ -179,6 +179,7 @@ class GrabMachine(var config: GestureConfig = GestureConfig()) {
                 if (gesture == HandGesture.FIST) {
                     val t = lastHover?.takeIf { nowMs - lastHoverMs <= HOVER_MEMORY_MS }
                     lastHover = null
+                    otherSinceMs = -1L // a stale start from an earlier pinch must not cut short the next grace
                     if (t != null && handDir != null) {
                         phase = GrabPhase.GRABBING; target = t; lastHandDir = handDir; relaxedSinceMs = -1L
                         mode = if (t.part is WindowPart.Corner) GrabMode.RESIZE else GrabMode.MOVE

@@ -156,8 +156,8 @@ class PcApi(
         .build()
 
     /** H.264 stream of one Windows display (`/video`). Windows (app windows) have no H.264 path. */
-    fun videoUrl(monitor: Int, width: Int, height: Int, fps: Int, kbps: Int): HttpUrl = baseUrl("video").newBuilder()
-        .addQueryParameter("monitor", monitor.toString())
+    fun videoUrl(monitor: Int, width: Int, height: Int, fps: Int, kbps: Int, window: Long? = null): HttpUrl = baseUrl("video").newBuilder()
+        .apply { if (window != null) addQueryParameter("source", "window:$window") else addQueryParameter("monitor", monitor.toString()) }
         .addQueryParameter("w", width.toString())
         .addQueryParameter("h", height.toString())
         .addQueryParameter("fps", fps.toString())
@@ -270,6 +270,36 @@ class PcApi(
             val cmds = ArrayList<String>()
             if (ev != null) for (i in 0 until ev.length()) ev.optJSONObject(i)?.optString("command")?.takeIf { it.isNotEmpty() }?.let { cmds += it }
             return o.optLong("seq", after) to cmds
+        }
+    }
+
+    /**
+     * Blocking: the PC's own measured load and per-display encode timings from `/stats`, for the session
+     * performance report. Keys are metric names; only numbers the PC actually measured are present.
+     */
+    fun fetchLoad(): Map<String, Float> {
+        client.newCall(Request.Builder().url(baseUrl("stats")).build()).execute().use { r ->
+            if (!r.isSuccessful) throw IllegalStateException("PC answered ${r.code}")
+            val o = JSONObject(r.body.string())
+            val out = LinkedHashMap<String, Float>()
+            o.optJSONObject("pc")?.let { pc ->
+                fun put(key: String, name: String) { if (pc.has(key)) out[name] = pc.optDouble(key).toFloat() }
+                put("cpu_pct", "PC CPU use (%)")
+                put("gpu_3d_pct", "PC GPU 3D use (%)")
+                put("companion_cpu_pct", "PC companion CPU use (%)")
+                put("companion_mem_mb", "PC companion memory (MB)")
+                put("mem_used_pct", "PC memory in use (%)")
+            }
+            o.optJSONObject("streams")?.let { streams ->
+                for (k in streams.keys()) {
+                    val st = streams.optJSONObject(k) ?: continue
+                    if (!st.has("display")) continue
+                    val d = st.optInt("display")
+                    if (st.has("capture_ms")) out["display $d PC capture (ms)"] = st.optDouble("capture_ms").toFloat()
+                    if (st.has("encode_ms")) out["display $d PC encode (ms)"] = st.optDouble("encode_ms").toFloat()
+                }
+            }
+            return out
         }
     }
 

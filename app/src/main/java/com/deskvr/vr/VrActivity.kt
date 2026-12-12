@@ -5,6 +5,7 @@ import android.os.Build
 import android.content.pm.ActivityInfo
 import android.os.Bundle
 import android.util.Log
+import com.deskvr.diag.PerfReportFile
 import android.view.KeyEvent
 import android.view.Surface
 import android.view.SurfaceHolder
@@ -190,6 +191,9 @@ class VrActivity : ComponentActivity(), SceneHost {
 
     override fun onPause() {
         glView.onPause()
+        // The GL thread is paused now, so the scene's numbers can be read safely.
+        val report = scene.perfReport()
+        Thread { try { PerfReportFile.save(this, report) } catch (e: Exception) { Log.w("DeskVR-Perf", "not saved", e) } }.start()
         ar?.pause()
         scene.stopEventPolling()
         head.stop()
@@ -302,6 +306,12 @@ class VrActivity : ComponentActivity(), SceneHost {
         val st = i.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1)
         val pct = if (level >= 0 && scale > 0) level * 100 / scale else -1
         return pct to (st == android.os.BatteryManager.BATTERY_STATUS_CHARGING || st == android.os.BatteryManager.BATTERY_STATUS_FULL)
+    }
+
+    override fun batteryTempC(): Float {
+        val i = registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED)) ?: return Float.NaN
+        val t = i.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)
+        return if (t == Int.MIN_VALUE) Float.NaN else t / 10f
     }
 
     private val audio by lazy { getSystemService(android.media.AudioManager::class.java) }

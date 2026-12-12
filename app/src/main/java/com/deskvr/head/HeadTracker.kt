@@ -35,6 +35,8 @@ class HeadTracker(context: Context, private val displayRotation: () -> Int) : Se
     private val remapped = FloatArray(9)
 
     @Volatile var sampleRateHz = 0f
+    /** Timestamp of the newest rotation sample (elapsedRealtime clock), for the performance report. */
+    @Volatile var lastSampleNs = 0L
         private set
     @Volatile var lastRaw: Quat = Quat.IDENTITY
         private set
@@ -74,6 +76,7 @@ class HeadTracker(context: Context, private val displayRotation: () -> Int) : Se
         val q = synchronized(recenter) { recenter.apply(raw) }
         synchronized(predictor) { predictor.addSample(q, e.timestamp) }
         history.add(q, e.timestamp)
+        lastSampleNs = e.timestamp
 
         sampleCount++
         if (rateWindowStart == 0L) rateWindowStart = e.timestamp

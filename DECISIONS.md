@@ -264,7 +264,9 @@ The brief changed: the Windows PC is the computer, the phone is the display clie
     the app starts; it says nothing about speed, the real camera, sensors or the lenses. The VR view runs
     with hand tracking off there: the first run showed the emulator's ARM translation aborting inside
     MediaPipe's inference (`Arm64WriteToFpcr`, a CPU register it can't emulate). That is the emulator, not
-    DeskVR; a real S23 runs the arm64 code natively.
+    DeskVR; a real S23 runs the arm64 code natively. Later runs never finished booting the emulator on
+    GitHub's 2-core machines (private repos get 2 cores), so the job now runs only when started by hand
+    (Actions > Build and test > Run workflow) instead of on every push.
 88. **Samsung DeX stays out of the Windows-first design** (brief section 5 asked for the reasons). What DeX
     is on the S23 today: a desktop for an **external** screen, over a USB-C to HDMI/DisplayPort cable or
     wirelessly to a Miracast TV/monitor; the phone itself becomes a touchpad. "DeX for PC" (DeX in a window on
@@ -413,6 +415,26 @@ The brief changed: the Windows PC is the computer, the phone is the display clie
     Tests: screensStayPutWhileTheSensorDrifts, aDroppedWindowStaysWhereItWasWhenTheHandOpened,
     aRelaxedReleaseDoesNotDriftEither, twistingAHeldFistTiltsTheWindowInSteps, aPinchClicksWhereYouPointedJustBefore,
     recenterPalmHoldSurvivesFlicker. Untested on his phone.
+106. **Every stage-6 measurement is recorded (12 Dec, brief re-check).** The phone's session report (see the
+    error sweep in BUILD_REPORT) now also holds phone CPU use (/proc/self/stat), phone GPU busy (Adreno's
+    kgsl file, only where the phone lets apps read it, never estimated), head sample age, per-display
+    bandwidth, network round trip, and the PC's own numbers from `/stats`: CPU and memory via psutil 7.2.2
+    (BSD-3, reused rather than written), GPU 3D use via Windows' built-in "GPU Engine" counters (typeperf;
+    no free Python library reads GPU load across NVIDIA, AMD and Intel), and per-display capture and encode
+    times.
+107. **App windows stream as H.264 (12 Dec).** Shared app windows were MJPEG only, visibly softer than
+    displays. `/video?source=window:HWND` now encodes the PrintWindow picture with the same encoder chain at
+    the window's own shape. The encoder has a fixed size, so when the window changes size the PC ends the
+    stream and the headset reopens it at the new shape (a short pause rather than a stretched picture). The PC
+    marks these streams with an `X-DeskVR-Source` header; a PC without it (older build) would ignore
+    `?source=` and send display 1, so the headset then falls back to MJPEG. Tests: three in
+    test_server_http.py. Not tried on a real PC window.
+108. **The real mouse pointer shape (12 Dec).** Screens showed a fixed arrow even over text, so you couldn't
+    tell where a click would land in a text box. The PC now reads the pointer's current shape handle and has
+    Windows itself paint it (DrawIconEx) once on black and once on white; the difference gives colour and
+    transparency, including the inverting text cursor, which is drawn dark so it shows on white pages. Shapes
+    are cached per handle, a shape change re-sends the frame, and the old arrow remains the fallback. Pure
+    maths tested everywhere; drawing the real arrow and text cursor is tested on the Windows CI machine.
 
 ## Things deliberately left out
 

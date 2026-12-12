@@ -40,6 +40,7 @@ class RemoteHands(private val api: PcApi, private val controlPort: () -> Int) {
     @Volatile private var socket: WebSocket? = null
     @Volatile private var lastAttemptMs = 0L
     @Volatile private var connectStartMs = 0L
+    @Volatile private var graceUsed = false
     @Volatile private var lastSentMs = 0L
     @Volatile private var lastAnswerMs = 0L
     private val inFlight = AtomicInteger(0)
@@ -68,7 +69,10 @@ class RemoteHands(private val api: PcApi, private val controlPort: () -> Int) {
         }
         if (socket != null || now - lastAttemptMs < RETRY_MS || !api.configured) return
         lastAttemptMs = now
-        connectStartMs = now
+        // Only the very first connection gets the wait: on later retries (PC asleep, no model on the PC)
+        // the phone's own tracking, already running, keeps going instead of pausing for the grace time.
+        connectStartMs = if (graceUsed) now - CONNECT_GRACE_MS else now
+        graceUsed = true
         state = State.CONNECTING
         val ended = java.util.concurrent.atomic.AtomicBoolean(false)
         try {

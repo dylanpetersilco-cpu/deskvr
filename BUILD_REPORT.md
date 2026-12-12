@@ -19,9 +19,13 @@ Checked against `main` plus PR 7 (pass 4) and the pass 5 branch. Plain words:
   the S23 or your PC yet.
 - **Partly done** / **Not possible** (with the reason).
 
-Nothing is **verified on hardware** yet. Dylan has opened the phone app on his S23 and reported problems
-(a sideways camera picture, a small picture in each lens, unreadable settings), which PR 6 fixed; a full test
-pass on his PC and S23 is still to come.
+**Seen working on hardware (10 December 2026, Dylan's laptop and S23 over USB-C, phone held in the hand, no
+goggles yet):** ghost hands; gesture recognition after recalibration; the app menu appearing and its buttons
+pressing; moving a screen with one hand; fist grab (better, not yet proven reliable); sharper 1080p screens;
+the screen-flashing fix. **Not yet seen on hardware:** two-hand resize, apps launching visibly from the menu,
+clicking and typing inside a Windows app, screens staying anchored while the head moves (fix built), and every
+other row marked "not hardware-tested" below. The rows below keep their CI or code verdicts; this list is the
+only hardware evidence.
 
 | # | Requirement (brief) | Verdict | Notes |
 |---|---|---|---|
@@ -38,7 +42,7 @@ pass on his PC and S23 is still to come.
 | 11 | USB-C investigated honestly; Wi-Fi alternative; Bluetooth not for video | Done, not hardware-tested | Cable = data (adb or tethering), default; S23 can't take video in. Comparison table: ARCHITECTURE.md |
 | 12 | Samsung DeX evaluated | Done | Not used for the PC mode; reasons in DECISIONS 80 |
 | 13 | Android app builds | Verified in CI | Debug + release APK, lint as error |
-| 14 | Android app launches | Phone screen verified on an emulator in CI (pass 5); opened by Dylan on his S23 | Emulator (x86_64, ARM translation, software GPU, fake camera): the phone screen ran without crashing. The VR view started, set up the camera and passthrough, then the emulator's ARM translation aborted inside MediaPipe (an emulator limit, not a DeskVR bug). The check now opens VR with hands off; that run is the evidence for the VR view (see the PR) |
+| 14 | Android app launches | Phone screen verified once on an emulator in CI; opened by Dylan on his S23 | One emulator run (x86_64, ARM translation, software GPU, fake camera) showed the phone screen running without a crash. The VR view started and set up the camera, then the emulator's ARM translation aborted inside MediaPipe (an emulator limit). The fixed check (VR with hands off) never completed: on GitHub's 2-core machines the emulator didn't finish booting. The check is now **manual only** (Run workflow), not run on every push, so launch is proven by that one run, not by each build |
 | 15 | Stereo VR rendering for the headset's lenses | Done, not hardware-tested | Lens fill fixed after Dylan's report |
 | 16 | H.264 decoding on the phone | Done, not hardware-tested | MediaCodec to texture; MJPEG fallback |
 | 17 | Floating monitors: select, move, closer/farther, arrange, orient | Done, not hardware-tested | Maths unit-tested |
@@ -57,11 +61,32 @@ pass on his PC and S23 is still to come.
 | 30 | Polished interface, settings for quality and tracking | Done, not hardware-tested | "Feels finished" is Dylan's call |
 | 31 | Android apps alongside Windows | Partly done | Web pages as screens; arbitrary Android apps **not possible** (Android allows it only for system apps) |
 | 32 | Research of all 16 resources, licences | Done | AUDIT.md |
-| 33 | Automated tests and regression testing | Verified in CI | Every push: core, app, PC tests, Windows smoke tests, emulator launch |
-| 34 | Performance measured | Partly done | PC capture/encode measured on VMs; the headset overlay measures fps, decode, capture-to-screen latency, hands rate, thermal, battery, but never run on the S23 |
+| 33 | Automated tests and regression testing | Verified in CI | Every push: core, app, PC tests, Windows smoke tests. The emulator launch check is manual only |
+| 34 | Performance measured | Done, not hardware-tested | PC capture/encode measured on VMs. The phone now records a measured report of every VR session, covering every stage-6 item: fps and CPU frame time; camera picture age; hand tracking capture-to-result latency and inference time; head sensor rate and sample age; per display PC capture time, PC encode time, PC-to-decoded latency, decode time, fps and bandwidth; network round trip; phone CPU use, phone GPU busy (only where the phone lets apps read it), memory; PC CPU, GPU 3D use (Windows performance counters), memory and the companion's own CPU and memory (psutil, BSD-3); thermal status, battery temperature and drain per hour. Each with median, 95th percentile, min and max. It is saved when VR closes and included in the debug report. No numbers from the S23 exist yet: they appear the first time a session is run on it |
 | 35 | Thermal control | Done, not hardware-tested | Thermal status, low-power offer, auto-throttle |
 | 36 | Free tools only | Done | ARCore and Play Services for AR are free |
 | 37 | Docs, decisions, continuation point | Done | This file, DECISIONS.md, KNOWN_ISSUES.md, QUICKSTART.md |
+
+**Error sweep (11 December 2026).** A full review of the code found and fixed 13 real bugs, each with a test
+where the logic is testable off the phone: corner resize measured from the wrong point once the head had moved;
+hand frames dropped newest-first when the queue filled; a stale second-hand timer after a hand vanished; the
+event poller could run twice after a quick pause and resume; the ghost-hands shortcut forgot the chosen hand
+look; the PC hand link kept its start-up grace on every reconnect; video stayed smeared forever if a keyframe
+never came; Wi-Fi pairing tried USB first; the PC let `/pointer/to` move the mouse with control turned off and
+let `/open` and the pointer reach a disabled display; old headset shortcut presses replayed after a reconnect;
+opening an app could move a chat window that jumped to the front; the PC's port check disagreed with its real
+bind; the hand worker could leak on disconnect. Two review findings were left on purpose (DECISIONS 73 settings
+reset; Windows port-reuse behaviour that can't be checked off Windows).
+Process slip: while merging the testing branch's latest hand fixes, commit 2b5dd22 was pushed with unresolved
+merge-conflict markers in four files. It never built; 229f099 resolved them minutes later (all core tests pass,
+Android build green). No build from 2b5dd22 reached the phone.
+
+**Brief re-check (12 December 2026), closed without hardware:** (1) every stage-6 measurement is now
+recorded, including PC CPU, GPU and memory (the GPU counter read 7.6% on the Windows CI machine, run
+48910183782) and phone CPU and GPU use; (2) shared app windows stream as H.264 instead of MJPEG, with an
+automatic MJPEG fallback for older PC builds; (3) PC screens show the real pointer shape (on the Windows CI
+machine Windows painted the arrow and the text cursor, hot spots 0,0 and 8,9). All verified in CI only,
+not on Dylan's PC or S23. DECISIONS 106-108.
 
 **Not possible with this hardware (and what DeskVR does instead):** video into the S23 over USB-C (the cable
 carries the stream as data); arbitrary Android apps as screens (web screens and Windows apps instead);
@@ -88,7 +113,7 @@ The brief's four categories, for every acceptance criterion:
 | Windows companion builds | **Verified (CI)** | `dist` job builds DeskVR-PC.exe with PyInstaller on a Windows VM |
 | Windows companion launches | **Verified (CI), not on your PC** | exe runs 10 s headless; the window is built and filled in by `smoke_app_window.py` on a Windows VM |
 | Android app builds | **Verified (CI)** | debug + release APK, lint as error |
-| Android app launches | **Phone screen verified on an emulator in CI (pass 5)** | see the audit above, row 14 |
+| Android app launches | **Phone screen verified once on an emulator (pass 5; check now manual)** | see the audit above, row 14 |
 | Device connection (pairing, Wi-Fi) | **Implemented, not hardware-verified** | pairing, HTTPS, pinning, WSS input tested over real sockets on loopback; Find my PC not tried on a real network |
 | Three independently managed Windows virtual displays | **Verified on a Windows VM** | Virtual Display Driver installed with 3 monitors; Windows listed them as separate displays |
 | Different content on each display | **Verified on a Windows VM** | 3 displays painted red/green/blue, 3 H.264 streams decoded to 3 different pictures |
@@ -108,7 +133,7 @@ The brief's four categories, for every acceptance criterion:
 | USB connection | **Implemented, not hardware-verified** | `adb reverse` and USB tethering; S23 USB-C can't take video **in**, so the cable carries data only |
 | Wi-Fi connection | **Implemented, not hardware-verified** | |
 | Encrypted link | **Verified (tests over real TLS sockets)** | HTTPS, pinning, 426 for plain requests, WSS control |
-| Performance measurements | **Partially implemented** | PC-side capture/encode measured on VMs; phone decode and capture-to-decoded latency are now measured live in the headset overlay but have never been run |
+| Performance measurements | **Implemented but not hardware-verified** | PC side measured on VMs. The phone records a full session performance report (see row 34) into the debug report; it has never run on the S23, so there are no phone numbers to quote |
 | Display resolution / count from the headset | **Resolution: verified on the CI Windows VM. Count: implemented, not verified** | on a real virtual display the CI runner changed 1920x1080 to the next size, then to portrait 1440x2560, and Windows reported the new mode back ("DISPLAY MODE CHANGE OK", "PORTRAIT OK"); never tried from a phone or on Dylan's PC; changing the count needs UAC, so it isn't run in CI |
 | Regression testing | **Verified (CI)** | every push runs all Android, core and PC tests plus Windows smoke tests |
 | Arbitrary Android apps as screens | **Blocked (platform)** | Android only lets system apps host other apps' windows (DECISIONS 55) |

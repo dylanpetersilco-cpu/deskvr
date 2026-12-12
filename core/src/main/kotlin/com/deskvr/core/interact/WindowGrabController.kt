@@ -29,6 +29,8 @@ data class HandInput(
     val handDir: Vec3?,
     /** 0..1 smoothed reach. */
     val reach: Float,
+    /** Where the hand ray starts: the head position (zero unless position tracking is on). */
+    val origin: Vec3 = Vec3.ZERO,
     /**
      * Twist of the hand in the camera picture (radians, the knuckle line's angle; grows when the hand turns
      * clockwise as you see it), or null. Twisting a fist while holding a window tilts it.
@@ -129,7 +131,8 @@ class WindowGrabController(config: GestureConfig = GestureConfig()) {
                     while (hist.size > 2 && nowMs - hist.first().first > 1000) hist.removeFirst()
                 }
                 GrabMode.RESIZE -> {
-                    val ray = Ray(Vec3.ZERO, m.lastHandDir)
+                    // From the head, like the hover and touch rays: with position tracking the head is not at the origin.
+                    val ray = Ray(inp.origin, m.lastHandDir)
                     val anchor = resizeAnchors[h] ?: ScreenManipulator.resizeAnchor(s, ray)?.also { resizeAnchors[h] = it }
                     if (anchor != null) ScreenManipulator.resizeRelative(s, ray, lockAspect = s.aspectLocked, anchor)?.let { windows.setSize(id, it) }
                 }
@@ -166,7 +169,7 @@ class WindowGrabController(config: GestureConfig = GestureConfig()) {
         twistSmooth.remove(h); twistStep.remove(h); poseHistory.getValue(h).clear()
         filters.getValue(h).reset(s.pose)
         resizeAnchors.remove(h)
-        if (m.mode == GrabMode.RESIZE) ScreenManipulator.resizeAnchor(s, Ray(Vec3.ZERO, dir))?.let { resizeAnchors[h] = it }
+        if (m.mode == GrabMode.RESIZE) ScreenManipulator.resizeAnchor(s, Ray(inp.origin, dir))?.let { resizeAnchors[h] = it }
         if (m.mode == GrabMode.SCALE) {
             // A hand came back from a tracking gap mid two-hand resize: restart the stretch from where both
             // hands and the window are now, so the size never jumps.

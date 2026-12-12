@@ -21,8 +21,9 @@ Windows VMs (no GPU); the phone app compiles, passes lint and unit tests.
 
 ## Limits by design
 
-- App windows stream as MJPEG only (sharper H.264 is only for whole displays). Window capture uses
-  `PrintWindow`; a few apps (some games, DRM video) show black.
+- App windows now stream as H.264 like whole displays (MJPEG only if the PC is older or H.264 fails). When
+  a shared window changes size its stream restarts (a short pause). Window capture uses `PrintWindow`; a few
+  apps (some games, DRM video) show black.
 - Minimised windows are not listed and can't be shown.
 - The phone's hardware decoder limits how many sharp screens play at once. The performance manager
   lowers size and frame rate as screens are added; 8-10 screens will not all be sharp at 30 fps.
@@ -34,7 +35,8 @@ Windows VMs (no GPU); the phone app compiles, passes lint and unit tests.
 - Hand tracking on the PC adds the cable's round trip (a few ms) and the laptop's model time (about 25 ms on
   a CI machine's CPU) to each result. The phone predicts hands forward to hide it; if it feels late, set
   Settings > Hands > "Hand tracking runs on" to Phone.
-- The mouse pointer drawn into PC screens is always a plain arrow (not the text cursor or resize arrows).
+- The mouse pointer drawn into PC screens now has its real shape (text cursor, resize arrows, hand),
+  read from Windows; animated cursors (the spinning busy circle) show one still frame.
 - Ctrl+Alt+Shift shortcuts also reach the Windows app that has focus (Windows has no way to hide a key
   from apps without a driver); Ctrl+Alt+Shift+Enter could, in rare apps, do something there too.
 - USB-C carries data, not video: `adb reverse` (needs USB debugging and adb on the PC) or USB tethering

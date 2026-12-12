@@ -206,7 +206,9 @@ class HandTracker(private val context: Context) : ImageAnalysis.Analyzer {
     }
 
     private fun trimPending() {
-        if (pending.size > 8) pending.keys.sortedBy { kotlin.math.abs(it) }.take(pending.size - 8).forEach { pending.remove(it) }
+        // Oldest first by when they were sent. (Not by id: PC ids are small counters and phone ids are
+        // -timestamp, so sorting by size dropped the newest PC frame whenever both kinds were waiting.)
+        if (pending.size > 8) pending.entries.sortedBy { it.value.submitMs }.take(pending.size - 8).forEach { pending.remove(it.key) }
     }
 
     private fun onResult(result: HandLandmarkerResult) {

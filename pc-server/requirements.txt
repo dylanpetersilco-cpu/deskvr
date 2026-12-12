@@ -5,6 +5,8 @@ websockets==17.4
 # Encrypted link: makes this PC's own TLS certificate once (Apache-2.0 / BSD)
 cryptography==51.0.1
 pynput==1.8.2
+# CPU and memory numbers for the performance report (BSD-3-Clause)
+psutil==7.2.2
 # H.264 video (FFmpeg inside: NVIDIA/Intel/AMD/Media Foundation encoders and x264)
 av==19.0.2
 numpy==2.5.5

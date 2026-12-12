@@ -237,6 +237,11 @@ def test_open_accepts_only_web_addresses(running, monkeypatch):
     assert e.value.code == 400 and not opened
     r = json.load(urllib.request.urlopen(f"{base}/open?token=tok123&monitor=1&url=https%3A%2F%2Fm.youtube.com%2F"))
     assert r["message"] == "Opened on the PC" and opened == ["https://m.youtube.com/"]
+    # A display unticked in "What the phone can show" is not the headset's to open pages on.
+    server.Handler.cfg.disabled_monitors = [1]
+    with pytest.raises(urllib.error.HTTPError) as e:
+        urllib.request.urlopen(f"{base}/open?token=tok123&monitor=1&url=https%3A%2F%2Fm.youtube.com%2F")
+    assert e.value.code == 403 and len(opened) == 1
 
 
 def test_pointer_follows_gaze_moves_only_when_on_another_display(running, monkeypatch):
@@ -246,6 +251,83 @@ def test_pointer_follows_gaze_moves_only_when_on_another_display(running, monkey
     moved_to = []
     monkeypatch.setattr(server.headset, "set_pointer", lambda x, y: moved_to.append((x, y)))
     monkeypatch.setattr(server.cursor, "cursor_position", lambda: (100, 100))
+    # Moving the PC's mouse is control of the PC: refused until "Allow mouse and keyboard control" is on.
+    with pytest.raises(urllib.error.HTTPError) as e:
+        urllib.request.urlopen(f"{base}/pointer/to?token=tok123&monitor=2")
+    assert e.value.code == 403 and moved_to == []
+    server.Handler.cfg.allow_control = True
     assert json.load(urllib.request.urlopen(f"{base}/pointer/to?token=tok123&monitor=1"))["moved"] is False
     assert json.load(urllib.request.urlopen(f"{base}/pointer/to?token=tok123&monitor=2"))["moved"] is True
     assert moved_to == [(1920 + 960, 540)]
+
+
+def test_stats_reports_pc_cpu_and_memory(running):
+    base, _ = running
+    data = json.load(urllib.request.urlopen(f"{base}/stats?token=tok123", timeout=10))
+    pc = data["pc"]
+    assert 0 <= pc["cpu_pct"] <= 100
+    assert pc["companion_mem_mb"] > 0
+    assert "streams" in data
+
+
+class FakeWindowGrabber:
+    """A 400x300 app window painted mid grey; resizes to 500x300 after [resize_after] grabs."""
+
+    def __init__(self, hwnd, resize_after=10**9):
+        self.n, self.resize_after = 0, resize_after
+
+    def grab(self):
+        from PIL import Image
+        self.n += 1
+        size = (500, 300) if self.n > self.resize_after else (400, 300)
+        return Image.new("RGB", size, (128, 128, 128))
+
+
+def _window_setup(monkeypatch, grabber_cls):
+    server.Handler.cfg.share_windows = True
+    monkeypatch.setattr(server.capture_windows, "windows_supported", lambda: True)
+    monkeypatch.setattr(server.capture_windows, "is_shareable", lambda hwnd: True)
+    monkeypatch.setattr(server.capture_windows, "WindowGrabber", grabber_cls)
+
+
+def test_an_app_window_streams_as_h264(running, monkeypatch):
+    pytest.importorskip("av")
+    import struct
+
+    import av
+    base, _ = running
+    _window_setup(monkeypatch, FakeWindowGrabber)
+    r = urllib.request.urlopen(f"{base}/video?token=tok123&source=window:4242&w=800&h=600&fps=30", timeout=10)
+    assert r.headers["Content-Type"] == "application/x-deskvr-video"
+    assert r.headers["X-DeskVR-Source"] == "window:4242"
+    buf = r.read(16)
+    for _ in range(3):
+        head = r.read(16)
+        buf += head + r.read(struct.unpack(">I", head[:4])[0])
+    r.close()
+    (_, w, h), frames = v.parse_stream(buf)
+    assert (w, h) == (400, 300)  # the window's own size and shape, never stretched
+    dec = av.CodecContext.create("h264", "r")
+    img = None
+    for _, _, payload in frames:
+        for pkt in dec.parse(payload):
+            for fr in dec.decode(pkt):
+                img = fr.to_ndarray(format="gray")
+    assert img is not None and abs(float(img.mean()) - 128) < 12
+
+
+def test_an_app_window_stream_ends_when_the_window_resizes(running, monkeypatch):
+    pytest.importorskip("av")
+    base, _ = running
+    _window_setup(monkeypatch, lambda hwnd: FakeWindowGrabber(hwnd, resize_after=5))
+    r = urllib.request.urlopen(f"{base}/video?token=tok123&source=window:4242&w=800&h=600&fps=60", timeout=10)
+    data = r.read()  # returns once the PC closes the stream
+    assert len(data) > 16
+
+
+def test_window_h264_refused_when_sharing_is_off(running):
+    base, _ = running
+    server.Handler.cfg.share_windows = False
+    with pytest.raises(urllib.error.HTTPError) as e:
+        urllib.request.urlopen(f"{base}/video?token=tok123&source=window:4242", timeout=10)
+    assert e.value.code == 403

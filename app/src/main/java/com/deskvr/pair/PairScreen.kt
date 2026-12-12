@@ -102,8 +102,13 @@ fun PairScreen(
                     // USB cable first (the PC forwards 127.0.0.1 through adb): it works on school and office networks
                     // that stop devices reaching each other, and it is faster. Wi-Fi only if no cable answers.
                     // The QR fingerprint still pins the same PC either way.
-                    var usb = true
-                    val (token, pin) = try { tryPair(USB_HOST) } catch (cable: Exception) {
+                    // A typed code for a PC you picked on Wi-Fi goes to that PC first: with no QR fingerprint to
+                    // check, whatever answered on the cable (another PC) would get the code and be trusted.
+                    val wifiFirst = fingerprint.isEmpty() && host.isNotBlank() && host != USB_HOST
+                    var usb = !wifiFirst
+                    val (token, pin) = if (wifiFirst) {
+                        try { tryPair(host) } catch (_: Exception) { tryPair(USB_HOST).also { usb = true } }
+                    } else try { tryPair(USB_HOST) } catch (cable: Exception) {
                         if (host == USB_HOST || host.isBlank()) throw cable
                         try { tryPair(host).also { usb = false } } catch (wifi: Exception) { throw wifi }
                     }
