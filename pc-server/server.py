@@ -14,6 +14,7 @@ fingerprint. Plain HTTP on the same port only serves /, /DeskVR.apk and /health.
 Endpoints (all need the token, as X-DeskVR-Token or ?token=..., except /pair, /health, / and /DeskVR.apk):
   GET /  and /DeskVR.apk -> "Get the phone app" page with a QR code, and the APK next to the exe
   GET /stream?source=window:HWND -> MJPEG of one app window (no driver needed)
+  GET /video?source=window:HWND&w=&h=&fps= -> H.264 of one app window (ends when it resizes; reopen)
   GET /pair?code=123456&device=S23 -> {"token": ...} once, with the 6-digit code shown on the PC
   GET /monitors   -> JSON list of displays (name, virtual, size)
   GET /video?monitor=1&w=1920&h=1080&fps=30&kbps=8000 -> DeskVR video stream v1 (H.264)
@@ -132,6 +133,31 @@ def list_monitors() -> list[dict]:
 # PC keyboard shortcuts waiting for the headset (GET /events).
 EVENTS = headset.EventBus()
 
+
+
+class WindowGone(RuntimeError):
+    """A shared app window closed or changed size: its H.264 stream ends and the headset reopens it."""
+
+
+class WindowFrames:
+    """Capture adapter for H.264 of one app window: PrintWindow frames as BGRA arrays of a fixed size."""
+
+    name = "PrintWindow"
+
+    def __init__(self, grabber, size: tuple[int, int]):
+        self.grabber, self.size = grabber, size
+
+    def grab(self):
+        try:
+            img = self.grabber.grab()
+        except LookupError as e:
+            raise WindowGone("window closed") from e
+        if img.size != self.size:
+            raise WindowGone(f"window resized to {img.size[0]}x{img.size[1]}")
+        return np.asarray(img.convert("RGBA"))[:, :, [2, 1, 0, 3]].copy()
+
+    def close(self) -> None:
+        pass
 
 
 class EncoderStalled(RuntimeError):
@@ -394,8 +420,11 @@ class Handler(BaseHTTPRequestHandler):
                 return None
 
         w, h, fps = common.clamp_request(self.cfg, qi("w"), qi("h"), qi("fps"))
-        index = qi("monitor") or 1
         kbps = qi("kbps")
+        hwnd = common.parse_window_source((q.get("source") or [None])[0])
+        if hwnd is not None:
+            return self._video_window(hwnd, w, h, fps, kbps)
+        index = qi("monitor") or 1
         key = f"{self.client_address[0]}:{self.client_address[1]} monitor {index}"
         try:
             with mss.mss() as sct:
@@ -426,21 +455,61 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             Stats.remove(key)
 
-    def _send_video(self, enc, sct, mon, index, fps, key):
-        """Sends one display as H.264 until the headset goes away (the caller frees the encoder)."""
+    def _video_window(self, hwnd: int, w: int, h: int, fps: int, kbps: int | None) -> None:
+        """H.264 of one shared app window (sharper than MJPEG). Ends when the window closes or resizes."""
+        if not self.cfg.share_windows or not capture_windows.windows_supported():
+            return self._deny(403, "window sharing is off")
+        if not capture_windows.is_shareable(hwnd):
+            return self._deny(404, "window closed")
+        grabber = capture_windows.WindowGrabber(hwnd)
+        try:
+            first = grabber.grab()
+        except LookupError:
+            return self._deny(404, "window closed")
+        tw, th = video.even_size(*common.fit_size(first.width, first.height, w, h))
+        key = f"{self.client_address[0]}:{self.client_address[1]} window {hwnd}"
+        try:
+            order = [n for n in video.ENCODER_ORDER if n not in _STALLED_ENCODERS] or ["libx264"]
+            enc = video.H264Encoder(tw, th, fps, kbps, order=order)
+        except Exception as e:
+            return self._deny(503, f"no H.264 encoder: {e}")
+        mon = {"left": 0, "top": 0, "width": first.width, "height": first.height}
+        try:
+            self._send_video(enc, None, mon, 0, fps, key, cap=WindowFrames(grabber, first.size),
+                             pointer=cursor.PointerOverlay(mon, enabled=False), source=f"window:{hwnd}")
+        except WindowGone as e:
+            print(f"Video: window {hwnd}: {e}; the headset reopens it")
+        except EncoderStalled as e:
+            _STALLED_ENCODERS.add(enc.info.name)
+            print(f"Video: {e}; {enc.info.name} disabled until DeskVR-PC restarts")
+        except DISCONNECTED:
+            print(f"Video viewer {self.client_address[0]} disconnected (window {hwnd})")
+        finally:
+            enc.close()
+            Stats.remove(key)
+
+    def _send_video(self, enc, sct, mon, index, fps, key, cap=None, pointer=None, source=None):
+        """Sends one display (or, with [cap], one window) as H.264 until the headset goes away.
+
+        The caller frees the encoder."""
         self.send_response(200)
         self.send_header("Content-Type", "application/x-deskvr-video")
+        if source:
+            # The headset checks this: a PC from before window H.264 would ignore ?source= and send display 1.
+            self.send_header("X-DeskVR-Source", source)
         self.send_header("Cache-Control", "no-cache, no-store")
         self.send_header("Connection", "close")
         self.end_headers()
         self.wfile.write(video.stream_header(enc.width, enc.height))
-        print(f"Video: display {index} -> {self.client_address[0]} {enc.width}x{enc.height}@{fps} "
+        print(f"Video: {key.split(' ', 1)[1]} -> {self.client_address[0]} {enc.width}x{enc.height}@{fps} "
               f"with {enc.info.name} ({'hardware' if enc.info.hardware else 'software'})")
-        cap, why = capture.open_capture(sct, mon, prefer_dxgi=self.cfg.capture != "gdi")
-        if why:
-            print(f"  display {index}: {why}; using GDI capture")
+        if cap is None:
+            cap, why = capture.open_capture(sct, mon, prefer_dxgi=self.cfg.capture != "gdi")
+            if why:
+                print(f"  display {index}: {why}; using GDI capture")
         frame_time = 1.0 / fps
-        pointer = cursor.PointerOverlay(mon, enabled=self.cfg.draw_pointer)
+        if pointer is None:
+            pointer = cursor.PointerOverlay(mon, enabled=self.cfg.draw_pointer)
         n, cap_ms, enc_ms, sent, skipped = 0, 0.0, 0.0, 0, 0
         t_report = time.perf_counter()
         last_frame, last_sent, last_captured_us = None, 0.0, 0
@@ -483,7 +552,7 @@ class Handler(BaseHTTPRequestHandler):
                 t2 = time.perf_counter()
                 if t2 - t_report >= 2.0:
                     secs = t2 - t_report
-                    Stats.update(key, display=index, encoder=enc.info.name, capture=cap.name,
+                    Stats.update(key, **({"display": index} if index > 0 else {}), encoder=enc.info.name, capture=cap.name,
                                  width=enc.width, height=enc.height, fps=round(n / secs, 1),
                                  unchanged_frames_skipped=skipped,
                                  capture_ms=round(cap_ms / max(n, 1), 1),

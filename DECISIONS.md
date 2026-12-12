@@ -415,6 +415,20 @@ The brief changed: the Windows PC is the computer, the phone is the display clie
     Tests: screensStayPutWhileTheSensorDrifts, aDroppedWindowStaysWhereItWasWhenTheHandOpened,
     aRelaxedReleaseDoesNotDriftEither, twistingAHeldFistTiltsTheWindowInSteps, aPinchClicksWhereYouPointedJustBefore,
     recenterPalmHoldSurvivesFlicker. Untested on his phone.
+106. **Every stage-6 measurement is recorded (12 Dec, brief re-check).** The phone's session report (see the
+    error sweep in BUILD_REPORT) now also holds phone CPU use (/proc/self/stat), phone GPU busy (Adreno's
+    kgsl file, only where the phone lets apps read it, never estimated), head sample age, per-display
+    bandwidth, network round trip, and the PC's own numbers from `/stats`: CPU and memory via psutil 7.2.2
+    (BSD-3, reused rather than written), GPU 3D use via Windows' built-in "GPU Engine" counters (typeperf;
+    no free Python library reads GPU load across NVIDIA, AMD and Intel), and per-display capture and encode
+    times.
+107. **App windows stream as H.264 (12 Dec).** Shared app windows were MJPEG only, visibly softer than
+    displays. `/video?source=window:HWND` now encodes the PrintWindow picture with the same encoder chain at
+    the window's own shape. The encoder has a fixed size, so when the window changes size the PC ends the
+    stream and the headset reopens it at the new shape (a short pause rather than a stretched picture). The PC
+    marks these streams with an `X-DeskVR-Source` header; a PC without it (older build) would ignore
+    `?source=` and send display 1, so the headset then falls back to MJPEG. Tests: three in
+    test_server_http.py. Not tried on a real PC window.
 
 ## Things deliberately left out
 

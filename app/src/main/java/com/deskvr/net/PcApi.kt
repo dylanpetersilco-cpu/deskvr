@@ -156,8 +156,8 @@ class PcApi(
         .build()
 
     /** H.264 stream of one Windows display (`/video`). Windows (app windows) have no H.264 path. */
-    fun videoUrl(monitor: Int, width: Int, height: Int, fps: Int, kbps: Int): HttpUrl = baseUrl("video").newBuilder()
-        .addQueryParameter("monitor", monitor.toString())
+    fun videoUrl(monitor: Int, width: Int, height: Int, fps: Int, kbps: Int, window: Long? = null): HttpUrl = baseUrl("video").newBuilder()
+        .apply { if (window != null) addQueryParameter("source", "window:$window") else addQueryParameter("monitor", monitor.toString()) }
         .addQueryParameter("w", width.toString())
         .addQueryParameter("h", height.toString())
         .addQueryParameter("fps", fps.toString())

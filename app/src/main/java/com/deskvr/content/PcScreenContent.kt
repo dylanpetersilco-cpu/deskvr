@@ -46,7 +46,8 @@ class PcScreenContent(
     /** True once the PC refused mouse/keyboard because "Allow mouse and keyboard control" is off there. */
     val controlOff: Boolean get() = control?.refusedOff == true
     @Volatile private var fallbackRequested = false
-    private var useVideo = mode != PcVideoMode.MJPEG && windowHandle == null
+    // App windows use H.264 too (sharper than MJPEG); a PC that can't falls back to MJPEG by itself.
+    private var useVideo = mode != PcVideoMode.MJPEG
     private var active: ScreenContent = makeActive()
     private var draw: Draw? = null
     private var resolution = ContentResolution(1920, 1080)
@@ -57,7 +58,7 @@ class PcScreenContent(
     val isVideo get() = active is PcVideoContent
 
     private fun makeActive(): ScreenContent =
-        if (useVideo) PcVideoContent(api, monitor, fps, kbps) { fallbackRequested = true }
+        if (useVideo) PcVideoContent(api, monitor, fps, kbps, windowHandle) { fallbackRequested = true }
         else PcMirrorContent(api, source, fps, title)
 
     override val texture get() = active.texture

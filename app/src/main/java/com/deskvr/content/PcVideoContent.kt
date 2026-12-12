@@ -38,9 +38,11 @@ class PcVideoContent(
     private val monitor: Int,
     private val fps: Int,
     private val kbps: Int,
+    /** An app window's handle (H.264 of that window), or null for a whole display. */
+    private val windowHandle: Long? = null,
     private val onUnsupported: () -> Unit,
 ) : ScreenContent {
-    override val title = "PC display $monitor"
+    override val title = if (windowHandle != null) "PC window" else "PC display $monitor"
     override val topRowFirst = false
     override val texture: Int get() = if (hasFrame) copier?.texture ?: 0 else 0
     override val contentAspect: Float? get() = streamSize.let { (w, h) -> if (w > 0 && h > 0) w.toFloat() / h else null }
@@ -98,7 +100,7 @@ class PcVideoContent(
             try {
                 val res = requested
                 try { api.ensureClockSynced() } catch (_: Exception) {}
-                val url = api.videoUrl(monitor, res.width, res.height, fps, kbps)
+                val url = api.videoUrl(monitor, res.width, res.height, fps, kbps, windowHandle)
                 // A planned reconnect (new resolution) keeps showing the last picture instead of a blank
                 // "Connecting" card: on Dylan's S23 that card flashed black every few seconds.
                 if (!hasFrame) statusText = "Connecting to PC…"
@@ -109,9 +111,15 @@ class PcVideoContent(
                 call.execute().use { r ->
                     currentResponse = r
                     when {
+                        // Window sharing off or the window gone: the MJPEG path shows the PC's reason.
+                        windowHandle != null && r.code == 403 -> { running = false; onUnsupported(); return@use }
                         r.code == 404 || r.code == 503 -> { statusText = "PC has no H.264; using MJPEG"; running = false; onUnsupported(); return@use }
                         r.code == 401 || r.code == 403 -> { statusText = "PC rejected the token (pair again in Settings)"; sleep(5000); return@use }
                         !r.isSuccessful -> { statusText = "PC error ${r.code}. Retrying…"; sleep(backoffMs); return@use }
+                        // A PC from before window H.264 ignores ?source= and would send display 1: use MJPEG.
+                        windowHandle != null && r.header("X-DeskVR-Source") != "window:$windowHandle" -> {
+                            running = false; onUnsupported(); return@use
+                        }
                     }
                     val parser = VideoStreamParser()
                     val input = r.body.byteStream()

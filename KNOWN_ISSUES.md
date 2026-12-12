@@ -21,8 +21,9 @@ Windows VMs (no GPU); the phone app compiles, passes lint and unit tests.
 
 ## Limits by design
 
-- App windows stream as MJPEG only (sharper H.264 is only for whole displays). Window capture uses
-  `PrintWindow`; a few apps (some games, DRM video) show black.
+- App windows now stream as H.264 like whole displays (MJPEG only if the PC is older or H.264 fails). When
+  a shared window changes size its stream restarts (a short pause). Window capture uses `PrintWindow`; a few
+  apps (some games, DRM video) show black.
 - Minimised windows are not listed and can't be shown.
 - The phone's hardware decoder limits how many sharp screens play at once. The performance manager
   lowers size and frame rate as screens are added; 8-10 screens will not all be sharp at 30 fps.
