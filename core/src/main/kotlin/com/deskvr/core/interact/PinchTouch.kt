@@ -35,7 +35,12 @@ sealed class TouchEvent {
  * fingertip a little, and that must not move the click.
  */
 class PinchTouch(var config: GestureConfig = GestureConfig()) {
-    private companion object { const val SETTLE_MS = 200L }
+    private companion object {
+        const val SETTLE_MS = 200L
+        /** While pressed, the drag reference slowly follows the hand (seconds), so a slow drift over a long hold isn't a scroll. */
+        const val DRIFT_FOLLOW_S = 0.8f
+    }
+    private var lastMoveMs = 0L
     enum class State { IDLE, PRESSED, LONG, DRAGGING }
 
     var state = State.IDLE
@@ -47,13 +52,21 @@ class PinchTouch(var config: GestureConfig = GestureConfig()) {
     private var afterLong = false
 
     fun press(at: TouchPoint, dir: Vec3, nowMs: Long): TouchEvent {
-        state = State.PRESSED; startMs = nowMs; startDir = dir.normalized(); startPoint = at; afterLong = false
+        state = State.PRESSED; startMs = nowMs; lastMoveMs = nowMs; startDir = dir.normalized(); startPoint = at; afterLong = false
         return TouchEvent.Down(at)
     }
 
     /** Per frame while pinched. Returns at most one event. */
     fun move(at: TouchPoint, dir: Vec3, nowMs: Long): TouchEvent? {
         val movedDeg = Math.toDegrees(GrabMotion.angleBetween(dir, startDir).toDouble()).toFloat()
+        // Dylan holds a pinch for 1-8 s (12 Dec goggles log); over that time the hand drifts past any slop and
+        // the click became a scroll. A drag is a deliberate, quick move: the reference follows slow drift.
+        if (state == State.PRESSED || state == State.LONG) {
+            val dt = ((nowMs - lastMoveMs) / 1000f).coerceIn(0f, 0.2f)
+            val a = (dt / DRIFT_FOLLOW_S).coerceIn(0f, 1f)
+            startDir = (startDir + (dir.normalized() - startDir) * a).normalized()
+        }
+        lastMoveMs = nowMs
         return when (state) {
             State.IDLE -> null
             State.PRESSED, State.LONG -> when {
@@ -77,7 +90,9 @@ class PinchTouch(var config: GestureConfig = GestureConfig()) {
             // Any pinch that didn't move or turn into a long press is a click, however slowly it was let go (a
             // slow pinch between clickMaxMs and longPressMs used to be thrown away: "pinch to click" failing).
             State.PRESSED -> TouchEvent.Click(startPoint)
-            State.LONG -> TouchEvent.LongPressEnd(startPoint)
+            // A long, still pinch is a click too: Dylan's pinches were all held 1-8 s, so none ever clicked
+            // (12 Dec goggles log). There is no right-click by holding (a headset has none either).
+            State.LONG -> TouchEvent.Click(startPoint)
             State.DRAGGING -> TouchEvent.DragEnd(at)
         }
         state = State.IDLE

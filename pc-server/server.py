@@ -850,6 +850,9 @@ def make_control_handler(cfg: common.Config):
                     if "x" in msg and "y" in msg:
                         mouse.position = common.normalized_to_absolute(mon, msg["x"], msg["y"])
                     button = buttons.get(str(msg.get("button", "left")), Button.left)
+                    if t in ("down", "up"):
+                        # One line per press/release, so a test log proves whether clicks reach Windows.
+                        print(f"Mouse {t} {getattr(button, 'name', button)} at {getattr(mouse, 'position', '?')}")
                     if t == "down":
                         mouse.press(button)
                         held_buttons.add(button)

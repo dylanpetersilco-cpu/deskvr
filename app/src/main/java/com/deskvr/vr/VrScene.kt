@@ -804,7 +804,7 @@ class VrScene(
             val uv = touchUv(touching.target, ray) ?: return
             touching.u = uv.first; touching.v = uv.second
             crossMonitorDrag(touching, ray, nowMs)
-            val ev = h.touch.move(TouchPoint(uv.first, uv.second), ray.direction, nowMs) ?: return
+            val ev = h.touch.move(TouchPoint(uv.first, uv.second), headRelative(ray.direction), nowMs) ?: return
             dispatchTouch(h, touching, ev, nowMs)
         }
     }
@@ -883,7 +883,7 @@ class VrScene(
         // work properly").
         val pre = h.aim.pick(nowMs)
         h.aim.clear()
-        val t = pre?.target ?: h.hoverTarget
+        var t = pre?.target ?: h.hoverTarget
         if (t == null) {
             // Pinch on empty space closes the menu.
             if (canPickMenu(h)) { menu.close(); feedback.panelClosed() }
@@ -891,14 +891,30 @@ class VrScene(
         }
         val aimRay = pre?.ray ?: ray
         val (u, v) = touchUv(t, aimRay) ?: (0.5f to 0.5f)
+        // A pinch on the grab bar or a corner handle just outside the picture is meant for the picture (8 of
+        // Dylan's 21 screen pinches on 12 Dec landed there, mostly on video controls at the bottom edge):
+        // click the nearest point of the picture. Moving and resizing those use a fist, not a pinch.
+        val tp = t
+        if (tp is Target.ScreenPart && (tp.part is ChromeHit.Handle || tp.part is ChromeHit.Corner) &&
+            u in -0.06f..1.06f && v in -0.10f..1.10f) {
+            val hit = when (val pt = tp.part) { is ChromeHit.Handle -> pt.hit; is ChromeHit.Corner -> pt.hit; else -> null }
+            if (hit != null) t = Target.ScreenPart(tp.entity, ChromeHit.Content(hit))
+        }
         val point = touchPoint(t, aimRay, nowMs) ?: aimRay.at(1f)
         Log.i(TAG, "Pinch: ${t.javaClass.simpleName} at %.3f,%.3f (aim from %d ms before)".format(u, v, pre?.let { nowMs - it.timeMs } ?: 0L))
         val touching = Touching(t, u.coerceIn(0f, 1f), v.coerceIn(0f, 1f), point)
         h.touching = touching
         ripples += Ripple(point, normalOf(t, point), nowMs, strong = false)
-        val ev = h.touch.press(TouchPoint(touching.u, touching.v), ray.direction, nowMs)
+        val ev = h.touch.press(TouchPoint(touching.u, touching.v), headRelative(ray.direction), nowMs)
         dispatchTouch(h, touching, ev, nowMs)
     }
+
+    /**
+     * The hand's direction as seen from the head (camera), for telling a click from a drag. With goggles on
+     * the head always moves a little, and in world terms that moved every pinch past the drag slop, so a
+     * click became a scroll. A headset judges a pinch-drag by the hand's own movement, as this does.
+     */
+    private fun headRelative(dir: Vec3): Vec3 = headQ.conjugate().rotate(dir)
 
     private fun endTouch(h: HandRuntime, nowMs: Long, cancelled: Boolean) {
         val touching = h.touching ?: return
@@ -939,6 +955,7 @@ class VrScene(
                 when (val part = tg.part) {
                     is ChromeHit.Content -> {
                         focus(e)
+                        if (ev !is TouchEvent.DragMove) Log.i(TAG, "Touch ${e.state.kind} ${e.id}: ${ev.javaClass.simpleName}")
                         e.content.touch(ev)
                         val pc = e.content as? com.deskvr.content.PcScreenContent
                         if (ev is TouchEvent.Down && pc != null && pc.controlOff && nowMs - lastControlHintMs > 8000) {

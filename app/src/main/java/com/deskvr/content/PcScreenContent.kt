@@ -159,7 +159,7 @@ class PcScreenContent(
         when (ev) {
             is TouchEvent.Down -> c.move(ev.at.u, ev.at.v)
             is TouchEvent.Click -> c.click(ev.at.u, ev.at.v, PcInput.Button.LEFT)
-            is TouchEvent.LongPress -> c.click(ev.at.u, ev.at.v, PcInput.Button.RIGHT)
+            is TouchEvent.LongPress -> Unit // no right-click by holding: a held pinch is a left click on release
             is TouchEvent.DragStart -> if (ev.afterLongPress) { dragMode = 2; lastU = ev.from.u; lastV = ev.from.v; c.down(ev.from.u, ev.from.v) } else { dragMode = 1; scroll.reset(); lastU = ev.from.u; lastV = ev.from.v }
             is TouchEvent.DragMove -> when (dragMode) {
                 2 -> crossTarget?.let { (m, u, v) -> c.moveOn(m, u, v) } ?: run { lastU = ev.at.u; lastV = ev.at.v; c.move(ev.at.u, ev.at.v) }

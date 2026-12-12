@@ -112,8 +112,9 @@ class GestureRegressionTest {
         val far = ScreenPose(Math.toRadians(6.0).toFloat(), 0f, 1f).direction
         // In the pinch's first 200 ms the fingertip settling (6 degrees) is not a drag, so a click stays a click ...
         assertTrue(touch.move(TouchPoint(0.6f, 0.5f), far, 100) == null)
-        // ... after that the same movement scrolls.
-        assertTrue(touch.move(TouchPoint(0.6f, 0.5f), far, 250) is TouchEvent.DragStart)
+        // ... after that a deliberate move past the 6 degree slop scrolls.
+        val further = ScreenPose(Math.toRadians(10.0).toFloat(), 0f, 1f).direction
+        assertTrue(touch.move(TouchPoint(0.6f, 0.5f), further, 250) is TouchEvent.DragStart)
     }
 
     @Test fun aWobblyPinchStillClicks() {

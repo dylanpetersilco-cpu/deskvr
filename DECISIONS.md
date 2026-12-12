@@ -452,6 +452,19 @@ chosen on the menu before starting. He accepted one real desktop plus floating D
 three independent monitors) and Android apps instead of Windows apps. Numbered DX so they can't
 collide with the hardware-testing thread's numbers.
 
+110. **Clicking, found from the goggles log (12 Dec).** The phone saw the pinches and aimed them at the screens,
+    but Dylan holds each pinch 1-8 s (0.95 to 8.4 s in the log, none under 0.9 s). A held pinch became a
+    right-click (long press at 0.9 s) or, as the hand drifted past the 4 degree slop over those seconds, a
+    scroll; on web and DeX screens the finger went down on pinch-down, so a held pinch was an Android long
+    press. Never a left click, while scrolling worked. Now, like a headset: a pinch that didn't deliberately
+    move is a left click when released, however long it was held (no right-click by holding); the drag
+    reference follows slow drift (0.8 s) and the slop is 6 degrees, measured from the head so head movement
+    with goggles on doesn't count; web and DeX screens get a quick tap on release instead of a long touch.
+    8 of his 21 screen pinches landed on the grab bar or a corner handle just outside the picture (mostly
+    video controls at the bottom): a pinch there now clicks the nearest edge of the picture. The phone logs
+    each touch outcome ("Touch PC_MONITOR 3: Click") and the PC logs each mouse press and release, so the
+    next test proves where clicks go. Gesture settings version 7. Test: HeldPinchClickTest.
+
 DX1. **Samsung's own DeX can't be the picture; DeskVR builds the same thing.** DeX (One UI 8 rebuilt
      it on Android 16's desktop mode) starts only on a physical HDMI/USB-C or Miracast display; no app
      can host it in its own view (see 88). So DeX mode makes its own phone desktop: a virtual display
