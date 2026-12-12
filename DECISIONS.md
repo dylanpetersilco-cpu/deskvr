@@ -394,6 +394,25 @@ The brief changed: the Windows PC is the computer, the phone is the display clie
     returning hand restarts the stretch from where both hands and the window are now. Test:
     twoHandResizeKeepsWorkingThroughATrackingGap. The phone log now says SCALE when the second fist joins.
     Untested on his phone.
+105. **Four fixes from Dylan's 11 Dec test ("monitors move once I've already dropped them", "clicking does
+    not work properly", "you can barely control the tilting", recenter "does not work").** No phone log was
+    available (laptop offline), so each was traced in the code. (a) Screens moving after a drop: with
+    position tracking the room's heading kept slowly following the rotation sensor, which drifts, so the
+    whole room turned a few degrees while he sat still. The heading difference now settles for one second
+    of stillness after start or recenter and is then locked; the view follows ARCore's room-anchored camera.
+    Also, opening the hand shifts the palm for a few frames before "open" is recognised, and a relaxed hand
+    drifts for up to 0.5 s; the window followed both. On release it now goes back to where it was 150 ms
+    before the hand opened (or the last firm-fist frame). (b) Clicking: the pinch is recognised a few frames
+    after the fingers start closing, by which time the aim has slid, and a closing hand that reads as a fist
+    for one frame lost its hover so the pinch hit nothing. A pinch now uses the aim from about 120 ms
+    earlier (PrePinchAim; the pinch-drift idea from the MIT-licensed Mixed Reality Toolkit, no code copied).
+    (c) Tilt: the twist is smoothed and moves the window in 15-degree steps with hysteresis (gain 1.0, was a
+    jittery continuous 1.5x). (d) Recenter: the 1.5 s palm hold restarted on any single flickering frame, so
+    it almost never completed; gaps under 0.4 s now pause it instead, an open hand with its palm to the
+    camera counts even with the thumb tucked, and the hand menu has a Recenter button as a sure fallback.
+    Tests: screensStayPutWhileTheSensorDrifts, aDroppedWindowStaysWhereItWasWhenTheHandOpened,
+    aRelaxedReleaseDoesNotDriftEither, twistingAHeldFistTiltsTheWindowInSteps, aPinchClicksWhereYouPointedJustBefore,
+    recenterPalmHoldSurvivesFlicker. Untested on his phone.
 
 ## Things deliberately left out
 

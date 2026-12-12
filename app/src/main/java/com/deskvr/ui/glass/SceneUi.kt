@@ -120,7 +120,7 @@ object WindowChrome {
 
 /** The web-pose menu as glass discs on an arc, with a springy pop-in. */
 object MenuGlass {
-    private fun iconFor(g: Glyph) = when (g) { Glyph.GLOBE -> "browser"; Glyph.SPARK -> "assistant"; Glyph.PLAY -> "video"; Glyph.MONITOR -> "pc" }
+    private fun iconFor(g: Glyph) = when (g) { Glyph.GLOBE -> "browser"; Glyph.SPARK -> "assistant"; Glyph.PLAY -> "video"; Glyph.MONITOR -> "pc"; Glyph.RECENTER -> "recenter" }
 
     /** Ease-out with a little overshoot (a spring feel without per-button state). */
     private fun pop(t: Float, reduce: Boolean): Float {
@@ -135,7 +135,7 @@ object MenuGlass {
         val right = q.rotate(Vec3.RIGHT)
         val open = menu.openAnim.coerceIn(0f, 1f)
         val b = ctx.batch
-        for (i in menu.items.indices.take(4)) {
+        for (i in menu.items.indices.take(com.deskvr.core.menu.MenuConfig.MAX_SLOTS)) {
             val c = menu.buttonCenter(i)
             val dist = c.length().coerceAtLeast(0.2f)
             val m = UiMetrics.metersPerDp(dist, 1f)

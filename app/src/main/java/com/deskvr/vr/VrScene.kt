@@ -444,9 +444,10 @@ class VrScene(
                     WebPoseEvent.NONE -> Unit
                 }
                 // Open palm toward the camera, held -> recenter.
-                val palmOpen = h.gesture == HandGesture.PALM && grabs.held(h.hand) == null && !h.touch.active
+                val palmOpen = (h.gesture == HandGesture.PALM || (h.gesture == HandGesture.OPEN && shape.palmFacesCamera)) &&
+                    grabs.held(h.hand) == null && !h.touch.active
                 h.palmProgress = h.palmHold.update(palmOpen, nowMs)
-                if (h.palmHold.consumeFired(h.palmProgress)) recenter(nowMs)
+                if (h.palmHold.consumeFired(h.palmProgress)) { Log.i(TAG, "Palm hold: recenter (${h.hand.name})"); recenter(nowMs) }
             }
         }
         // Lost hands
@@ -720,6 +721,7 @@ class VrScene(
             else -> h.hover.update(nowMs) { dx, dy -> findHit(h, offsetRay(ray, dx, dy), nowMs)?.target }
         }
         h.hoverTarget = tgt
+        if (tgt != null && touching == null) h.aim.record(nowMs, tgt, ray)
         if (canPickMenu(h)) menu.updateHover(ray, nowMs)
         for (p in panels) {
             val id = when {
@@ -826,14 +828,21 @@ class VrScene(
             if (calib.onPinch(raw.first, raw.second, nowMs)) { feedback.click(); ripples += Ripple(ray.at(0.6f), -ray.direction, nowMs, strong = true) }
             return
         }
-        val t = h.hoverTarget
+        // Click where the hand pointed just before the fingers closed (no pinch drift), and still click if
+        // the closing hand read as a fist for a frame and lost the hover (Dylan, 11 Dec: "clicking does not
+        // work properly").
+        val pre = h.aim.pick(nowMs)
+        h.aim.clear()
+        val t = pre?.target ?: h.hoverTarget
         if (t == null) {
             // Pinch on empty space closes the menu.
             if (canPickMenu(h)) { menu.close(); feedback.panelClosed() }
             return
         }
-        val (u, v) = touchUv(t, ray) ?: (0.5f to 0.5f)
-        val point = touchPoint(t, ray, nowMs) ?: ray.at(1f)
+        val aimRay = pre?.ray ?: ray
+        val (u, v) = touchUv(t, aimRay) ?: (0.5f to 0.5f)
+        val point = touchPoint(t, aimRay, nowMs) ?: aimRay.at(1f)
+        Log.i(TAG, "Pinch: ${t.javaClass.simpleName} at %.3f,%.3f (aim from %d ms before)".format(u, v, pre?.let { nowMs - it.timeMs } ?: 0L))
         val touching = Touching(t, u.coerceIn(0f, 1f), v.coerceIn(0f, 1f), point)
         h.touching = touching
         ripples += Ripple(point, normalOf(t, point), nowMs, strong = false)
@@ -1091,10 +1100,12 @@ class VrScene(
         Log.i(TAG, "Menu: ${item.label} selected")
         feedback.click()
         menu.close()
+        val kind = item.kind
         when {
-            item.kind == ScreenKind.PC_MONITOR -> spawnPcScreen(nowMs)
+            kind == null -> recenter(nowMs)
+            kind == ScreenKind.PC_MONITOR -> spawnPcScreen(nowMs)
             settings.appsOnPc && pcApi.configured -> openWebOnPc(item.label, item.url, nowMs)
-            else -> spawnScreen(item.kind, item.url)
+            else -> spawnScreen(kind, item.url)
         }
     }
 

@@ -16,6 +16,7 @@ import com.deskvr.core.hand.WebPoseTracker
 import com.deskvr.core.interact.GrabTarget
 import com.deskvr.core.interact.HoverResolver
 import com.deskvr.core.interact.PinchTouch
+import com.deskvr.core.interact.PrePinchAim
 import com.deskvr.core.math.Ray
 import com.deskvr.core.math.Vec3
 import com.deskvr.screens.ChromeHit
@@ -89,6 +90,8 @@ class HandRuntime(val hand: Hand, cfg: GestureConfig) {
     var world: Array<Vec3>? = null
     /** Touch ray through the pinch point (between index tip and thumb tip). */
     var touchRay: Ray? = null
+    /** Recent hover aims, so a pinch clicks where you pointed just before the fingers closed. */
+    val aim = PrePinchAim<Target>()
     /** Touch ray through the palm centre (window grabbing). */
     var palmRay: Ray? = null
     /** 0 = hand near the body, 1 = arm stretched. */
@@ -127,7 +130,7 @@ class HandRuntime(val hand: Hand, cfg: GestureConfig) {
 
     fun clearTracking() {
         landmarks = null; shown = null; world = null; touchRay = null; palmRay = null; mask = null; frontMask = null
-        hoverTarget = null; shape = null
+        hoverTarget = null; shape = null; aim.clear()
         predictor.reset(); depth.reset(); classifier.reset(); hover.reset(); grabHover.reset()
         gesture = HandGesture.NONE; wasPinching = false; reach = 0f
     }
