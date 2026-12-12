@@ -35,11 +35,11 @@ data class ScreenSize(val widthIn: Float, val heightIn: Float) {
     companion object {
         const val INCH = 0.0254f
         const val MIN_SIDE_IN = 2f
-        const val MAX_SIDE_IN = 50f
+        const val MAX_SIDE_IN = 100f // doubled (Dylan, 12 Dec): max size twice what it was; min unchanged
         const val MIN_DIAGONAL_IN = 5f
-        const val MAX_DIAGONAL_IN = 55f
+        const val MAX_DIAGONAL_IN = 110f
         /** Phone, tablet, laptop, desktop, large desktop, 32 in, 45 in ultrawide-class, 50 in. */
-        val DIAGONAL_PRESETS = floatArrayOf(6f, 11f, 14f, 24f, 27f, 32f, 45f, 50f)
+        val DIAGONAL_PRESETS = floatArrayOf(6f, 11f, 14f, 24f, 27f, 32f, 45f, 50f, 70f, 90f)
 
         /** Size from a diagonal and aspect (width/height), then clamped keeping the aspect when possible. */
         fun fromDiagonal(diagonalIn: Float, aspect: Float): ScreenSize {

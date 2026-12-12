@@ -312,7 +312,7 @@ class GrabTest {
         c.update(mapOf(
             Hand.LEFT to HandInput(true, HandGesture.FIST, null, dirYaw(14f + 10f), 0.5f),
             Hand.RIGHT to HandInput(true, HandGesture.FIST, null, dirYaw(-24f), 0.5f)), w, 0.033f, t); t += 33
-        assertTrue(w.s.size.widthIn <= 50.01f && w.s.size.heightIn <= 50.01f)
+        assertTrue(w.s.size.widthIn <= ScreenSize.MAX_SIDE_IN + 0.01f && w.s.size.heightIn <= ScreenSize.MAX_SIDE_IN + 0.01f)
         // One hand lets go: the other keeps moving the window.
         c.update(mapOf(
             Hand.LEFT to HandInput(true, HandGesture.OPEN, null, dirYaw(24f), 0.5f),

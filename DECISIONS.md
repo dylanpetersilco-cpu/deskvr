@@ -472,6 +472,11 @@ collide with the hardware-testing thread's numbers.
     before). (That test ran on the older build, where a held pinch was also a long touch on the web page;
     decision 110 already fixed that.)
 
+112. **Largest screen size doubled (Dylan, 12 Dec: "the max size should be double the size that it is right
+    now").** Resizing now goes up to 100 in per side and 110 in diagonal (was 50 and 55), with 70 and 90 in
+    added to the size button's steps; the smallest size (phone, 5 in diagonal) is unchanged. This replaces the
+    brief's ~45 in top end at his request. The Maximize button still makes a 45 in screen in front of you.
+
 DX1. **Samsung's own DeX can't be the picture; DeskVR builds the same thing.** DeX (One UI 8 rebuilt
      it on Android 16's desktop mode) starts only on a physical HDMI/USB-C or Miracast display; no app
      can host it in its own view (see 88). So DeX mode makes its own phone desktop: a virtual display
