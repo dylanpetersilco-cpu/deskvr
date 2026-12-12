@@ -11,17 +11,20 @@ import kotlin.math.atan2
 import kotlin.math.sqrt
 
 /** Simple original glyphs drawn by the renderer (no trademarked logos). */
-enum class Glyph { GLOBE, SPARK, PLAY, MONITOR }
+enum class Glyph { GLOBE, SPARK, PLAY, MONITOR, RECENTER }
 
-data class MenuItem(val label: String, val kind: ScreenKind, val url: String, val glyph: Glyph)
+/** [kind] null = not a screen: an action (Recenter). */
+data class MenuItem(val label: String, val kind: ScreenKind?, val url: String, val glyph: Glyph)
 
 object MenuConfig {
-    const val MAX_SLOTS = 4
+    const val MAX_SLOTS = 5
     val DEFAULT_ITEMS = listOf(
         MenuItem("Browser", ScreenKind.BROWSER, "https://www.google.com/", Glyph.GLOBE),
         MenuItem("Claude", ScreenKind.CLAUDE, "https://claude.ai/", Glyph.SPARK),
         MenuItem("YouTube", ScreenKind.YOUTUBE, "https://m.youtube.com/", Glyph.PLAY),
         MenuItem("PC Screen", ScreenKind.PC_MONITOR, "", Glyph.MONITOR),
+        // Like a headset's quick menu: a button that always recenters, for when the palm hold doesn't read.
+        MenuItem("Recenter", null, "", Glyph.RECENTER),
     )
 }
 

@@ -56,4 +56,13 @@ class FlickeringFistTest {
         // Kept the even (white) pixels, not the black ones.
         for (px in out) assertEquals(true, (px shr 16 and 0xff) > 240)
     }
+
+    @Test fun aKnownHandIsNotRefusedAfterOneMissedResult() {
+        val g = com.deskvr.core.hand.HandGate()
+        g.onResult(0.4f); assertEquals(true, g.onResult(0.4f))
+        g.onLost()
+        // A fist reads "far" (narrower palm). As a new hand it would be refused; as the same hand it is not.
+        assertEquals(false, com.deskvr.core.hand.HandGate().onResult(1.2f))
+        assertEquals(true, g.onResult(1.2f, known = true))
+    }
 }

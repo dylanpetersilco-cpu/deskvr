@@ -248,7 +248,7 @@ class SettingsRepository(private val context: Context) {
     }
 
     // 3: thresholds measured on real hands (Dec 10).
-    private companion object { const val GESTURE_VERSION = 5 } // 5: longer click time and drag slop
+    private companion object { const val GESTURE_VERSION = 6 } // 6: forgiving pinch (open 0.65, every still pinch clicks, long press 900 ms)
 
     private inline fun <reified E : Enum<E>> enumOr(name: String?, default: E): E =
         name?.let { n -> enumValues<E>().firstOrNull { it.name == n } } ?: default

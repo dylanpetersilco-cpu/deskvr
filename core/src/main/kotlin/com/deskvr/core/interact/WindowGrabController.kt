@@ -52,6 +52,13 @@ class WindowGrabController(config: GestureConfig = GestureConfig()) {
     private val rollStart = HashMap<Hand, Float>()
     private val tiltStart = HashMap<Hand, Float>()
     private var scaleStartA: Vec3? = null
+    /** Smoothed twist (radians past the start) and the tilt detent it sits on, per hand. */
+    private val twistSmooth = HashMap<Hand, Float>()
+    private val twistStep = HashMap<Hand, Int>()
+    /** Recent window poses per hand while moving, to undo the drift of the hand opening on release. */
+    private val poseHistory = mapOf(Hand.LEFT to ArrayDeque<Triple<Long, ScreenPose, Float>>(), Hand.RIGHT to ArrayDeque<Triple<Long, ScreenPose, Float>>())
+    /** Last time each hand was a firm fist or pinch while holding. */
+    private val lastFirmMs = HashMap<Hand, Long>()
     private var scaleStartB: Vec3? = null
 
     /** Last event per frame (for haptics/sound), cleared every [update]. */
@@ -72,7 +79,8 @@ class WindowGrabController(config: GestureConfig = GestureConfig()) {
             val inp = inputs[h] ?: HandInput(false, HandGesture.NONE, null, null, 0f)
             val m = machine(h)
             val ev = m.update(inp.present, inp.gesture, inp.over, inp.handDir, nowMs)
-            if (ev != null) { events += h to ev; onEvent(h, ev, inputs, windows) }
+            if (m.phase == GrabPhase.GRABBING && (inp.gesture == HandGesture.FIST || inp.gesture == HandGesture.PINCH)) lastFirmMs[h] = nowMs
+            if (ev != null) { events += h to ev; onEvent(h, ev, inputs, windows, nowMs) }
             if (m.reanchorPending) {
                 m.reanchorPending = false
                 anchor(h, inputs, windows)
@@ -88,20 +96,39 @@ class WindowGrabController(config: GestureConfig = GestureConfig()) {
                 GrabMode.MOVE -> {
                     val start = m.startPose ?: continue
                     val t = GrabMotion.targetPose(start, m.startHandDir, m.lastHandDir, m.startReach, inp.reach, config)
-                    windows.setPose(id, filters.getValue(h).filter(t, dtSec))
-                    // Twist the fist like a knob to tilt the window: clockwise leans its top away from you,
-                    // anticlockwise toward you (flat overhead for a ceiling screen). A small dead zone keeps
-                    // ordinary moves from tilting anything.
+                    val pose = filters.getValue(h).filter(t, dtSec)
+                    windows.setPose(id, pose)
+                    // Like a headset, a moved window turns to face you: move it overhead and it lies flat on the
+                    // ceiling, 45 degrees up and it leans 45 degrees. Twisting the fist like a knob adds a lean
+                    // of your own on top (clockwise: top away; anticlockwise: top toward you), after a small dead
+                    // zone so ordinary moves don't add any.
+                    // The twist is smoothed and moves the window in 15-degree steps (detents) with some
+                    // hysteresis: the knuckle line wobbles by several degrees from frame to frame, and a
+                    // continuous mapping made the tilt jitter and hard to set (Dylan, 11 Dec: "you can barely
+                    // control the tilting").
                     val roll = inp.roll
                     val r0 = rollStart[h]
-                    if (roll != null && r0 == null) { rollStart[h] = roll; tiltStart[h] = s.tilt }
+                    if (roll != null && r0 == null) rollStart[h] = roll
                     else if (roll != null && r0 != null) {
-                        val d = wrap(roll - r0)
+                        val raw = wrap(roll - r0)
+                        val prev = twistSmooth[h] ?: raw
+                        val a = (dtSec / TILT_SMOOTH_S).coerceIn(0f, 1f)
+                        val d = prev + (raw - prev) * a
+                        twistSmooth[h] = d
                         val dz = Math.toRadians(TILT_DEAD_ZONE_DEG.toDouble()).toFloat()
-                        val eff = if (kotlin.math.abs(d) <= dz) 0f else (d - kotlin.math.sign(d) * dz) * TILT_GAIN
-                        val tilt = ((tiltStart[h] ?: 0f) + eff).coerceIn(-MAX_TILT, MAX_TILT)
-                        if (eff != 0f && kotlin.math.abs(tilt - s.tilt) > 1e-3f) windows.setTilt(id, tilt)
+                        val past = if (kotlin.math.abs(d) <= dz) 0f else (d - kotlin.math.sign(d) * dz) * TILT_GAIN
+                        val stepRad = Math.toRadians(TILT_STEP_DEG.toDouble()).toFloat()
+                        val cur = twistStep[h] ?: 0
+                        val x = past / stepRad
+                        // Change detent only once clearly past the halfway point (hysteresis).
+                        twistStep[h] = if (kotlin.math.abs(x - cur) > 0.5f + TILT_HYSTERESIS) kotlin.math.round(x).toInt() else cur
                     }
+                    val twist = (twistStep[h] ?: 0) * Math.toRadians(TILT_STEP_DEG.toDouble()).toFloat()
+                    val tilt = (-pose.pitch + (tiltStart[h] ?: 0f) + twist).coerceIn(-MAX_TILT, MAX_TILT)
+                    if (kotlin.math.abs(tilt - s.tilt) > 1e-3f) windows.setTilt(id, tilt)
+                    val hist = poseHistory.getValue(h)
+                    hist.addLast(Triple(nowMs, pose, tilt))
+                    while (hist.size > 2 && nowMs - hist.first().first > 1000) hist.removeFirst()
                 }
                 GrabMode.RESIZE -> {
                     // From the head, like the hover and touch rays: with position tracking the head is not at the origin.
@@ -109,13 +136,20 @@ class WindowGrabController(config: GestureConfig = GestureConfig()) {
                     val anchor = resizeAnchors[h] ?: ScreenManipulator.resizeAnchor(s, ray)?.also { resizeAnchors[h] = it }
                     if (anchor != null) ScreenManipulator.resizeRelative(s, ray, lockAspect = s.aspectLocked, anchor)?.let { windows.setSize(id, it) }
                 }
-                GrabMode.SCALE -> if (h == Hand.LEFT) {
-                    val other = machine(Hand.RIGHT)
-                    val a0 = scaleStartA; val b0 = scaleStartB; val size0 = m.startSize
-                    if (a0 != null && b0 != null && size0 != null && other.phase == GrabPhase.GRABBING) {
-                        windows.setSize(id, GrabMotion.twoHandReshape(size0, a0, b0, m.lastHandDir, other.lastHandDir, s.aspectLocked))
-                    }
-                }
+                GrabMode.SCALE -> Unit // both hands together, below
+            }
+        }
+        // Two-hand resize. Runs while BOTH hands hold the window, even if one is briefly out of tracking (its
+        // last direction is used): before, it only ran on frames where the left hand was tracked as a fist,
+        // so it stalled or jumped whenever that hand flickered (Dylan, 11 Dec: two-hand resize "does not work").
+        val left = machine(Hand.LEFT); val right = machine(Hand.RIGHT)
+        if (left.isHolding && right.isHolding && left.mode == GrabMode.SCALE && right.mode == GrabMode.SCALE &&
+            left.target?.windowId == right.target?.windowId) {
+            val id = left.target?.windowId
+            val s = id?.let { windows.state(it) }
+            val a0 = scaleStartA; val b0 = scaleStartB; val size0 = left.startSize
+            if (id != null && s != null && a0 != null && b0 != null && size0 != null) {
+                windows.setSize(id, GrabMotion.twoHandReshape(size0, a0, b0, left.lastHandDir, right.lastHandDir, s.aspectLocked))
             }
         }
     }
@@ -130,13 +164,22 @@ class WindowGrabController(config: GestureConfig = GestureConfig()) {
         val inp = inputs[h] ?: return
         val dir = inp.handDir ?: m.lastHandDir
         m.anchor(s.pose, s.size, dir, inp.reach)
-        if (inp.roll != null) { rollStart[h] = inp.roll; tiltStart[h] = s.tilt } else { rollStart.remove(h); tiltStart.remove(h) }
+        tiltStart[h] = s.tilt + s.pose.pitch // your own lean on top of facing you
+        if (inp.roll != null) rollStart[h] = inp.roll else rollStart.remove(h)
+        twistSmooth.remove(h); twistStep.remove(h); poseHistory.getValue(h).clear()
         filters.getValue(h).reset(s.pose)
         resizeAnchors.remove(h)
         if (m.mode == GrabMode.RESIZE) ScreenManipulator.resizeAnchor(s, Ray(inp.origin, dir))?.let { resizeAnchors[h] = it }
+        if (m.mode == GrabMode.SCALE) {
+            // A hand came back from a tracking gap mid two-hand resize: restart the stretch from where both
+            // hands and the window are now, so the size never jumps.
+            val left = machine(Hand.LEFT); val right = machine(Hand.RIGHT)
+            scaleStartA = left.lastHandDir; scaleStartB = right.lastHandDir
+            left.startSize = s.size; right.startSize = s.size
+        }
     }
 
-    private fun onEvent(h: Hand, ev: GrabEvent, inputs: Map<Hand, HandInput>, windows: WindowAccess) {
+    private fun onEvent(h: Hand, ev: GrabEvent, inputs: Map<Hand, HandInput>, windows: WindowAccess, nowMs: Long) {
         when (ev) {
             is GrabEvent.Started -> {
                 anchor(h, inputs, windows)
@@ -152,6 +195,21 @@ class WindowGrabController(config: GestureConfig = GestureConfig()) {
                 }
             }
             is GrabEvent.Ended -> {
+                // Opening the hand moves it (fingers spread, palm centre shifts) for the few frames it takes
+                // to be recognised, and a relaxed hand drifts for up to half a second: the window followed and
+                // then sat somewhere else than where it was dropped (Dylan, 11 Dec: "monitors move once I've
+                // already dropped them"). Like a headset, it stays where it was when you let go: put it back
+                // where it was just before the hand began to open.
+                if (ev.reason == GrabEvent.EndReason.OPENED) {
+                    val firm = lastFirmMs[h] ?: nowMs
+                    val at = minOf(nowMs - RELEASE_REWIND_MS, firm)
+                    val back = poseHistory.getValue(h).lastOrNull { it.first <= at }
+                    if (back != null && windows.state(ev.windowId) != null) {
+                        windows.setPose(ev.windowId, back.second)
+                        windows.setTilt(ev.windowId, back.third)
+                    }
+                }
+                poseHistory.getValue(h).clear(); twistSmooth.remove(h); twistStep.remove(h); lastFirmMs.remove(h)
                 resizeAnchors.remove(h); rollStart.remove(h); tiltStart.remove(h)
                 val other = machine(h.other())
                 if (other.isHolding && other.mode == GrabMode.SCALE) {
@@ -178,9 +236,17 @@ class WindowGrabController(config: GestureConfig = GestureConfig()) {
 
     companion object {
         /** Twist (degrees) ignored before a held window starts to tilt. */
-        const val TILT_DEAD_ZONE_DEG = 12f
+        const val TILT_DEAD_ZONE_DEG = 8f
         /** Window tilt per radian of twist past the dead zone. */
-        const val TILT_GAIN = 1.3f
+        const val TILT_GAIN = 1.0f
+        /** The tilt moves in steps of this many degrees (easy to set, no jitter). */
+        const val TILT_STEP_DEG = 15f
+        /** Extra fraction of a step needed to change step. */
+        const val TILT_HYSTERESIS = 0.15f
+        /** Smoothing of the twist (seconds). */
+        const val TILT_SMOOTH_S = 0.08f
+        /** On release the window goes back to where it was this long before the hand was seen open. */
+        const val RELEASE_REWIND_MS = 150L
         /** Up to flat (90 degrees) either way. */
         const val MAX_TILT = (Math.PI / 2).toFloat()
     }

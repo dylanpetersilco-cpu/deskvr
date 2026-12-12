@@ -334,6 +334,88 @@ The brief changed: the Windows PC is the computer, the phone is the display clie
     up to 85 degrees above or below you (was 69), so one can lie flat on the ceiling. Not yet confirmed on
     his phone.
 
+97. **Recenter tidies the screens (10 Dec).** The Home button was only on the dock, not the hand menu, and
+    Dylan's screens were scattered, tilted and odd sizes. Like a headset's recenter, holding an open palm
+    toward the camera for 1.5 s now also brings every screen back in front of you: PC screens in the desk
+    preset, upright, others on a row below. Not yet confirmed on his phone.
+
+98. **Forgiving grabs, face-you tilt, scroll where you point (ff1c792 log, 10 Dec).** 23 of his 29 grabs
+    ended "LOST" after 0.5-5 s, six of them with the hand a steady fist. Cause: after a single missed result
+    the stray-hand gate treated the hand as new, and a fist (narrower palm) reads over 0.8 m away, so it was
+    refused again and again. A hand seen in the last second, or holding something, now passes at once. Like a
+    headset, a grab now lasts until the hand opens: relaxed or pinch readings keep the window moving (a hand
+    relaxed for 500 ms lets go), and a hand gone from view holds the window for 1.5 s (was 0.6 s). Twisting
+    to tilt was hard, so a moved window now turns to face you by itself (overhead: flat on the ceiling); the
+    twist only adds extra lean (8 degree dead zone, x1.5). Scrolling now moves the PC pointer to where the hand
+    points first (it scrolled wherever the pointer was last left), and a notch takes 3% of the screen (was 4%).
+    Not yet confirmed on his phone.
+
+99. **Screens no longer swing with head turns (position tracking).** The heading difference between the
+    rotation sensor and ARCore was followed at 2/s all the time, but the sensor runs 50-100 ms ahead of the
+    camera, so during every head turn the difference swung and the whole room turned a little with it. It is
+    now followed only while the head is nearly still (under 0.2 rad/s), at 0.5/s, which still absorbs the
+    sensor's slow drift. Not yet confirmed on his phone. ARCore also lost tracking 54 times in his last test
+    (few features); the position is held during those, so the screens pause rather than slide.
+
+100. **Hand in front, made solid (Dylan's top priority, 10 Dec).** His ff1c792 screenshot showed the hand
+    over the YouTube window as a pale, see-through shape with soft edges, and he said it "works kind of, but
+    not really well". The camera hand is now fully opaque over the screens, carried by a roomier shape (1.45x)
+    than the outline: the hand result is a few frames older than the picture, so a snug shape cut fingertips
+    and edges off a moving hand and let the screen show through. A thin band of real room around the hand is
+    better than a chopped hand. The click cursor is bigger and high-contrast (white ring, dark edge, solid dot
+    when pinched). Not yet confirmed on his phone.
+
+101. **Streams survive the laptop sleeping (ff1c792 log).** Four minutes into his test the laptop locked and
+    went into Modern Standby for 13 minutes; afterwards no stream ever decoded again (255 reconnects, the
+    encoder started each time but the phone timed out). The PC app now asks Windows to stay awake with the
+    display on while a headset watches (SetThreadExecutionState, per stream thread), and a hardware encoder
+    that takes 45 frames in a row without producing anything is treated as dead: the stream ends and later
+    streams use the next encoder (software x264 at worst) until the app restarts. Untested on his laptop.
+
+102. **The phone stops hammering a slow PC (11 Dec install check).** With VR running, the PC app sat at
+    90-100% of a core and took 4-28 s to answer; every video stream timed out (8 s) before it started, so
+    no PC picture arrived. The phone's PC hand-tracking link failed ("Read timed out") and was re-opened
+    every 8-10 s, and each re-open made the PC load its hand model again. After two failed links in a row
+    (or answers slower than 90 ms) the phone now uses its own model and leaves the PC link closed for 10
+    minutes. The video read timeout is 20 s (was 8 s). The saved hand look on his phone was "Real"; both
+    looks draw the solid hand in front with the outline, so that is fine. Untested until the next build.
+
+103. **Forgiving pinch-to-click and one-hand resize (Dylan, 11 Dec: "fix the pinching to click", "the screen
+    resizing does not work").** A still pinch released after the 450 ms click window used to be thrown away
+    (no click, no right-click): now any pinch that didn't move or reach the long press is a click. The long
+    press (right-click) waits 900 ms (was 700) so a slow pinch isn't a right-click, and a held pinch now ends
+    only above 0.65 palm widths (was 0.60), so it doesn't break mid-click. (Loosening the curled-pinch close
+    threshold to 0.36 was tried and rejected: his logged fists read 0.34 and became pinches.) Gesture settings
+    version 6 so these defaults replace the saved ones. One-hand resize no longer needs the small corner
+    handle that only appears after a hover: a fist in the outer fifth of a window in both directions (a
+    corner region) resizes. Two fists on one window still resize too. Untested on his phone.
+104. **Two-hand resize survives tracking flicker (Dylan, 11 Dec: two-hand resize "does not work").** The
+    stretch maths only ran on frames where the LEFT hand was a tracked fist, so whenever that hand flickered
+    out of tracking the window froze, and when it came back the stretch restarted from the wrong size (a
+    jump). Now it runs whenever both hands hold the window, using a briefly lost hand's last position, and a
+    returning hand restarts the stretch from where both hands and the window are now. Test:
+    twoHandResizeKeepsWorkingThroughATrackingGap. The phone log now says SCALE when the second fist joins.
+    Untested on his phone.
+105. **Four fixes from Dylan's 11 Dec test ("monitors move once I've already dropped them", "clicking does
+    not work properly", "you can barely control the tilting", recenter "does not work").** No phone log was
+    available (laptop offline), so each was traced in the code. (a) Screens moving after a drop: with
+    position tracking the room's heading kept slowly following the rotation sensor, which drifts, so the
+    whole room turned a few degrees while he sat still. The heading difference now settles for one second
+    of stillness after start or recenter and is then locked; the view follows ARCore's room-anchored camera.
+    Also, opening the hand shifts the palm for a few frames before "open" is recognised, and a relaxed hand
+    drifts for up to 0.5 s; the window followed both. On release it now goes back to where it was 150 ms
+    before the hand opened (or the last firm-fist frame). (b) Clicking: the pinch is recognised a few frames
+    after the fingers start closing, by which time the aim has slid, and a closing hand that reads as a fist
+    for one frame lost its hover so the pinch hit nothing. A pinch now uses the aim from about 120 ms
+    earlier (PrePinchAim; the pinch-drift idea from the MIT-licensed Mixed Reality Toolkit, no code copied).
+    (c) Tilt: the twist is smoothed and moves the window in 15-degree steps with hysteresis (gain 1.0, was a
+    jittery continuous 1.5x). (d) Recenter: the 1.5 s palm hold restarted on any single flickering frame, so
+    it almost never completed; gaps under 0.4 s now pause it instead, an open hand with its palm to the
+    camera counts even with the thumb tucked, and the hand menu has a Recenter button as a sure fallback.
+    Tests: screensStayPutWhileTheSensorDrifts, aDroppedWindowStaysWhereItWasWhenTheHandOpened,
+    aRelaxedReleaseDoesNotDriftEither, twistingAHeldFistTiltsTheWindowInSteps, aPinchClicksWhereYouPointedJustBefore,
+    recenterPalmHoldSurvivesFlicker. Untested on his phone.
+
 ## Things deliberately left out
 
 39. **Position tracking (6DoF) is off by default**: seated, rotation only, unless turned on in Settings (see 78).

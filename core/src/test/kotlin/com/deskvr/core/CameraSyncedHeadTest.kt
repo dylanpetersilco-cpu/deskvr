@@ -31,4 +31,32 @@ class CameraSyncedHeadTest {
         assertEquals(sensorYaw, mapped.yaw(), 1e-3f)
         assertEquals(arQ.pitch(), mapped.pitch(), 1e-3f)
     }
+
+    @Test fun theRoomDoesNotTurnWhileYouTurnYourHead() {
+        val f = PositionFusion()
+        f.update(Vec3.ZERO, 0f, 0f, 0.016f)
+        val start = f.headingOffset
+        // Turning at 1.5 rad/s with the sensor 80 ms ahead of the camera: the difference reads 0.12 rad.
+        var yaw = 0f
+        repeat(40) { yaw += 1.5f * 0.016f; f.update(Vec3.ZERO, yaw - 0.12f, yaw, 0.016f) }
+        assertEquals(start, f.headingOffset, 1e-4f)
+        // Still again: for the first second the two settle (a 0.02 rad difference is absorbed)...
+        repeat(100) { f.update(Vec3.ZERO, yaw, yaw + 0.02f, 0.016f) }
+        assertEquals(0.02f, f.headingOffset, 0.005f)
+    }
+
+    @Test fun screensStayPutWhileTheSensorDrifts() {
+        // Dylan, 11 Dec: "monitors move once I've already dropped them". After settling, the heading offset
+        // is locked, so the rotation sensor drifting 5 degrees while you sit still doesn't turn the room.
+        val f = PositionFusion()
+        repeat(100) { f.update(Vec3.ZERO, 0f, 0f, 0.016f) }
+        val locked = f.headingOffset
+        var drift = 0f
+        repeat(1000) { drift += 0.0001f; f.update(Vec3.ZERO, 0f, drift, 0.016f) }
+        assertEquals(locked, f.headingOffset, 1e-5f)
+        // Recenter settles afresh.
+        f.recenter()
+        repeat(100) { f.update(Vec3.ZERO, 0f, 0.3f, 0.016f) }
+        assertEquals(0.3f, f.headingOffset, 1e-3f)
+    }
 }

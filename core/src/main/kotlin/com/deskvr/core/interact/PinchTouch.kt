@@ -74,7 +74,9 @@ class PinchTouch(var config: GestureConfig = GestureConfig()) {
     fun release(at: TouchPoint, nowMs: Long): TouchEvent {
         val ev = when (state) {
             State.IDLE -> TouchEvent.Cancel
-            State.PRESSED -> if (nowMs - startMs <= config.clickMaxMs) TouchEvent.Click(startPoint) else TouchEvent.Cancel
+            // Any pinch that didn't move or turn into a long press is a click, however slowly it was let go (a
+            // slow pinch between clickMaxMs and longPressMs used to be thrown away: "pinch to click" failing).
+            State.PRESSED -> TouchEvent.Click(startPoint)
             State.LONG -> TouchEvent.LongPressEnd(startPoint)
             State.DRAGGING -> TouchEvent.DragEnd(at)
         }

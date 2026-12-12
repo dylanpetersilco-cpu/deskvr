@@ -21,7 +21,9 @@ class PositionFusion(
     /** Movement further than this from the recenter point is clamped (seated use; also limits a bad ARCore jump). */
     val maxRadiusM: Float = 1.5f,
     /** How fast the heading difference follows a new measurement (per second). */
-    val yawFollowPerS: Float = 2f,
+    val yawFollowPerS: Float = 3f,
+    /** Seconds of stillness over which the heading difference settles before it is locked. */
+    val settleS: Float = 1f,
     /** ARCore poses arrive at the camera rate (~30 Hz); the shown position eases toward them over this time. */
     val smoothS: Float = 0.033f,
     /** An ARCore position that moves further than this between two frames is a relocalisation, not real movement. */
@@ -29,6 +31,8 @@ class PositionFusion(
 ) {
     private var origin: Vec3? = null
     private var yawOffset = Float.NaN
+    private var lastHeadYaw = Float.NaN
+    private var stillS = 0f
     private var lastAr: Vec3? = null
     private var target = Vec3.ZERO
 
@@ -44,7 +48,7 @@ class PositionFusion(
 
     /** Makes the current place the origin and forgets the heading difference. */
     fun recenter() {
-        origin = null; yawOffset = Float.NaN; lastAr = null
+        origin = null; yawOffset = Float.NaN; lastAr = null; lastHeadYaw = Float.NaN; stillS = 0f
         target = Vec3.ZERO; position = Vec3.ZERO
     }
 
@@ -63,7 +67,23 @@ class PositionFusion(
         }
         tracking = true
         val diff = wrap(headYaw - arYaw)
-        yawOffset = if (yawOffset.isNaN()) diff else wrap(yawOffset + wrap(diff - yawOffset) * min(1f, yawFollowPerS * dtS))
+        // The rotation sensor runs 50-100 ms ahead of the camera, so while the head turns the measured
+        // difference swings by several degrees. Following it then turned the whole room a little with every
+        // head turn (Dylan, 10 Dec: "the monitors still move a bit"). It is only followed while the head is
+        // nearly still, where the two agree.
+        // And only for the first [settleS] of stillness after a start or recenter, then it is LOCKED: the
+        // view turns with ARCore's camera, which is anchored to the room, so the offset never needs to move
+        // again. Following the rotation sensor's slow drift for good turned the whole room by a few degrees
+        // while you sat still, so screens slid after being dropped (Dylan, 11 Dec: "monitors move once I've
+        // already dropped them"). A headset's world stays put the same way.
+        val turnRate = if (lastHeadYaw.isNaN() || dtS <= 0f) 0f else kotlin.math.abs(wrap(headYaw - lastHeadYaw)) / dtS
+        lastHeadYaw = headYaw
+        yawOffset = when {
+            yawOffset.isNaN() -> diff
+            stillS >= settleS -> yawOffset
+            turnRate > STILL_RAD_PER_S -> yawOffset
+            else -> { stillS += dtS; wrap(yawOffset + wrap(diff - yawOffset) * min(1f, yawFollowPerS * dtS)) }
+        }
         val prev = lastAr
         if (origin == null || prev == null || arPos.distanceTo(prev) > jumpM) {
             // Start, recenter, tracking regained or a relocalisation jump: continue from where we are.
@@ -84,6 +104,8 @@ class PositionFusion(
     }
 
     companion object {
+        /** Below this turn rate (radians per second) the head counts as still. */
+        const val STILL_RAD_PER_S = 0.2f
         private val TWO_PI = (2 * PI).toFloat()
         private val PI_F = PI.toFloat()
         fun wrap(a: Float): Float {
