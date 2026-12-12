@@ -6,6 +6,7 @@ import android.opengl.Matrix
 import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
+import com.deskvr.content.DexDisplayContent
 import com.deskvr.content.GeckoContent
 import com.deskvr.content.PcScreen
 import com.deskvr.content.PcScreenContent
@@ -78,6 +79,14 @@ import com.deskvr.core.stream.StreamDemand
 import com.deskvr.core.stream.StreamPlanner
 import com.deskvr.ui.glass.PcPickItem
 import com.deskvr.ui.glass.PcPickerPanel
+import com.deskvr.ui.glass.DexAppTile
+import com.deskvr.ui.glass.DexAppsPanel
+import com.deskvr.core.dex.Dex
+import com.deskvr.core.dex.DexApp
+import com.deskvr.core.dex.DexAppCatalog
+import com.deskvr.core.dex.DexDisplaySpec
+import com.deskvr.dex.DexApps
+import com.deskvr.dex.DexBridge
 import com.deskvr.core.screens.WorldRect
 import com.deskvr.feedback.Feedback
 import com.deskvr.gl.Draw
@@ -157,6 +166,8 @@ class VrScene(
     private val feedback: Feedback,
     private val pcApi: PcApi,
     private val host: SceneHost,
+    /** Phone-only DeX mode (chosen on the start screen): Android apps on phone displays, no PC at all. */
+    val dexMode: Boolean = false,
 ) {
     @Volatile var settings: DeskVrSettings = initialSettings
         private set
@@ -176,7 +187,8 @@ class VrScene(
     private var lastLayoutSaveMs = 0L
     private var restored = false
 
-    private val menu = WebMenuController(MenuConfig.DEFAULT_ITEMS, initialSettings.gestures.menuIdleTimeoutMs, initialSettings.gestures.menuMidlineOffsetMeters)
+    private val menuItems = if (dexMode) MenuConfig.DEX_ITEMS else MenuConfig.DEFAULT_ITEMS
+    private val menu = WebMenuController(menuItems, initialSettings.gestures.menuIdleTimeoutMs, initialSettings.gestures.menuMidlineOffsetMeters)
     private val sysStatus = SystemStatus()
     private val dock = Dock(sysStatus)
     private val quick = QuickSettingsPanel(sysStatus)
@@ -185,6 +197,9 @@ class VrScene(
     private val maximizedFrom = HashMap<Int, ScreenState>()
     private val workspaceSummaries = Array(Workspaces.SLOTS) { "Empty" }
     private val pcPicker = PcPickerPanel()
+    private val dexApps = DexAppsPanel()
+    /** DeX mode: the phone's apps in Apps-panel order (loaded off the GL thread when the panel opens). */
+    @Volatile private var dexAppList: List<DexApp> = emptyList()
     private val streamPlanner = StreamPlanner()
     private val lowPowerAdvisor = LowPowerAdvisor()
     /** When each PC screen last left the view (for slow-then-pause). */
@@ -196,7 +211,7 @@ class VrScene(
     private val toasts = ToastStack()
     private val hud = HudCard()
     /** Front-most first (hit-testing order). */
-    private val panels: List<Panel> get() = listOf(dialog, keyboardPanel, quick, layoutsPanel, pcPicker, dock)
+    private val panels: List<Panel> get() = listOf(dialog, keyboardPanel, quick, layoutsPanel, pcPicker, dexApps, dock)
     private var glass: GlassRenderer? = null
     private var ui: UiCtx? = null
     private var worldEnd = 0
@@ -265,15 +280,22 @@ class VrScene(
         glass?.release()
         glass = GlassRenderer(context).also { ui = UiCtx(it.batch) }
         placeDock(0f)
+        dock.dexMode = dexMode
         dock.visible = true
         syncSliders()
         // (Re)create screen contents for the new GL context.
         if (!restored) {
             restored = true
-            val saved = LayoutCodec.decode(host.loadLayout(), nextId)
+            val saved = LayoutCodec.decode(host.loadLayout(), nextId).filter { fitsMode(it) }
             if (!saved.isEmpty()) {
                 for (s in saved) addEntity(s.copy(id = nextId++), animate = false)
                 focusedId = screens.firstOrNull()?.id
+            }
+            // DeX mode: the phone is the computer. Always open the desktop (the Apps panel opens apps on it).
+            if (dexMode) {
+                if (screens.none { it.state.kind == ScreenKind.DEX_DESKTOP }) spawnDexDesktop(announce = false)
+                applyEffectiveSettings()
+                return
             }
             // First start (nothing saved): the PC is the computer, so open its monitors, not a phone browser.
             // Only with no PC reachable does a web page open on the phone instead.
@@ -1033,7 +1055,7 @@ class VrScene(
 
     /** Listens for PC keyboard shortcuts while the headset is running (a long poll, so it works over USB too). */
     fun startEventPolling() {
-        if (eventsRunning) return
+        if (eventsRunning || dexMode) return
         eventsRunning = true
         val gen = eventsGeneration.incrementAndGet()
         Thread({
@@ -1131,6 +1153,8 @@ class VrScene(
         val kind = item.kind
         when {
             kind == null -> recenter(nowMs)
+            kind == ScreenKind.DEX_DESKTOP -> openDexApps(nowMs)
+            dexMode && item.url.isNotEmpty() -> openWebOnDex(item.label, kind, item.url, nowMs)
             kind == ScreenKind.PC_MONITOR -> spawnPcScreen(nowMs)
             settings.appsOnPc && pcApi.configured -> openWebOnPc(item.label, item.url, nowMs)
             else -> spawnScreen(kind, item.url)
@@ -1155,6 +1179,9 @@ class VrScene(
         return e
     }
 
+    /** A saved screen this mode can show: no PC screens in DeX mode, no phone displays in PC mode. */
+    private fun fitsMode(s: ScreenState) = if (dexMode) s.kind != ScreenKind.PC_MONITOR else !s.isDex
+
     private fun addEntity(state: ScreenState, animate: Boolean): ScreenEntity {
         val content = createContent(state)
         val e = ScreenEntity(state, content, if (animate) SystemClock.uptimeMillis() else 0L)
@@ -1176,6 +1203,13 @@ class VrScene(
                 info?.titleOf(src) ?: PcInfo(emptyList(), false, 0).titleOf(src))
         }
         ScreenKind.TEST_PATTERN -> TestPatternContent()
+        ScreenKind.DEX_DESKTOP, ScreenKind.DEX_APP -> {
+            val desktop = s.kind == ScreenKind.DEX_DESKTOP
+            val comp = Dex.componentOf(s.source)
+            val spec = if (desktop) DexDisplaySpec.desktop(settings.dexDesktop) else DexDisplaySpec.appWindow(settings.dexDesktop)
+            val label = comp?.let { c -> dexAppList.firstOrNull { it.component == c }?.label ?: c.substringBefore('/').substringAfterLast('.') } ?: "Phone desktop"
+            DexDisplayContent(context, s.id, spec, desktop, comp, label) { msg -> notice(msg) }
+        }
     }
 
     /** Opens the PC picker: Add all monitors, desk layout preset, and one tile per monitor / window. */
@@ -1188,6 +1222,82 @@ class VrScene(
             fillPcPicker(info)
             if (!pcPicker.visible) togglePopover(pcPicker)
         }
+    }
+
+    // ------------------------------------------------------------------ DeX mode (phone only)
+
+    private fun dexDesktop(): ScreenEntity? = screens.firstOrNull { it.state.kind == ScreenKind.DEX_DESKTOP }
+
+    /** The phone desktop screen: 16:9, at the default size and distance, straight ahead. */
+    private fun spawnDexDesktop(announce: Boolean = true): ScreenEntity? {
+        dexDesktop()?.let { e -> if (e.state.minimized) e.state = e.state.copy(minimized = false); focus(e); return e }
+        val size = ScreenSize.fromDiagonal(settings.defaultDiagonalIn, DexDisplaySpec.desktop(settings.dexDesktop).aspect)
+        return spawnScreen(ScreenKind.DEX_DESKTOP, "", size, Dex.DESKTOP_SOURCE, announce)
+    }
+
+    /** "Apps" in the menu or dock: makes sure the desktop is there, then shows the phone's apps. */
+    private fun openDexApps(nowMs: Long) {
+        if (!dexMode) return
+        spawnDexDesktop()
+        if (dexApps.visible) { togglePopover(dexApps); return }
+        dexApps.message = "Loading your apps…"
+        togglePopover(dexApps)
+        Thread({
+            val list = try { DexAppCatalog.order(DexApps.load(context), settings.dexRecents, context.packageName) } catch (e: Exception) { emptyList() }
+            post {
+                dexAppList = list
+                if (dexApps.page >= DexAppCatalog.pageCount(list.size)) dexApps.page = 0
+                fillDexApps()
+                // Say plainly when Android apps can't open yet (helper not set up): the web screens still work.
+                val ready = DexBridge.service != null || DexBridge.setupState(context) == com.deskvr.core.dex.DexSetupState.READY
+                dexApps.message = when {
+                    list.isEmpty() -> "No apps found."
+                    !ready -> "Android apps need Shizuku running (see DeX setup on the phone's start screen)."
+                    else -> "Pinch an app. Back: the arrow on its screen. Type with a Bluetooth keyboard or the Keyboard button."
+                }
+            }
+        }, "deskvr-dex-apps").apply { isDaemon = true }.start()
+    }
+
+    private fun fillDexApps() {
+        val list = dexAppList
+        dexApps.pages = DexAppCatalog.pageCount(list.size)
+        val start = dexApps.page.coerceIn(0, dexApps.pages - 1) * DexAppCatalog.PAGE_SIZE
+        dexApps.tiles = DexAppCatalog.page(list, dexApps.page).mapIndexed { i, a -> DexAppTile("dexapp:${start + i}", a.label) }
+    }
+
+    /** Opens a phone app on the desktop, or on a new phone display of its own (a floating window). */
+    private fun openDexApp(app: DexApp, ownWindow: Boolean, nowMs: Long) {
+        updateSettings(settings.copy(dexRecents = DexAppCatalog.touched(settings.dexRecents, app.component)), persist = true)
+        if (ownWindow) {
+            // Already open in its own window: bring that one forward instead of a second copy.
+            screens.firstOrNull { it.state.kind == ScreenKind.DEX_APP && Dex.componentOf(it.state.source) == app.component }?.let {
+                if (it.state.minimized) it.state = it.state.copy(minimized = false); focus(it); return
+            }
+            if (!ScreenLimits.canAdd(screens.map { it.state }, ScreenKind.DEX_APP)) {
+                showMessage("That's the most phone windows at once (${Dex.MAX_DISPLAYS} with the desktop). Close one first.", nowMs, icon = "alert"); return
+            }
+            val size = ScreenSize.fromDiagonal((settings.defaultDiagonalIn * 0.75f).coerceAtLeast(12f), DexDisplaySpec.appWindow(settings.dexDesktop).aspect)
+            spawnScreen(ScreenKind.DEX_APP, "", size, Dex.appSource(app.component))
+            showMessage("Opening ${app.label} in its own window…", nowMs, icon = "window")
+            return
+        }
+        val desk = spawnDexDesktop() ?: return
+        (desk.content as? DexDisplayContent)?.launch(app.component, app.label)
+        showMessage("Opening ${app.label} on the desktop…", nowMs, icon = "pc")
+    }
+
+    /**
+     * Browser, Claude and YouTube in DeX mode: in the phone's own browser on the DeX desktop when the
+     * helper runs (like the PC mode opens them on a PC screen), otherwise as DeskVR web screens.
+     */
+    private fun openWebOnDex(label: String, kind: ScreenKind, url: String, nowMs: Long) {
+        val desk = dexDesktop()?.content as? DexDisplayContent
+        if (desk != null && desk.displayId >= 0 && DexBridge.service != null) {
+            dexDesktop()?.let { focus(it) }
+            desk.openUrl(url, label)
+            showMessage("Opening $label on the phone desktop…", nowMs, icon = "browser")
+        } else spawnScreen(kind, url)
     }
 
     private fun openPcSources(): Set<String> =
@@ -1312,6 +1422,7 @@ class VrScene(
             if ((h.touching?.target as? Target.ScreenPart)?.entity === e) { h.touch.cancel(); h.touching = null }
         }
         if (grabs.isHeld(e.id)) for (hand in Hand.entries) if (grabs.held(hand) == e.id) grabs.machine(hand).cancel()
+        (e.content as? DexDisplayContent)?.close()
         e.content.releaseGl(); e.releaseChrome()
         screens.remove(e)
         if (focusedId == e.id) focusedId = screens.lastOrNull()?.id
@@ -1388,6 +1499,8 @@ class VrScene(
                 id.startsWith("app.") -> {
                     val kind = ScreenKind.entries.firstOrNull { it.name == id.removePrefix("app.") } ?: return
                     if (kind == ScreenKind.PC_MONITOR) spawnPcScreen(nowMs)
+                    else if (kind == ScreenKind.DEX_DESKTOP) openDexApps(nowMs)
+                    else if (dexMode) menuItems.firstOrNull { it.kind == kind }?.let { openWebOnDex(it.label, kind, it.url, nowMs) }
                     else MenuConfig.DEFAULT_ITEMS.firstOrNull { it.kind == kind }?.let { spawnScreen(kind, it.url) }
                 }
                 id == "layouts" -> {
@@ -1412,7 +1525,8 @@ class VrScene(
                 }
                 id.startsWith("ws.load.") -> {
                     val slot = id.removePrefix("ws.load.").toIntOrNull() ?: return
-                    val saved = LayoutCodec.decode(host.loadWorkspace(slot), nextId)
+                    // PC screens only in PC mode, phone (DeX) screens only in DeX mode.
+                    val saved = LayoutCodec.decode(host.loadWorkspace(slot), nextId).filter { fitsMode(it) }
                     if (saved.isEmpty()) showMessage("${Workspaces.slotName(slot)} is empty. Arrange your screens, then Save.", nowMs, icon = "alert")
                     else {
                         for (e in screens.toList()) closeScreen(e)
@@ -1426,6 +1540,17 @@ class VrScene(
                 }
                 id == "showall" -> { showAllScreens(); layoutsPanel.visible = false }
                 else -> { applyLayout(id); layoutsPanel.visible = false }
+            }
+            dexApps -> when {
+                id == "dex.desk" -> dexApps.ownWindow = false
+                id == "dex.own" -> dexApps.ownWindow = true
+                id == "dex.prev" -> { dexApps.page = (dexApps.page - 1).coerceAtLeast(0); fillDexApps() }
+                id == "dex.next" -> { dexApps.page = if (dexApps.page + 1 >= dexApps.pages) 0 else dexApps.page + 1; fillDexApps() }
+                id.startsWith("dexapp:") -> {
+                    val app = dexAppList.getOrNull(id.removePrefix("dexapp:").toIntOrNull() ?: -1) ?: return
+                    openDexApp(app, dexApps.ownWindow, nowMs)
+                    dexApps.visible = false
+                }
             }
             pcPicker -> when {
                 id == "pc.all" -> { addAllMonitors(nowMs); pcPicker.visible = false }
@@ -1526,7 +1651,7 @@ class VrScene(
     /** Popovers open just above the dock, facing the user. */
     private fun togglePopover(p: Panel) {
         if (p.visible) { p.visible = false; feedback.panelClosed(); return }
-        for (o in listOf(quick, layoutsPanel, pcPicker)) if (o !== p) o.visible = false
+        for (o in listOf(quick, layoutsPanel, pcPicker, dexApps)) if (o !== p) o.visible = false
         val pitch = dock.placement.pitch + Math.toRadians(14.0).toFloat()
         p.placeAt(dock.placement.yaw, pitch, GlassTokens.Layout.panelDistanceM)
         p.visible = true

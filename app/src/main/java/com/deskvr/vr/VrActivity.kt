@@ -21,6 +21,7 @@ import com.deskvr.camera.CameraController
 import com.deskvr.camera.Passthrough
 import com.deskvr.core.config.DeskVrSettings
 import com.deskvr.core.config.HandCompute
+import com.deskvr.core.config.StartMode
 import com.deskvr.feedback.Feedback
 import com.deskvr.hand.HandTracker
 import com.deskvr.hand.RemoteHands
@@ -53,6 +54,8 @@ class VrActivity : ComponentActivity(), SceneHost {
     private var arFailed = false
     private var surfaceReady = false
     @Volatile private var settings = DeskVrSettings()
+    /** Phone-only DeX mode, chosen on the start screen (no PC is contacted at all). */
+    private var dexMode = false
     @Volatile private var displayRotation = Surface.ROTATION_90
     @Volatile private var widthMeters = 0.15f
     @Volatile private var headroom = Float.NaN
@@ -63,6 +66,8 @@ class VrActivity : ComponentActivity(), SceneHost {
         Log.i(TAG, "Starting VR on ${Build.MANUFACTURER} ${Build.MODEL}")
         repo = SettingsRepository(applicationContext)
         settings = repo.loadBlocking()
+        dexMode = intent?.getStringExtra(EXTRA_MODE) == StartMode.DEX.name
+        Log.i(TAG, "Mode: ${if (dexMode) "DeX (phone only)" else "Windows PC"}")
         // CI only (debug builds): the emulator runs DeskVR's arm64 code through ARM translation, which aborts
         // inside MediaPipe's inference (a CPU register it can't emulate), so the launch check runs with hands off.
         if (BuildConfig.DEBUG && intent?.getBooleanExtra(EXTRA_CI_NO_HANDS, false) == true) {
@@ -101,9 +106,10 @@ class VrActivity : ComponentActivity(), SceneHost {
             lifecycleScope.launch(Dispatchers.IO) { repo.savePcCertPin(fp) }
         }
         val feedback = Feedback(this)
-        scene = VrScene(this, settings, head, hands, passthrough, feedback, pcApi, this)
+        scene = VrScene(this, settings, head, hands, passthrough, feedback, pcApi, this, dexMode)
         // Thin client: the hand model runs on the PC when paired; the phone's own model loads only if the PC can't.
-        val handsOnPc = settings.handCompute == HandCompute.PC && pcApi.configured
+        // DeX mode has no PC: hands are always found on the phone.
+        val handsOnPc = !dexMode && settings.handCompute == HandCompute.PC && pcApi.configured
         if (handsOnPc) hands.remote = RemoteHands(pcApi) { scene.pcControlPort() }
         if (intent?.getBooleanExtra(EXTRA_CALIBRATE, false) == true) scene.startCalibration()
         dictation = DictationController(this,
@@ -209,6 +215,9 @@ class VrActivity : ComponentActivity(), SceneHost {
         hands.close()
         dictation.release()
         glView.queueEvent { scene.release() }
+        // Leaving DeX mode: the helper removes its phone displays (and closes the apps on them), so
+        // nothing keeps drawing in the background.
+        if (dexMode && isFinishing) { com.deskvr.content.DexDisplayContent.forgetAll(); com.deskvr.dex.DexBridge.shutdown() }
         super.onDestroy()
     }
 
@@ -246,10 +255,10 @@ class VrActivity : ComponentActivity(), SceneHost {
     }
 
     override fun saveLayout(text: String) {
-        lifecycleScope.launch(Dispatchers.IO) { repo.saveLayout(text) }
+        lifecycleScope.launch(Dispatchers.IO) { repo.saveLayout(text, dexMode) }
     }
 
-    override fun loadLayout(): String = repo.loadLayoutBlocking()
+    override fun loadLayout(): String = repo.loadLayoutBlocking(dexMode)
 
     override fun saveWorkspace(slot: Int, text: String) {
         lifecycleScope.launch(Dispatchers.IO) { repo.saveWorkspace(slot, text) }
@@ -295,6 +304,8 @@ class VrActivity : ComponentActivity(), SceneHost {
         private const val TAG = "DeskVR"
         /** Intent extra: start the reach calibration as soon as VR opens. */
         const val EXTRA_CALIBRATE = "com.deskvr.CALIBRATE"
+        /** StartMode name: "PC" (default) or "DEX". */
+        const val EXTRA_MODE = "com.deskvr.MODE"
         const val EXTRA_CI_NO_HANDS = "deskvr.ci_no_hands"
     }
 
