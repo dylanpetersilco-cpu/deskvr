@@ -81,6 +81,13 @@ Process slip: while merging the testing branch's latest hand fixes, commit 2b5dd
 merge-conflict markers in four files. It never built; 229f099 resolved them minutes later (all core tests pass,
 Android build green). No build from 2b5dd22 reached the phone.
 
+**Brief re-check (12 December 2026), closed without hardware:** (1) every stage-6 measurement is now
+recorded, including PC CPU, GPU and memory (the GPU counter read 7.6% on the Windows CI machine, run
+48910183782) and phone CPU and GPU use; (2) shared app windows stream as H.264 instead of MJPEG, with an
+automatic MJPEG fallback for older PC builds; (3) PC screens show the real pointer shape (on the Windows CI
+machine Windows painted the arrow and the text cursor, hot spots 0,0 and 8,9). All verified in CI only,
+not on Dylan's PC or S23. DECISIONS 106-108.
+
 **Not possible with this hardware (and what DeskVR does instead):** video into the S23 over USB-C (the cable
 carries the stream as data); arbitrary Android apps as screens (web screens and Windows apps instead);
 depth-correct passthrough (one camera; a flat picture); claims of 120 fps camera or 4K passthrough (not made).
