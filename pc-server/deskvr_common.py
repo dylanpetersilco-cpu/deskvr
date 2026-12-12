@@ -38,6 +38,13 @@ class Config:
     # Which displays the headset may change resolution/orientation of: "virtual" (default: only
     # Virtual Display Driver monitors, never your real screen), "all", or "off".
     display_changes: str = "virtual"
+    # Draw the Windows mouse pointer into the pictures sent to the headset (capture leaves it out).
+    draw_pointer: bool = True
+    # Find hands on this PC from the phone's small camera pictures (the phone falls back to its own
+    # model when this PC can't). Needs the mediapipe package and the hand model (bundled in the exe).
+    hands_on_pc: bool = True
+    # Ctrl+Alt+Shift shortcuts on this PC's keyboard that move/resize the screen you look at in the headset.
+    headset_shortcuts: bool = True
     # Displays (1-based, Windows order) the PC window's "What the phone can show" has unticked.
     disabled_monitors: list[int] = field(default_factory=list)
     token: str = field(default_factory=lambda: secrets.token_urlsafe(9))

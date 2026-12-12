@@ -11,7 +11,7 @@ class AppLogicTest {
     @Test fun addressBarInput() {
         assertEquals("https://example.com", UrlInput.toUrl("example.com"))
         assertEquals("http://192.168.1.5:8765", UrlInput.toUrl("http://192.168.1.5:8765"))
-        assertTrue(UrlInput.toUrl("how tall is everest").startsWith("https://duckduckgo.com/?q=how+tall"))
+        assertTrue(UrlInput.toUrl("how tall is everest").startsWith("https://www.google.com/search?q=how+tall"))
     }
 
     @Test fun cleartextOnlyToPrivateLan() {

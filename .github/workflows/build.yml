@@ -8,6 +8,8 @@ jobs:
   android:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    permissions:
+      contents: write   # private test releases (see "Test release" below)
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -34,29 +36,87 @@ jobs:
       - name: Lint
         run: |
           ./gradlew lint || { find app/build -name 'lint-results*.txt' -exec cat {} \; ; exit 1; }
+      - name: Test release (phone app)
+        # Every build is also a private pre-release of this private repo, so a test build can be installed
+        # even when the Actions artifact storage is full (it filled up on 10 Dec 2026).
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          tag="test-${GITHUB_SHA::7}"
+          apk=$(ls app/build/outputs/apk/debug/*.apk | head -1)
+          cp "$apk" DeskVR-debug.apk
+          gh release create "$tag" DeskVR-debug.apk --prerelease --target "$GITHUB_SHA" \
+            --title "Test build ${GITHUB_SHA::7}" --notes "Automatic test build of ${GITHUB_REF_NAME}. Not a release." \
+            || gh release upload "$tag" DeskVR-debug.apk --clobber
       - name: Upload APK
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: deskvr-debug-apk
+          retention-days: 7
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: ignore
       - name: Upload release APK
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: deskvr-release-apk
+          retention-days: 7
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: ignore
       - name: Upload test reports
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: test-reports
+          retention-days: 7
           path: |
             core/build/reports/tests
             app/build/reports/tests
             app/build/reports/lint-results*
+          if-no-files-found: ignore
+
+  android-launch:
+    # Starts the debug APK on an Android emulator: the phone screen, then the VR view. Not a phone:
+    # x86_64 with ARM translation, software GPU, fake camera. It proves DeskVR starts and keeps running.
+    needs: android
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: deskvr-debug-apk
+          path: apk
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Launch on emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          target: google_apis
+          arch: x86_64
+          ram-size: 4096M
+          disk-size: 4096M
+          # Always a cold boot: two runs hung after a failed snapshot load.
+          emulator-options: -no-window -no-snapshot -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back emulated
+          emulator-boot-timeout: 900
+          force-avd-creation: true
+          disable-animations: true
+          script: bash tools/emulator_launch_check.sh "$(ls apk/*.apk | head -n 1)"
+      - name: Upload screenshots and log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emulator-launch
+          path: emulator-out
           if-no-files-found: ignore
 
   pc-server:
@@ -84,6 +144,11 @@ jobs:
         shell: pwsh
         run: |
           python -m pip install pytest -r pc-server/requirements.txt
+          # Real hand tracking on the PC: the free model and a test photo of a hand (both Google, Apache-2.0).
+          Invoke-WebRequest https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/latest/hand_landmarker.task -OutFile $env:RUNNER_TEMP\hand_landmarker.task
+          Invoke-WebRequest https://storage.googleapis.com/mediapipe-assets/thumb_up.jpg -OutFile $env:RUNNER_TEMP\thumb_up.jpg
+          $env:DESKVR_HAND_MODEL = "$env:RUNNER_TEMP\hand_landmarker.task"
+          $env:DESKVR_HAND_PHOTO = "$env:RUNNER_TEMP\thumb_up.jpg"
           python -m pytest -q -s pc-server/tests
           python pc-server/tools/smoke_windows.py
           python pc-server/tools/smoke_app_window.py
@@ -113,6 +178,8 @@ jobs:
   dist:
     needs: [android, pc-server-windows]
     runs-on: windows-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -124,23 +191,51 @@ jobs:
           python -m pip install -r pc-server/requirements.txt pyinstaller==6.22.3
           cd pc-server
           python vdd.py --fetch vdd
+          Invoke-WebRequest https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/latest/hand_landmarker.task -OutFile hand_landmarker.task
           python -m PyInstaller --noconfirm --clean --distpath ..\dist --workpath build DeskVR-PC.spec
       - name: Check the exe starts (headless, 10 s)
         shell: pwsh
         run: |
           $p = Start-Process -FilePath dist\DeskVR-PC.exe -ArgumentList "--headless" -PassThru
-          Start-Sleep -Seconds 10
-          if ($p.HasExited) { Write-Error "DeskVR-PC.exe exited early with code $($p.ExitCode)"; exit 1 }
-          Stop-Process -Id $p.Id -Force
+          # The one-file exe unpacks MediaPipe first, so start-up time varies: wait up to 60 s for /health.
+          $r = $null
+          for ($i = 0; $i -lt 60 -and -not $r; $i++) {
+            Start-Sleep -Seconds 1
+            if ($p.HasExited) { Write-Error "DeskVR-PC.exe exited early with code $($p.ExitCode)"; exit 1 }
+            # Running is not enough: the exe once listened but dropped every connection (no console).
+            try { $r = Invoke-WebRequest http://127.0.0.1:8765/health -UseBasicParsing -TimeoutSec 5 } catch { $r = $null }
+          }
+          if (-not $r) { Write-Error "DeskVR-PC.exe did not answer /health within 60 s"; exit 1 }
+          Write-Output "DeskVR-PC.exe answered /health after $i s"
+          if ($r.StatusCode -ne 200) { Write-Error "DeskVR-PC.exe /health answered $($r.StatusCode)"; exit 1 }
+          Write-Output "DeskVR-PC.exe answered /health: $($r.Content)"
+          # Hand tracking inside the exe: send a real hand photo to /hands and expect a hand back.
+          Invoke-WebRequest https://storage.googleapis.com/mediapipe-assets/thumb_up.jpg -OutFile $env:RUNNER_TEMP\thumb_up.jpg
+          python -m pip install websockets==17.4 Pillow==13.0.0
+          python pc-server\tools\smoke_hands.py dist\config.json $env:RUNNER_TEMP\thumb_up.jpg
+          # A one-file exe runs as two processes (launcher + app): stop both so no file stays locked.
+          Get-Process DeskVR-PC -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep -Seconds 2
           Write-Output "DeskVR-PC.exe ran for 10 s"
       - uses: actions/download-artifact@v4
+        continue-on-error: true
         with:
           name: deskvr-release-apk
           path: apk
       - uses: actions/download-artifact@v4
+        continue-on-error: true
         with:
           name: deskvr-debug-apk
           path: apk-debug
+      - name: Phone app from the test release (when artifact storage is full)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Force apk, apk-debug | Out-Null
+          if (-not (Get-ChildItem apk-debug -Filter *.apk -ErrorAction SilentlyContinue)) {
+            gh release download "test-$($env:GITHUB_SHA.Substring(0,7))" -p "*.apk" -D apk-debug
+          }
       - name: Assemble dist
         shell: pwsh
         run: |
@@ -154,12 +249,20 @@ jobs:
             Copy-Item $dbg.FullName dist\DeskVR.apk
             Write-Output "::warning::No signing secrets: DeskVR.apk is the debug-signed build. Add DESKVR_KEYSTORE_B64 and DESKVR_KEYSTORE_PASSWORD for a release-signed APK."
           }
-          Remove-Item dist\config.json -ErrorAction SilentlyContinue
+          # Leftovers from the start-up check: this run's config, TLS identity and log never ship.
+          Remove-Item dist\config.json, dist\deskvr-cert.pem, dist\deskvr-key.pem, dist\deskvr.log, dist\deskvr.log.old -ErrorAction SilentlyContinue
           Get-ChildItem dist | Format-Table Name, Length
           Get-FileHash dist\* -Algorithm SHA256 | Format-Table Hash, Path
+      - name: Test release (PC app)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "test-$($env:GITHUB_SHA.Substring(0,7))" dist\DeskVR-PC.exe dist\DeskVR.apk --clobber
       - uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: DeskVR-dist
+          retention-days: 7
           path: |
             dist/DeskVR.apk
             dist/DeskVR-PC.exe

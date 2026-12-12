@@ -120,7 +120,7 @@ object WindowChrome {
 
 /** The web-pose menu as glass discs on an arc, with a springy pop-in. */
 object MenuGlass {
-    private fun iconFor(g: Glyph) = when (g) { Glyph.GLOBE -> "browser"; Glyph.SPARK -> "assistant"; Glyph.PLAY -> "video"; Glyph.MONITOR -> "pc" }
+    private fun iconFor(g: Glyph) = when (g) { Glyph.GLOBE -> "browser"; Glyph.SPARK -> "assistant"; Glyph.PLAY -> "video"; Glyph.MONITOR -> "pc"; Glyph.RECENTER -> "recenter" }
 
     /** Ease-out with a little overshoot (a spring feel without per-button state). */
     private fun pop(t: Float, reduce: Boolean): Float {
@@ -135,7 +135,7 @@ object MenuGlass {
         val right = q.rotate(Vec3.RIGHT)
         val open = menu.openAnim.coerceIn(0f, 1f)
         val b = ctx.batch
-        for (i in menu.items.indices.take(4)) {
+        for (i in menu.items.indices.take(com.deskvr.core.menu.MenuConfig.MAX_SLOTS)) {
             val c = menu.buttonCenter(i)
             val dist = c.length().coerceAtLeast(0.2f)
             val m = UiMetrics.metersPerDp(dist, 1f)
@@ -225,6 +225,25 @@ object HandsGlass {
     }
 
     /** Advanced debug only: a small dot where the touch ray lands. Overlay layer. */
+    /**
+     * Where each hand will click, like a headset's hand cursor: a ring on the surface under the pinch point
+     * that shrinks into a solid dot as the thumb and finger close ([closeness] 0 open .. 1 pinched).
+     */
+    fun composeCursors(ctx: UiCtx, cursors: List<Pair<Vec3, Float>>) {
+        val b = ctx.batch
+        for ((p, closeness) in cursors) {
+            val m = UiMetrics.metersPerDp(p.length().coerceAtLeast(0.2f), 1f)
+            val c = closeness.coerceIn(0f, 1f)
+            // Big and high-contrast enough to find at a glance on any picture: a white ring with a dark edge
+            // that closes into a solid dot as you pinch.
+            val r = 16f - 7f * c
+            val f = billboard(p, 44f, 44f, m)
+            val fill = if (c > 0.95f) 0xFFFFFFFFL else 0x8CFFFFFFL
+            b.circle(f, 22f, 22f, r + 2f, 0x00000000L, 0xCC000000L, 2f)
+            b.circle(f, 22f, 22f, r, fill, 0xFFFFFFFFL, 2.5f)
+        }
+    }
+
     fun composeDebugAim(ctx: UiCtx, points: List<Vec3>) {
         val b = ctx.batch
         for (p in points) {

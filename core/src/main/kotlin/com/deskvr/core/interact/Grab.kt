@@ -55,7 +55,7 @@ object GrabMotion {
         val dPitch = pitch(handDir) - pitch(startHandDir)
         val ratio = (cfg.windowFarM / cfg.windowNearM).coerceAtLeast(1.01f)
         val dist = start.distance * exp(ln(ratio) * (reach - startReach))
-        return ScreenPose(start.yaw + dYaw, (start.pitch + dPitch).coerceIn(-1.2f, 1.2f), dist.coerceIn(cfg.windowNearM, cfg.windowFarM))
+        return ScreenPose(start.yaw + dYaw, (start.pitch + dPitch).coerceIn(-ScreenPose.MAX_PITCH, ScreenPose.MAX_PITCH), dist.coerceIn(cfg.windowNearM, cfg.windowFarM))
     }
 
     /** Two-fist scale: ratio of the angle between the hands now vs. at grab start. */
@@ -65,6 +65,28 @@ object GrabMotion {
         val k = (angleBetween(a, b) / s0).coerceIn(0.2f, 5f)
         return ScreenSize.clamp(ScreenSize(startSize.widthIn * k, startSize.heightIn * k), lockAspect = true)
     }
+
+    /**
+     * Two-hand resize (Dylan's way: one hand on each side or corner, pull apart or together). Width
+     * follows the sideways gap between the hands and height the up-down gap, so pulling apart
+     * sideways makes the screen wider, and vertically makes it taller. With the shape lock on (or when
+     * the hands started almost level/aligned on one axis, so that axis can't be measured), both sides
+     * scale together by the overall gap.
+     */
+    fun twoHandReshape(startSize: ScreenSize, startA: Vec3, startB: Vec3, a: Vec3, b: Vec3, lockAspect: Boolean): ScreenSize {
+        val uniform = twoHandScale(startSize, startA, startB, a, b)
+        if (lockAspect) return uniform
+        val minGap = MIN_AXIS_GAP_RAD
+        val dx0 = abs(LayoutEngine.wrapAngle(yaw(startA) - yaw(startB))); val dy0 = abs(pitch(startA) - pitch(startB))
+        val dx = abs(LayoutEngine.wrapAngle(yaw(a) - yaw(b))); val dy = abs(pitch(a) - pitch(b))
+        val k = uniform.widthIn / startSize.widthIn
+        val kw = if (dx0 >= minGap) (dx / dx0).coerceIn(0.2f, 5f) else if (dy0 >= minGap) 1f else k
+        val kh = if (dy0 >= minGap) (dy / dy0).coerceIn(0.2f, 5f) else if (dx0 >= minGap) 1f else k
+        return ScreenSize.clamp(ScreenSize(startSize.widthIn * kw, startSize.heightIn * kh), lockAspect = false)
+    }
+
+    /** Below this gap (about 6 degrees) on an axis, the hands' spread on it is too small to measure. */
+    const val MIN_AXIS_GAP_RAD = 0.10f
 
     fun angleBetween(a: Vec3, b: Vec3): Float = acos(a.normalized().dot(b.normalized()).coerceIn(-1f, 1f))
 }
@@ -118,6 +140,8 @@ class GrabMachine(var config: GestureConfig = GestureConfig()) {
     private var lastHover: GrabTarget? = null
     private var lastHoverMs = -1L
     private var lostSinceMs = -1L
+    private var otherSinceMs = -1L
+    private var relaxedSinceMs = -1L
 
     // Grab anchors (set by the coordinator through [anchor]).
     var startPose: ScreenPose? = null
@@ -140,10 +164,15 @@ class GrabMachine(var config: GestureConfig = GestureConfig()) {
     fun update(present: Boolean, gesture: HandGesture, over: GrabTarget?, handDir: Vec3?, nowMs: Long): GrabEvent? {
         when (phase) {
             GrabPhase.IDLE, GrabPhase.HOVER -> {
-                if (!present) { phase = GrabPhase.IDLE; target = null; lastHover = null; return null }
+                // A hand that blurs out for a moment while closing into a fist keeps its hover memory
+                // (HOVER_MEMORY_MS still expires it), so the fist that follows still grabs.
+                if (!present) { phase = GrabPhase.IDLE; target = null; otherSinceMs = -1L; return null }
                 if (gesture == HandGesture.OPEN || gesture == HandGesture.NONE) {
-                    if (over != null && gesture == HandGesture.OPEN) { lastHover = over; lastHoverMs = nowMs }
-                    phase = if (over != null && gesture == HandGesture.OPEN) GrabPhase.HOVER else GrabPhase.IDLE
+                    otherSinceMs = -1L
+                    // A relaxed hand (NONE: fingers neither stretched nor curled) hovers too. On Dylan's
+                    // S23 most "open" hands read as relaxed, so hover, and so the fist grab, rarely started.
+                    if (over != null) { lastHover = over; lastHoverMs = nowMs }
+                    phase = if (over != null) GrabPhase.HOVER else GrabPhase.IDLE
                     target = if (phase == GrabPhase.HOVER) over else null
                     return null
                 }
@@ -151,20 +180,31 @@ class GrabMachine(var config: GestureConfig = GestureConfig()) {
                     val t = lastHover?.takeIf { nowMs - lastHoverMs <= HOVER_MEMORY_MS }
                     lastHover = null
                     if (t != null && handDir != null) {
-                        phase = GrabPhase.GRABBING; target = t; lastHandDir = handDir
+                        phase = GrabPhase.GRABBING; target = t; lastHandDir = handDir; relaxedSinceMs = -1L
                         mode = if (t.part is WindowPart.Corner) GrabMode.RESIZE else GrabMode.MOVE
                         return GrabEvent.Started(t, mode)
                     }
                     phase = GrabPhase.IDLE; target = null
                     return null
                 }
-                // Pinch, web pose, palm: no hover glow and no grab.
-                phase = GrabPhase.IDLE; target = null; lastHover = null
+                // Pinch, web pose, palm: no hover glow, and held for a moment, no grab. A closing hand can pass
+                // through a pinch-like frame on its way to a fist, so a brief one keeps the hover memory.
+                if (otherSinceMs < 0) otherSinceMs = nowMs
+                if (nowMs - otherSinceMs >= OTHER_POSE_FORGET_MS) lastHover = null
+                phase = GrabPhase.IDLE; target = null
                 return null
             }
             GrabPhase.GRABBING -> {
                 if (!present) { phase = GrabPhase.LOST_HOLD; lostSinceMs = nowMs; return null }
-                if (gesture != HandGesture.FIST) return end(GrabEvent.EndReason.OPENED)
+                // Like a headset: a grab lasts until you open your hand. On Dylan's phone (10 Dec, 29 grabs) 23
+                // grabs ended because a moving fist read as "relaxed" or "pinch" for a moment, which froze and
+                // then dropped the window. Now only a clearly open hand lets go at once; a relaxed hand keeps
+                // moving the window and lets go only if it stays relaxed for RELAX_RELEASE_MS.
+                if (gesture in OPENED) return end(GrabEvent.EndReason.OPENED)
+                if (gesture == HandGesture.NONE) {
+                    if (relaxedSinceMs < 0) relaxedSinceMs = nowMs
+                    if (nowMs - relaxedSinceMs >= RELAX_RELEASE_MS) return end(GrabEvent.EndReason.OPENED)
+                } else relaxedSinceMs = -1L
                 if (handDir != null) {
                     // A sudden huge jump is a tracking glitch or identity swap: ignore that frame.
                     if (GrabMotion.angleBetween(handDir, lastHandDir) < MAX_JUMP_RAD) lastHandDir = handDir
@@ -172,13 +212,14 @@ class GrabMachine(var config: GestureConfig = GestureConfig()) {
                 return null
             }
             GrabPhase.LOST_HOLD -> {
-                if (present && gesture == HandGesture.FIST) {
-                    phase = GrabPhase.GRABBING
+                // The hand left tracking (fast move, out of the camera): the window waits where it is.
+                if (present && gesture in OPENED) return end(GrabEvent.EndReason.OPENED)
+                if (present) {
+                    phase = GrabPhase.GRABBING; relaxedSinceMs = -1L
                     // Re-anchor at the current hand direction so the window doesn't jump.
                     if (handDir != null) { reanchorPending = true; lastHandDir = handDir }
                     return null
                 }
-                if (present && gesture != HandGesture.FIST && gesture != HandGesture.NONE) return end(GrabEvent.EndReason.OPENED)
                 if (nowMs - lostSinceMs >= config.grabLossHoldMs) return end(GrabEvent.EndReason.LOST)
                 return null
             }
@@ -202,7 +243,13 @@ class GrabMachine(var config: GestureConfig = GestureConfig()) {
 
     companion object {
         /** How long a hover is remembered while the hand closes into a fist. */
-        const val HOVER_MEMORY_MS = 400L
+        const val HOVER_MEMORY_MS = 600L
+        /** A held window lets go when the hand stays relaxed (neither fist nor open) this long. */
+        const val RELAX_RELEASE_MS = 500L
+        /** A pinch / web pose / palm held this long forgets the hovered window (it was not a grab). */
+        const val OTHER_POSE_FORGET_MS = 200L
         private val MAX_JUMP_RAD = Math.toRadians(25.0).toFloat()
+        /** Poses that end a grab at once: the hand is clearly open. */
+        private val OPENED = setOf(HandGesture.OPEN, HandGesture.PALM, HandGesture.WEB)
     }
 }

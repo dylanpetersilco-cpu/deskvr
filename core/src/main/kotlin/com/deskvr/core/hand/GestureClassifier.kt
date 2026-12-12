@@ -28,7 +28,7 @@ enum class HandGesture {
  * camera (the usual "reach forward" pose) from looking curled.
  */
 data class HandShape(
-    /** Fingertip-to-palm-centre distance / palm scale, for index, middle, ring, pinky. ~0.6 curled, ~1.7 straight. */
+    /** Fingertip-to-palm-centre distance / palm scale, for index, middle, ring, pinky. On real hands (S23 + MediaPipe): ~0.1-0.55 curled, ~0.95-1.35 straight. */
     val reach: FloatArray,
     /** Thumb tip to index tip / palm scale. */
     val pinchRatio: Float,
@@ -80,16 +80,20 @@ object HandShapes {
  * Turns [HandShape]s into one stable [HandGesture] per hand.
  *
  * Rules (thresholds in [GestureConfig], all in palm widths):
- *  - FIST: index, middle and ring reach below [GestureConfig.fistCurlBelow] and pinky below that + 0.15.
- *    It stays a fist until any of index/middle/ring passes [GestureConfig.fistReleaseAbove] (hysteresis).
- *  - PINCH: pinch ratio closes below [GestureConfig.pinchCloseRatio] (opens above pinchOpenRatio) AND
- *    the index finger is NOT tucked (reach above [GestureConfig.pinchIndexMinReach]). A fist always wins
- *    over a pinch, so squeezing the thumb onto a curled index never clicks.
+ *  - PINCH (checked first): pinch ratio below [GestureConfig.pinchCloseRatio] with the index out, or below
+ *    the tighter [GestureConfig.pinchCloseCurledRatio] with the index half curled; opens above
+ *    pinchOpenRatio; never with the index tucked (reach under [GestureConfig.pinchIndexMinReach]).
+ *  - FIST: middle and ring below [GestureConfig.fistCurlBelow], index below fistIndexBelow, pinky below
+ *    fistPinkyBelow. A held fist stays a fist until middle and ring open past fistReleaseAbove.
+ * All limits come from Dylan's logged hands (RealHandThresholdsTest).
  *  - WEB: index and pinky out, middle and ring curled, thumb out.
  *  - PALM: all five out with the palm facing the camera.
  *  - OPEN: four fingers out, palm away from the camera.
  * A new gesture must hold for its debounce time before it is reported; while it settles the previous
  * gesture is kept, which stops one-frame flickers from firing anything.
+ * Fists vote over the last few results, because a real fist flickers (FIST, OPEN, FIST on Dylan's phone):
+ * two FISTs in the last three start a fist even with an OPEN between them, and a held fist ends only
+ * after two non-fist results in a row (plus the release debounce).
  */
 class GestureClassifier(var config: GestureConfig = GestureConfig()) {
     var current = HandGesture.NONE
@@ -100,27 +104,36 @@ class GestureClassifier(var config: GestureConfig = GestureConfig()) {
     var raw = HandGesture.NONE
         private set
 
-    fun reset() { current = HandGesture.NONE; candidate = HandGesture.NONE; candidateSince = -1L; raw = HandGesture.NONE }
+    /** The last three raw results, newest last (for the fist vote). */
+    private val recent = ArrayDeque<HandGesture>(4)
+
+    fun reset() { current = HandGesture.NONE; candidate = HandGesture.NONE; candidateSince = -1L; raw = HandGesture.NONE; recent.clear() }
 
     /** Raw per-frame classification with hysteresis around the [current] state. */
     fun classify(s: HandShape): HandGesture {
         val c = config
         val wasFist = current == HandGesture.FIST
-        val fist = if (wasFist) {
-            s.index < c.fistReleaseAbove && s.middle < c.fistReleaseAbove && s.ring < c.fistReleaseAbove
-        } else {
-            s.index < c.fistCurlBelow && s.middle < c.fistCurlBelow && s.ring < c.fistCurlBelow && s.pinky < c.fistCurlBelow + 0.15f
-        }
-        if (fist) return HandGesture.FIST
+        // A held fist stays a fist until the fingers clearly open (hysteresis).
+        if (wasFist && (s.middle + s.ring) / 2f < c.fistReleaseAbove && s.index < 0.95f) return HandGesture.FIST
+        // Pinch before fist: a pinch with the other fingers curled looks like a fist except for the thumb
+        // touching the index (Dylan's pinches were all being read as fists).
         val wasPinch = current == HandGesture.PINCH
-        val pinchClosed = if (wasPinch) s.pinchRatio < c.pinchOpenRatio else s.pinchRatio < c.pinchCloseRatio
+        val closeAt = if (s.index >= c.pinchIndexOpenReach) c.pinchCloseRatio else c.pinchCloseCurledRatio
+        val pinchClosed = if (wasPinch) s.pinchRatio < c.pinchOpenRatio else s.pinchRatio < closeAt
         if (pinchClosed && s.index > c.pinchIndexMinReach) return HandGesture.PINCH
+        val fist = s.middle < c.fistCurlBelow && s.ring < c.fistCurlBelow && s.index < c.fistIndexBelow && s.pinky < c.fistPinkyBelow
+        if (fist) return HandGesture.FIST
         val ext = c.fingerOutReach
-        val idx = s.index > ext; val mid = s.middle > ext; val ring = s.ring > ext; val pinky = s.pinky > ext
-        val midCurled = s.middle < c.fistReleaseAbove; val ringCurled = s.ring < c.fistReleaseAbove
+        val idx = s.index > ext; val mid = s.middle > ext; val ring = s.ring > ext; val pinky = s.pinky > ext - PINKY_SHORTER
+        val midCurled = s.middle < c.webCurlBelow; val ringCurled = s.ring < c.webCurlBelow
         if (idx && pinky && midCurled && ringCurled && s.thumbOut) return HandGesture.WEB
         if (idx && mid && ring && pinky) return if (s.palmFacesCamera && s.thumbOut) HandGesture.PALM else HandGesture.OPEN
         return HandGesture.NONE
+    }
+
+    private companion object {
+        /** The pinky is shorter, so it reaches less far when straight. */
+        const val PINKY_SHORTER = 0.08f
     }
 
     private fun debounceFor(g: HandGesture): Long = when (g) {
@@ -133,8 +146,17 @@ class GestureClassifier(var config: GestureConfig = GestureConfig()) {
 
     /** Feeds one frame; returns the debounced gesture. */
     fun update(s: HandShape, timeMs: Long): HandGesture {
-        val g = classify(s)
-        raw = g
+        val g0 = classify(s)
+        raw = g0
+        recent.addLast(g0); while (recent.size > 3) recent.removeFirst()
+        val fists = recent.count { it == HandGesture.FIST }
+        // Fist vote: a lone non-fist result never ends a held fist ...
+        val g = if (current == HandGesture.FIST && g0 != HandGesture.FIST &&
+            (recent.size < 2 || recent.elementAt(recent.size - 2) == HandGesture.FIST)) HandGesture.FIST else g0
+        // ... and a fist that flickers still starts: 2 of the last 3 results, the newest one a fist.
+        if (g == HandGesture.FIST && current != HandGesture.FIST && fists >= 2) {
+            current = HandGesture.FIST; candidate = g; candidateSince = -1L; return current
+        }
         if (g == current) { candidate = g; candidateSince = -1L; return current }
         if (g != candidate || candidateSince < 0) { candidate = g; candidateSince = timeMs }
         if (timeMs - candidateSince >= debounceFor(g)) {

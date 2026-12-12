@@ -247,6 +247,48 @@ class PcApi(
         }
     }
 
+    /** Opens the hand-tracking WebSocket: camera pictures go to the PC, hand points come back. */
+    fun openHands(controlPort: Int, listener: WebSocketListener): WebSocket {
+        val url = HttpUrl.Builder().scheme("https").host(host().trim()).port(controlPort)
+            .addPathSegment("hands").addQueryParameter("token", token().trim()).build()
+        return client.newWebSocket(Request.Builder().url(url.toString().replaceFirst("https", "wss")).build(), listener)
+    }
+
+    /** Client for the long poll: waits up to 20 s on the PC, so it needs a longer read timeout. */
+    private val pollClient: OkHttpClient by lazy { client.newBuilder().readTimeout(30, TimeUnit.SECONDS).build() }
+
+    /**
+     * Blocking long poll for PC keyboard shortcuts (GET /events). Returns (latest seq, commands newer
+     * than [after]); [after] < 0 asks only for the current seq (old key presses are never replayed).
+     */
+    fun pollEvents(after: Long): Pair<Long, List<String>> {
+        val url = baseUrl("events").newBuilder().addQueryParameter("after", after.toString()).build()
+        pollClient.newCall(Request.Builder().url(url).build()).execute().use { r ->
+            if (!r.isSuccessful) throw IllegalStateException("PC answered ${r.code}")
+            val o = JSONObject(r.body.string())
+            val ev = o.optJSONArray("events")
+            val cmds = ArrayList<String>()
+            if (ev != null) for (i in 0 until ev.length()) ev.optJSONObject(i)?.optString("command")?.takeIf { it.isNotEmpty() }?.let { cmds += it }
+            return o.optLong("seq", after) to cmds
+        }
+    }
+
+    /** Blocking: the PC's mouse pointer onto [monitor] (keyboard-and-mouse mode, you looked at it). */
+    fun pointerTo(monitor: Int) {
+        val url = baseUrl("pointer/to").newBuilder().addQueryParameter("monitor", monitor.toString()).build()
+        client.newCall(Request.Builder().url(url).build()).execute().use { }
+    }
+
+    /** Blocking: opens [url] in the PC's browser on display [monitor]. Returns the PC's message. */
+    fun openOnPc(url: String, monitor: Int): String {
+        val u = baseUrl("open").newBuilder().addQueryParameter("url", url).addQueryParameter("monitor", monitor.toString()).build()
+        client.newCall(Request.Builder().url(u).build()).execute().use { r ->
+            val text = r.body.string()
+            if (!r.isSuccessful) throw IllegalStateException(text.ifBlank { "PC answered ${r.code}" })
+            return JSONObject(text).optString("message", "Opened on the PC")
+        }
+    }
+
     /** Opens the mouse/keyboard control WebSocket (only works if enabled in the PC's config). */
     fun openControl(controlPort: Int, listener: WebSocketListener): WebSocket {
         val url = HttpUrl.Builder().scheme("https").host(host().trim()).port(controlPort)

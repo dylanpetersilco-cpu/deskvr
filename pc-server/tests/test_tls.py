@@ -117,7 +117,7 @@ def test_control_socket_is_wss(monkeypatch, tmp_path):
     monkeypatch.setitem(sys.modules, "pynput.keyboard", kb)
     monkeypatch.setitem(sys.modules, "pynput.mouse", ms)
     monkeypatch.setattr(server, "list_monitors", lambda: [{"left": 0, "top": 0, "width": 100, "height": 100}])
-    threading.Thread(target=server.run_control_server, args=(cfg, "127.0.0.1", ident.server_context()),
+    threading.Thread(target=server.run_ws_server, args=(cfg, "127.0.0.1", ident.server_context()),
                      daemon=True).start()
 
     async def send():

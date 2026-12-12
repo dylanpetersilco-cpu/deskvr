@@ -52,7 +52,7 @@ class App:
         self.root = tk.Tk()
         self.root.title("DeskVR")
         self.root.configure(bg=BG)
-        self.root.geometry("520x820")
+        self.root.geometry("520x940")
         self.root.protocol("WM_DELETE_WINDOW", self.hide)
         style = ttk.Style(self.root)
         style.theme_use("clam")
@@ -88,6 +88,16 @@ class App:
         row0.pack(pady=(0, 10))
         ttk.Button(row0, text="New pairing code", command=self.new_code).pack(side="left", padx=4)
         ttk.Button(row0, text="Get the phone app (QR page)", command=self.open_app_page).pack(side="left", padx=4)
+
+        cable = tk.Frame(r, bg=CARD)
+        cable.pack(fill="x", padx=16, pady=(0, 10))
+        self._label(cable, "USB-C cable (default connection)", 12, bold=True).pack(fill="x", padx=12, pady=(10, 0))
+        self.usb_status = self._label(cable, "Checking…", 10, MUTED)
+        self.usb_status.pack(fill="x", padx=12)
+        self.usb_btn = ttk.Button(cable, text="Get USB tools (adb) from Google", command=self.get_usb_tools)
+        self.usb_btn.pack(anchor="w", padx=12, pady=(4, 10))
+        self.hands_status = self._label(cable, "", 10, MUTED)
+        self.hands_status.pack(fill="x", padx=12, pady=(0, 10))
 
         share = tk.Frame(r, bg=BG)
         share.pack(fill="x", padx=16)
@@ -163,7 +173,38 @@ class App:
             text = (f"Running on {self.srv.hosts[0]}:{self.srv.cfg.port} · paired: {paired} · "
                     f"{len(streams)} stream(s) open")
         self.status.configure(text=text)
+        link = getattr(self.srv, "usb", None)
+        if link is not None:
+            self.usb_status.configure(text=link.status)
+            if link.adb:
+                self.usb_btn.pack_forget()
+        hs = getattr(self.srv, "hand_service", None)
+        if hs is not None and hs._checked:
+            self.hands_status.configure(text="Hand tracking runs on this PC." if hs.model_path else
+                                        f"Hand tracking runs on the phone ({hs.reason}).")
         self.root.after(1000, self.tick)
+
+    def get_usb_tools(self):
+        import deskvr_usb as usb
+        if not messagebox.askyesno(
+                "DeskVR", "Download Google's free Android platform-tools (adb, about 7 MB) so the headset can use "
+                          "the USB-C cable?\n\nBy downloading you agree to Google's Android SDK terms:\n"
+                          f"{usb.PLATFORM_TOOLS_TERMS}"):
+            return
+        self.usb_btn.configure(state="disabled", text="Downloading…")
+
+        def work():
+            try:
+                adb = usb.download_platform_tools()
+                if getattr(self.srv, "usb", None) is not None:
+                    self.srv.usb.adb = adb
+                msg = "USB tools installed. Plug the phone in and tap Allow on it."
+            except Exception as e:  # noqa: BLE001
+                msg = f"Could not download the USB tools: {e}"
+            self.root.after(0, lambda: (messagebox.showinfo("DeskVR", msg),
+                                        self.usb_btn.configure(state="normal", text="Get USB tools (adb) from Google")))
+
+        threading.Thread(target=work, daemon=True).start()
 
     def save_sharing(self):
         cfg = self.srv.cfg
@@ -175,12 +216,12 @@ class App:
         on = bool(self.ctl_var.get())
         if on and not messagebox.askyesno(
                 "DeskVR", "Let the phone move your mouse and type on this PC?\n\n"
-                          "Anyone with the pairing code could then control this PC. Restart DeskVR to apply."):
+                          "Anyone with the pairing code could then control this PC."):
             self.ctl_var.set(False)
             return
         self.srv.cfg.allow_control = on
         self.srv.save()
-        messagebox.showinfo("DeskVR", "Saved. Quit and start DeskVR again to apply.")
+        messagebox.showinfo("DeskVR", "Saved. It works straight away; pinch a screen in the headset to click.")
 
     def toggle_startup(self):
         on = bool(self.sw_var.get())

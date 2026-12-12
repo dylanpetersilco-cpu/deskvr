@@ -160,8 +160,262 @@ The brief changed: the Windows PC is the computer, the phone is the display clie
     plugged into the PC, or the phone's Bluetooth keyboard, types into the screen you're working on. Needs
     mouse/keyboard control turned on in the PC app, like all input.
 
+## Pass 4 (December 2026): ghost hands, thin client, cable first, keyboard-and-mouse mode
+
+70. **Ghost hands are the default look.** White, see-through hands with a brighter outline and faint lines
+    where fingers lie over each other or the palm (so a fist still reads as fingers), the look of headset
+    "passthrough hands". Built from the same 21 tracked points as the camera cut-out, so it needs no camera
+    picture and shows with passthrough off too. One shader branch; the formula lives in core
+    (`HandMaskShape.ghostAlpha`) and is unit-tested. A held window makes the hand a little more solid.
+    Real / Skeleton / Both / Off stay in Settings. No Meta assets or code are used: it is drawn from scratch.
+71. **The hand model runs on the PC (thin client).** The phone sends each 640 x 480 camera picture as a JPEG
+    (about 35 KB) over the same encrypted link to `wss://PC:8766/hands`; the PC runs MediaPipe's hand
+    landmarker (Apache-2.0, `mediapipe==1.3.0`, model bundled in the exe) in VIDEO mode and answers with the
+    21 points per hand. The phone then does exactly what it did with its own results. At most 2 pictures are
+    in flight; a newer one replaces an unprocessed older one on the PC. If the PC can't (old PC app, no
+    model, PC stops answering for 1 s) the phone loads its own model and carries on; it tries the PC again
+    later. While first connecting the phone waits up to 3 s rather than loading its model for nothing.
+    This changes the brief's split (it put MediaPipe on the phone); Dylan asked on 9 Dec 2026 that the PC
+    do the heavy work. Rendering, video decode, head tracking and passthrough must stay on the phone: they
+    are what a headset display has to do locally.
+72. **Browser, Claude and YouTube open on the PC.** Picking them from the menu opens the page in the PC's
+    default browser, moves that window onto the PC display you are using (or the first shared one, which is
+    then opened in the headset) and maximises it there. Only http(s) addresses are accepted. The phone's
+    own web engine is still there (Settings > "apps on PC" off) and is used if the PC can't be reached.
+73. **The USB-C cable is the default connection.** New settings key (`pc_connection_v2`), so existing phones
+    switch too. Pairing tries the cable (127.0.0.1 through `adb reverse`) first and Wi-Fi only if no cable
+    answers. The PC window has a "USB-C cable" card with live status and a **Get USB tools** button that
+    downloads Google's free platform-tools (adb) into `%LOCALAPPDATA%\DeskVR\platform-tools` after you agree
+    to Google's terms; the zip is unpacked defensively (only `platform-tools/` files, no paths outside).
+    adb is not bundled because Google's SDK licence restricts redistribution.
+74. **Keyboard-and-mouse mode.** Hand tracking can be turned off (Settings, or Ctrl+Alt+Shift+H on the PC);
+    the camera then only shows passthrough. The PC's own keyboard and mouse drive the screens. Three things
+    make that usable: (a) the PC now **draws the mouse pointer into the video** (Desktop Duplication and
+    GDI leave it out, so it was invisible in the headset; a pointer move alone now sends a frame); (b) the
+    screen you look at steadily for 450 ms becomes active, and the PC moves its mouse pointer onto that
+    display and brings its top window forward (`/pointer/to`), so you don't have to know how Windows
+    arranged the virtual displays; (c) **PC keyboard shortcuts** for the headset, delivered by a long poll
+    (`GET /events`) so they work over the cable: Ctrl+Alt+Shift + arrows (move), Page Up/Down (distance),
+    +/- (size), Enter (press what the centre ring is on), M (menu), R (recenter), H (hands). Ctrl+Alt+arrow
+    alone was avoided because Intel graphics drivers rotate the screen with it. A headset that connects
+    later never replays old key presses.
+75. **One WebSocket server, always on.** Port 8766 now always runs (for `/hands`); `/control` (mouse and
+    keyboard injected from the headset) is still refused with 4003 unless "Allow mouse and keyboard
+    control" is ticked. Pointer-to-display and opening a web page need only the pairing token, like viewing.
+76. **Resize tool fixes.** (a) A corner grab is now measured from where the fist closed, so the screen no
+    longer jumps to the hand's position when the grab starts a few centimetres inside the corner (the hover
+    target is forgiving by design). (b) With the aspect lock on, the old maths took the larger of the width
+    and height changes, so moving the hand only sideways (or only up/down) inward could never make a screen
+    smaller; the change is now measured along the corner's diagonal. (c) Free (unlocked) resize follows width
+    and height separately from the same anchor. Unit tests cover all three.
+77. **Steadier camera for tracking.** The camera is held at 30 fps when it offers a fixed 30 fps range (in a
+    dim room auto-exposure otherwise drops to ~15 fps with long, blurry exposures), and digital video
+    stabilisation is forced off (it shifts the picture, which would misplace hands).
+
+## Hardware test on Dylan's laptop + Galaxy S23 (10 Dec 2026)
+
+78. **Two-hand resize is the main way to resize (Dylan's call).** A fist from each hand on the same screen,
+    then pull apart or together: the sideways gap between the hands sets the width and the up-down gap sets
+    the height, so a screen can be reshaped wider or taller. With the shape lock on, both sides scale
+    together. An axis the hands started almost level on (under ~6 degrees apart) is left alone. One-hand
+    corner resize stays as a second way.
+79. **Ports are never shared.** The PC app binds exclusively on Windows and moves to the next free pair
+    (8775/8776, ...) when another program owns 8765, because Dylan's laptop had one on 127.0.0.1:8765 and
+    SO_REUSEADDR would have let both listen.
+80. **Android 17 local network permission.** targetSdk 37 blocks LAN broadcasts with EPERM until
+    `ACCESS_LOCAL_NETWORK` is granted; it is now declared and asked for. Cable pairing never needed it.
+81. **Hand pose logging.** Each change of the raw pose is logged with its finger measurements, because
+    the web (menu) pose failed on hardware with nothing in the log to say why.
+
+82. **Gesture thresholds from real hands.** The first thresholds (fist below 1.00, finger out above 1.35)
+    were never measured on hardware. Logged on Dylan's S23 with PC hand tracking: fists read 0.13-0.56,
+    stretched fingers 0.95-1.35, so every hand was a "fist" and the web pose could never fire. Now: fist
+    below 0.62 (release above 0.80), finger out above 0.80 (pinky 0.72), web-pose curl below 0.65, pinch
+    needs the index above 0.55. The saved grab-sensitivity key moved to v2 so old saved values are dropped.
+    RealHandThresholdsTest replays the logged numbers.
+83. **First start opens the PC's monitors**, not a phone-side web page, and Google is the default search.
+84. **Clicks forgive a natural pinch.** Click time limit 450 ms (was 300), long press 700 ms (was 550),
+    drag slop 2.5 degrees (was 1.2). On real hardware many ordinary pinches lasted 300-450 ms or moved
+    more than 1.2 degrees while the fingers closed and opened, so they were dropped or became tiny
+    scrolls. Not yet re-tested on hardware. Settings version 5 resets saved click timings to these.
+85. **Mouse buttons never stay stuck.** The PC lets go of any held button when the headset's control link
+    drops, and a cancelled drag lets go where the pointer was, not at the screen's centre.
+
+## Pass 5 (December 2026): brief audit, position tracking, launch check, DeX
+
+86. **Position tracking (6DoF) is now an option, with ARCore as the only camera owner.** This replaces the
+    "not shipped" in 54. The old blocker was a camera conflict: ARCore, CameraX passthrough and hand
+    tracking each wanted the camera. Now, with *Settings > Passthrough > Position tracking* on, ARCore
+    opens the rear camera alone and everything else uses its pictures: its GPU picture (up to 1920 wide,
+    same shape as the CPU picture) is the passthrough, its CPU picture (about 640 x 480, 30 fps) goes to
+    hand tracking on the phone or the PC exactly as before, and its camera pose gives the head position.
+    Head **rotation** still comes from the rotation sensor (several hundred Hz, predicted one frame ahead),
+    because ARCore's 30 Hz poses would make turning your head feel late. `PositionFusion` (core, unit-tested)
+    turns ARCore's movement by the measured heading difference between the two, eases the 30 Hz steps,
+    holds the position when ARCore loses tracking and continues without a jump when it comes back, ignores
+    relocalisation jumps and clamps to 1.5 m (seated use). Off by default: it costs battery and heat, ARCore
+    needs texture in view (a blank wall stops it), it always uses the main camera (no ultrawide), and the
+    first use may ask to install Google Play Services for AR (free). If ARCore is missing, refused or fails,
+    DeskVR says so in the headset and carries on with rotation only. **Not tried on a phone.**
+87. **The phone app is launched on an Android emulator in CI** (`android-launch` job,
+    `tools/emulator_launch_check.sh`): x86_64 Android 11 with ARM translation, software GPU and a fake
+    camera. It installs the debug APK, opens the phone screen, then the VR view (a debug-only intent extra),
+    and fails if DeskVR crashes or isn't the running activity. Screenshots and the log are kept. This proves
+    the app starts; it says nothing about speed, the real camera, sensors or the lenses. The VR view runs
+    with hand tracking off there: the first run showed the emulator's ARM translation aborting inside
+    MediaPipe's inference (`Arm64WriteToFpcr`, a CPU register it can't emulate). That is the emulator, not
+    DeskVR; a real S23 runs the arm64 code natively.
+88. **Samsung DeX stays out of the Windows-first design** (brief section 5 asked for the reasons). What DeX
+    is on the S23 today: a desktop for an **external** screen, over a USB-C to HDMI/DisplayPort cable or
+    wirelessly to a Miracast TV/monitor; the phone itself becomes a touchpad. "DeX for PC" (DeX in a window on
+    Windows) was dropped from One UI 7, and One UI 8 rebuilt DeX on Android 16's desktop mode. Advantages:
+    real Android apps in resizable windows, keyboard and mouse support. Limits for this project: DeX runs
+    Android apps, not Windows; it needs a second display, which a phone in a VR case doesn't have; it gives
+    one desktop, not several independent monitors; and it can't be a substitute for Windows virtual displays,
+    which the brief rules out. So it adds nothing to the PC mode. A separate, PC-free DeX mode is Dylan's
+    next request and gets its own investigation (whether an app can show the DeX desktop inside its own VR
+    view is the first question; Android normally puts DeX only on a physical or Miracast display).
+
+89. **Position tracking is on by default (Dylan's choice, 10 Dec 2026).** On his S23 the screens shifted
+    whenever the phone moved sideways or forwards, because only rotation was tracked. PR 8's ARCore
+    position tracking (86) is merged into PR 7 and turned on (new settings key, so his saved "off" doesn't
+    stick). Rotation-only stays available in Settings and is the automatic fallback. Not yet tried on his phone.
+
+90. **Sharper screens.** Streaming screens are sent at least 1080 px tall (a 1080p virtual monitor at its
+    full size) instead of following their apparent size down to 540-720 px, and the default bitrate is
+    0.16 bits per pixel (about 10 Mbit/s for 1080p30, was 6). Fewer size steps also means fewer stream
+    reopens. The decode budget still shrinks streams when many are open. Not yet seen on Dylan's phone.
+
+91. **Hands in front of screens (Dylan, 10 Dec).** Reverses the earlier "hands behind screens": the hand is
+    drawn after the screens, always in front. The default ghost hand is see-through (30%), so the screen
+    stays readable through it and nothing cuts a hole in the picture.
+92. **Flashing PC screens fixed at the cause.** Letterbox bars and the picture were drawn on the same curved
+    surface with depth writes on, so the picture lost the depth test in patches (seen frame by frame in a
+    screen recording on Dylan's S23). The bars no longer write depth. Not yet confirmed on his phone.
+
+93. **Hands dropping out with position tracking on (10 Dec log).** In 13 minutes the phone saw a hand only
+    16 times; its busiest thread was converting ARCore's camera picture for hand tracking, with 200 MB of
+    memory left. The picture is now subsampled to ~640 px while converting (the hand model and the PC use
+    640 px anyway) into reused buffers. Hands now count as lost after 2.5 result gaps (200-600 ms) instead
+    of a fixed 200 ms, so a slow tracker no longer hides the ghost hand and drops grabs between results.
+    Fists vote over the last three results (two fists start one; a held fist needs two non-fist results in a
+    row to end), because his fists came through as FIST, OPEN, FIST. The log now records grab start/end and,
+    every 5 s, hand results per second and the share with a hand. Not yet confirmed on his phone.
+
+94. **Your real hand in front of the screens; PC hand tracking only when it is faster (10 Dec, 673fe07 test).**
+    Hands were drawn after the screens with depth testing off, but only as a pale 30% ghost: against a white
+    web page it all but vanished, and the camera picture of the real hand sat behind the screen, so the hand
+    still looked behind the monitor. Now, with a camera picture, the real hand is drawn over the screens at
+    85% plus a light outline (the ghost shape alone is kept for passthrough off). The 673fe07 log showed grabs
+    starting but all ending "LOST": tracking had moved to the busy laptop (100 ms to 5 s an answer) while the
+    phone managed 30 a second at ~33 ms. A PC slower than 90 ms an answer is now skipped for a minute, and a
+    held window waits 600 ms (was 300) for a lost hand to come back. After his 673fe07/acaa73a recording the
+    hand is drawn last of all (the app menu had covered it), and a slow PC is retried only every 10 minutes
+    and never mid-grab (the 1-minute retry dropped a grab). His phone had hand look "Real" saved from an
+    earlier test; the setting key moved to hand_look_v3 so everyone starts on the in-front hand, both looks
+    draw the outline, and the log reports every 5 s whether the hand pass ran and with how many hand shapes.
+    Not yet confirmed on his phone.
+
+95. **Easier clicks (hand-controls sweep, 10 Dec).** Closing a pinch moves the fingertip itself, and a 2.5
+    degree drag slop turned many clicks into tiny drags (no click on a video or text box). The slop is now 4
+    degrees, doubled in a pinch's first 200 ms. A pinch that turns into a fist within 150 ms is a fist forming
+    and is cancelled; a longer one whose release reads as a fist for a moment still clicks (it used to be
+    cancelled, losing the click). A hand that blurs out for a moment while closing into a fist keeps
+    its hover memory, so the fist still grabs. Not yet confirmed on his phone.
+
+96. **Hand cursor, twist to tilt, screens overhead (Dylan, 10 Dec: "it should be like the MetaQuest").**
+    Like a headset's hand tracking, a cursor ring now shows on the surface where a pinch will click, shrinking
+    into a dot as the fingers close; it is drawn over everything, the hand included. Hands are drawn after
+    the screens and the menu (hands in front is a hard rule: without it he can't see where he clicks).
+    Twisting a held fist like a knob tilts the window (clockwise: top away; anticlockwise: top toward you),
+    after a 12 degree dead zone so ordinary moves never tilt, up to flat either way. Screens can now be moved
+    up to 85 degrees above or below you (was 69), so one can lie flat on the ceiling. Not yet confirmed on
+    his phone.
+
+97. **Recenter tidies the screens (10 Dec).** The Home button was only on the dock, not the hand menu, and
+    Dylan's screens were scattered, tilted and odd sizes. Like a headset's recenter, holding an open palm
+    toward the camera for 1.5 s now also brings every screen back in front of you: PC screens in the desk
+    preset, upright, others on a row below. Not yet confirmed on his phone.
+
+98. **Forgiving grabs, face-you tilt, scroll where you point (ff1c792 log, 10 Dec).** 23 of his 29 grabs
+    ended "LOST" after 0.5-5 s, six of them with the hand a steady fist. Cause: after a single missed result
+    the stray-hand gate treated the hand as new, and a fist (narrower palm) reads over 0.8 m away, so it was
+    refused again and again. A hand seen in the last second, or holding something, now passes at once. Like a
+    headset, a grab now lasts until the hand opens: relaxed or pinch readings keep the window moving (a hand
+    relaxed for 500 ms lets go), and a hand gone from view holds the window for 1.5 s (was 0.6 s). Twisting
+    to tilt was hard, so a moved window now turns to face you by itself (overhead: flat on the ceiling); the
+    twist only adds extra lean (8 degree dead zone, x1.5). Scrolling now moves the PC pointer to where the hand
+    points first (it scrolled wherever the pointer was last left), and a notch takes 3% of the screen (was 4%).
+    Not yet confirmed on his phone.
+
+99. **Screens no longer swing with head turns (position tracking).** The heading difference between the
+    rotation sensor and ARCore was followed at 2/s all the time, but the sensor runs 50-100 ms ahead of the
+    camera, so during every head turn the difference swung and the whole room turned a little with it. It is
+    now followed only while the head is nearly still (under 0.2 rad/s), at 0.5/s, which still absorbs the
+    sensor's slow drift. Not yet confirmed on his phone. ARCore also lost tracking 54 times in his last test
+    (few features); the position is held during those, so the screens pause rather than slide.
+
+100. **Hand in front, made solid (Dylan's top priority, 10 Dec).** His ff1c792 screenshot showed the hand
+    over the YouTube window as a pale, see-through shape with soft edges, and he said it "works kind of, but
+    not really well". The camera hand is now fully opaque over the screens, carried by a roomier shape (1.45x)
+    than the outline: the hand result is a few frames older than the picture, so a snug shape cut fingertips
+    and edges off a moving hand and let the screen show through. A thin band of real room around the hand is
+    better than a chopped hand. The click cursor is bigger and high-contrast (white ring, dark edge, solid dot
+    when pinched). Not yet confirmed on his phone.
+
+101. **Streams survive the laptop sleeping (ff1c792 log).** Four minutes into his test the laptop locked and
+    went into Modern Standby for 13 minutes; afterwards no stream ever decoded again (255 reconnects, the
+    encoder started each time but the phone timed out). The PC app now asks Windows to stay awake with the
+    display on while a headset watches (SetThreadExecutionState, per stream thread), and a hardware encoder
+    that takes 45 frames in a row without producing anything is treated as dead: the stream ends and later
+    streams use the next encoder (software x264 at worst) until the app restarts. Untested on his laptop.
+
+102. **The phone stops hammering a slow PC (11 Dec install check).** With VR running, the PC app sat at
+    90-100% of a core and took 4-28 s to answer; every video stream timed out (8 s) before it started, so
+    no PC picture arrived. The phone's PC hand-tracking link failed ("Read timed out") and was re-opened
+    every 8-10 s, and each re-open made the PC load its hand model again. After two failed links in a row
+    (or answers slower than 90 ms) the phone now uses its own model and leaves the PC link closed for 10
+    minutes. The video read timeout is 20 s (was 8 s). The saved hand look on his phone was "Real"; both
+    looks draw the solid hand in front with the outline, so that is fine. Untested until the next build.
+
+103. **Forgiving pinch-to-click and one-hand resize (Dylan, 11 Dec: "fix the pinching to click", "the screen
+    resizing does not work").** A still pinch released after the 450 ms click window used to be thrown away
+    (no click, no right-click): now any pinch that didn't move or reach the long press is a click. The long
+    press (right-click) waits 900 ms (was 700) so a slow pinch isn't a right-click, and a held pinch now ends
+    only above 0.65 palm widths (was 0.60), so it doesn't break mid-click. (Loosening the curled-pinch close
+    threshold to 0.36 was tried and rejected: his logged fists read 0.34 and became pinches.) Gesture settings
+    version 6 so these defaults replace the saved ones. One-hand resize no longer needs the small corner
+    handle that only appears after a hover: a fist in the outer fifth of a window in both directions (a
+    corner region) resizes. Two fists on one window still resize too. Untested on his phone.
+104. **Two-hand resize survives tracking flicker (Dylan, 11 Dec: two-hand resize "does not work").** The
+    stretch maths only ran on frames where the LEFT hand was a tracked fist, so whenever that hand flickered
+    out of tracking the window froze, and when it came back the stretch restarted from the wrong size (a
+    jump). Now it runs whenever both hands hold the window, using a briefly lost hand's last position, and a
+    returning hand restarts the stretch from where both hands and the window are now. Test:
+    twoHandResizeKeepsWorkingThroughATrackingGap. The phone log now says SCALE when the second fist joins.
+    Untested on his phone.
+105. **Four fixes from Dylan's 11 Dec test ("monitors move once I've already dropped them", "clicking does
+    not work properly", "you can barely control the tilting", recenter "does not work").** No phone log was
+    available (laptop offline), so each was traced in the code. (a) Screens moving after a drop: with
+    position tracking the room's heading kept slowly following the rotation sensor, which drifts, so the
+    whole room turned a few degrees while he sat still. The heading difference now settles for one second
+    of stillness after start or recenter and is then locked; the view follows ARCore's room-anchored camera.
+    Also, opening the hand shifts the palm for a few frames before "open" is recognised, and a relaxed hand
+    drifts for up to 0.5 s; the window followed both. On release it now goes back to where it was 150 ms
+    before the hand opened (or the last firm-fist frame). (b) Clicking: the pinch is recognised a few frames
+    after the fingers start closing, by which time the aim has slid, and a closing hand that reads as a fist
+    for one frame lost its hover so the pinch hit nothing. A pinch now uses the aim from about 120 ms
+    earlier (PrePinchAim; the pinch-drift idea from the MIT-licensed Mixed Reality Toolkit, no code copied).
+    (c) Tilt: the twist is smoothed and moves the window in 15-degree steps with hysteresis (gain 1.0, was a
+    jittery continuous 1.5x). (d) Recenter: the 1.5 s palm hold restarted on any single flickering frame, so
+    it almost never completed; gaps under 0.4 s now pause it instead, an open hand with its palm to the
+    camera counts even with the thumb tucked, and the hand menu has a Recenter button as a sure fallback.
+    Tests: screensStayPutWhileTheSensorDrifts, aDroppedWindowStaysWhereItWasWhenTheHandOpened,
+    aRelaxedReleaseDoesNotDriftEither, twistingAHeldFistTiltsTheWindowInSteps, aPinchClicksWhereYouPointedJustBefore,
+    recenterPalmHoldSurvivesFlicker. Untested on his phone.
+
 ## Things deliberately left out
 
-39. **No position tracking (6DoF)**, per the original brief: seated, rotation only. Still true; see 54.
+39. **Position tracking (6DoF) is off by default**: seated, rotation only, unless turned on in Settings (see 78).
 40. **No user-agent spoofing**, per the brief.
 41. **No analytics, crash reporting or frame saving.** Frames stay in memory and are dropped after use.

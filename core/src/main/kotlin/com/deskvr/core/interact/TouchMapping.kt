@@ -62,8 +62,9 @@ data class TouchCalibration(val offsetX: Float = 0f, val offsetY: Float = 0f, va
 
 /** Builds the world-space "touch ray" for a fingertip seen at image point (x, y). */
 object TouchRay {
-    fun build(x: Float, y: Float, geom: PassthroughGeometry, cal: TouchCalibration, head: Quat): Ray {
+    /** [origin]: the head position (zero unless position tracking is on). */
+    fun build(x: Float, y: Float, geom: PassthroughGeometry, cal: TouchCalibration, head: Quat, origin: Vec3 = Vec3.ZERO): Ray {
         val (cx, cy) = cal.apply(x, y)
-        return Ray(Vec3.ZERO, head.rotate(geom.directionFor(cx, cy)))
+        return Ray(origin, head.rotate(geom.directionFor(cx, cy)))
     }
 }

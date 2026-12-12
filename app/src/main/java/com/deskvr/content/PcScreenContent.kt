@@ -29,7 +29,8 @@ class PcScreenContent(
     private val fps: Int,
     private val kbps: Int,
     mode: PcVideoMode,
-    controlEnabled: Boolean,
+    /** What /info said when the screen opened; only a hint now (see [control]). */
+    @Suppress("unused") private val controlEnabled: Boolean,
     controlPort: Int,
     override val title: String = PcInfo(emptyList(), false, 0).titleOf(source),
 ) : ScreenContent, PcScreen {
@@ -37,7 +38,13 @@ class PcScreenContent(
     val source: String = PcInfo.normalizeSource(source)
     private val windowHandle: Long? = this.source.takeIf { it.startsWith("window:") }?.substringAfter(':')?.toLongOrNull()
     override val monitor: Int = PcInfo.monitorOf(this.source) ?: 0
-    private val control: PcControl? = if (controlEnabled) PcControl(api, monitor.coerceAtLeast(1), controlPort, windowHandle) else null
+    // Always made (it connects on first use). It used to exist only if /info had already said control
+    // was on when the screen was created, so screens restored at start-up, before /info answered, could
+    // never click, and ticking "Allow mouse and keyboard" later never reached open screens.
+    private val control: PcControl? = PcControl(api, monitor.coerceAtLeast(1), controlPort, windowHandle)
+
+    /** True once the PC refused mouse/keyboard because "Allow mouse and keyboard control" is off there. */
+    val controlOff: Boolean get() = control?.refusedOff == true
     @Volatile private var fallbackRequested = false
     private var useVideo = mode != PcVideoMode.MJPEG && windowHandle == null
     private var active: ScreenContent = makeActive()
@@ -152,9 +159,9 @@ class PcScreenContent(
             is TouchEvent.Down -> c.move(ev.at.u, ev.at.v)
             is TouchEvent.Click -> c.click(ev.at.u, ev.at.v, PcInput.Button.LEFT)
             is TouchEvent.LongPress -> c.click(ev.at.u, ev.at.v, PcInput.Button.RIGHT)
-            is TouchEvent.DragStart -> if (ev.afterLongPress) { dragMode = 2; c.down(ev.from.u, ev.from.v) } else { dragMode = 1; scroll.reset(); lastU = ev.from.u; lastV = ev.from.v }
+            is TouchEvent.DragStart -> if (ev.afterLongPress) { dragMode = 2; lastU = ev.from.u; lastV = ev.from.v; c.down(ev.from.u, ev.from.v) } else { dragMode = 1; scroll.reset(); lastU = ev.from.u; lastV = ev.from.v }
             is TouchEvent.DragMove -> when (dragMode) {
-                2 -> crossTarget?.let { (m, u, v) -> c.moveOn(m, u, v) } ?: c.move(ev.at.u, ev.at.v)
+                2 -> crossTarget?.let { (m, u, v) -> c.moveOn(m, u, v) } ?: run { lastU = ev.at.u; lastV = ev.at.v; c.move(ev.at.u, ev.at.v) }
                 1 -> { scrollDrag(ev.at.u, ev.at.v, ev.at.u - lastU, ev.at.v - lastV); lastU = ev.at.u; lastV = ev.at.v }
                 else -> Unit
             }
@@ -163,7 +170,8 @@ class PcScreenContent(
                 dragMode = 0; crossTarget = null; endScroll()
             }
             TouchEvent.Cancel -> {
-                if (dragMode == 2) crossTarget?.let { (m, u, v) -> c.upOn(m, u, v) } ?: c.up(0.5f, 0.5f)
+                // Let go where the pointer last was: releasing at the centre would drop a dragged window there.
+                if (dragMode == 2) crossTarget?.let { (m, u, v) -> c.upOn(m, u, v) } ?: c.up(lastU, lastV)
                 dragMode = 0; crossTarget = null; endScroll()
             }
             is TouchEvent.LongPressEnd -> Unit

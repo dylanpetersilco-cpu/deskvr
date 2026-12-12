@@ -44,10 +44,15 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
+import numpy as np
+
 import deskvr_apppage as apppage
 import deskvr_capture as capture
 import deskvr_common as common
+import deskvr_cursor as cursor
 import deskvr_displays as displays
+import deskvr_hands as hands
+import deskvr_headset as headset
 import deskvr_modes as modes
 import deskvr_pairing as pairing
 import deskvr_tls as tls
@@ -55,10 +60,36 @@ import deskvr_usb as usb
 import deskvr_video as video
 import deskvr_windows as capture_windows
 
+# A viewer going away: plain sockets raise the first three; over TLS it is an SSL EOF.
+DISCONNECTED = (ConnectionResetError, BrokenPipeError, ConnectionAbortedError, ssl.SSLEOFError, ssl.SSLZeroReturnError)
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 # config.json lives next to DeskVR-PC.exe when frozen (not in the temporary unpack folder).
 APP_DIR = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else HERE
 CONFIG_PATH = os.path.join(APP_DIR, "config.json")
+
+
+LOG_PATH = os.path.join(APP_DIR, "deskvr.log")
+
+
+def ensure_std_streams(log_path: str = LOG_PATH) -> None:
+    """DeskVR-PC.exe is a windowed app (no console), so Python starts with sys.stdout and
+    sys.stderr set to None. Every HTTP request logs through sys.stderr.write, which then raised
+    and dropped the connection: the exe never answered the headset at all (found on a real
+    laptop). Send both streams to deskvr.log next to the exe instead (kept small)."""
+    if sys.stdout is not None and sys.stderr is not None:
+        return
+    stream = None
+    try:
+        if os.path.exists(log_path) and os.path.getsize(log_path) > 2_000_000:
+            os.replace(log_path, log_path + ".old")
+        stream = open(log_path, "a", encoding="utf-8", buffering=1, errors="replace")
+    except OSError:
+        stream = open(os.devnull, "w", encoding="utf-8")
+    if sys.stdout is None:
+        sys.stdout = stream
+    if sys.stderr is None:
+        sys.stderr = stream
 
 
 def enable_dpi_awareness() -> None:
@@ -96,6 +127,32 @@ def list_monitors() -> list[dict]:
     except Exception:
         return mons
 
+
+# PC keyboard shortcuts waiting for the headset (GET /events).
+EVENTS = headset.EventBus()
+
+
+
+class EncoderStalled(RuntimeError):
+    """A hardware encoder that takes frames but gives nothing back."""
+
+
+# Encoders that stalled this run (see EncoderStalled); skipped for new streams until the app restarts.
+_STALLED_ENCODERS: set = set()
+# A hardware encoder may hold a few frames; this many in a row with no output means it is dead.
+STALL_FRAMES = 45
+def _keep_awake(on: bool) -> None:
+    """While a headset watches a display, keep Windows from sleeping or turning the display off (10 Dec: the
+    laptop went into Modern Standby 4 minutes into a session and the streams never recovered). The request
+    belongs to the calling thread, and each stream has its own thread, so it ends with that stream."""
+    if sys.platform != "win32":
+        return
+    try:
+        ES_CONTINUOUS, ES_SYSTEM_REQUIRED, ES_DISPLAY_REQUIRED = 0x80000000, 0x00000001, 0x00000002
+        flags = ES_CONTINUOUS | ((ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED) if on else 0)
+        ctypes.windll.kernel32.SetThreadExecutionState(flags)
+    except Exception:
+        pass
 
 class Stats:
     """Per-stream timings for /stats and the headset's diagnostics panel."""
@@ -198,6 +255,33 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"streams": Stats.snapshot()})
         if url.path == "/time":
             return self._json({"now_us": video.now_us()})
+        if url.path == "/events":
+            # Long poll: PC keyboard shortcuts for the headset (works over the USB cable too).
+            try:
+                after = int((q.get("after") or ["-1"])[0])
+            except ValueError:
+                after = -1
+            seq, events = EVENTS.after(after, timeout=20.0)
+            return self._json({"seq": seq, "events": events})
+        if url.path == "/pointer/to":
+            # Keyboard-and-mouse mode: you looked at another screen, so the mouse pointer goes there
+            # (unless it is already on it) and that display's top window takes the keyboard.
+            mon = self._monitor(q)
+            if mon is None:
+                return self._deny(404, "no such display")
+            moved = headset.pointer_to_display(mon, cursor.cursor_position(), headset.set_pointer)
+            if moved:
+                hwnd = capture_windows.top_window_at(*headset.display_center(mon))
+                if hwnd:
+                    capture_windows.focus(hwnd)
+            return self._json({"moved": moved})
+        if url.path == "/open":
+            # A web page the headset asked for opens in this PC's browser, on that display: the PC does the work.
+            mon = self._monitor(q)
+            target = headset.safe_web_url((q.get("url") or [""])[0])
+            if mon is None or target is None:
+                return self._deny(400, "need a display and an http(s) address")
+            return self._json({"message": headset.open_on_display(target, mon, capture_windows)})
         if url.path == "/display/modes":
             return self._display_modes(q)
         if url.path == "/display/set":
@@ -315,72 +399,96 @@ class Handler(BaseHTTPRequestHandler):
                 mon = monitors[index]
                 tw, th = video.even_size(*common.fit_size(mon["width"], mon["height"], w, h))
                 try:
-                    enc = video.H264Encoder(tw, th, fps, kbps)
+                    order = [n for n in video.ENCODER_ORDER if n not in _STALLED_ENCODERS] or ["libx264"]
+                    enc = video.H264Encoder(tw, th, fps, kbps, order=order)
                 except Exception as e:
                     return self._deny(503, f"no H.264 encoder: {e}")
-                self.send_response(200)
-                self.send_header("Content-Type", "application/x-deskvr-video")
-                self.send_header("Cache-Control", "no-cache, no-store")
-                self.send_header("Connection", "close")
-                self.end_headers()
-                self.wfile.write(video.stream_header(enc.width, enc.height))
-                print(f"Video: display {index} -> {self.client_address[0]} {enc.width}x{enc.height}@{fps} "
-                      f"with {enc.info.name} ({'hardware' if enc.info.hardware else 'software'})")
-                cap, why = capture.open_capture(sct, mon, prefer_dxgi=self.cfg.capture != "gdi")
-                if why:
-                    print(f"  display {index}: {why}; using GDI capture")
-                frame_time = 1.0 / fps
-                n, cap_ms, enc_ms, sent, skipped = 0, 0.0, 0.0, 0, 0
-                t_report = time.perf_counter()
-                last_frame, last_sent, last_captured_us = None, 0.0, 0
+                _keep_awake(True)
                 try:
-                    while True:
-                        t0 = time.perf_counter()
-                        captured_us = video.now_us()  # stamped at capture: the headset measures glass-to-glass from it
-                        bgra = cap.grab()
-                        t1 = time.perf_counter()
-                        if bgra is None:
-                            # DXGI: nothing changed on this display. Send nothing, except a repeat
-                            # once a second so the headset knows the link is alive.
-                            if last_frame is None or t1 - last_sent < 1.0:
-                                skipped += 1
-                                bgra = None
-                            else:
-                                bgra = last_frame
-                                captured_us = last_captured_us
-                        if bgra is not None:
-                            last_frame, last_captured_us = bgra, captured_us
-                            packets = enc.encode(bgra)
-                            t2 = time.perf_counter()
-                            pts = captured_us
-                            for flags, data in packets:
-                                self.wfile.write(video.frame_bytes(data, flags, pts))
-                                sent += len(data) + 16
-                            self.wfile.flush()
-                            last_sent = t2
-                            n += 1
-                            cap_ms += (t1 - t0) * 1000
-                            enc_ms += (t2 - t1) * 1000
-                        t2 = time.perf_counter()
-                        if t2 - t_report >= 2.0:
-                            secs = t2 - t_report
-                            Stats.update(key, display=index, encoder=enc.info.name, capture=cap.name,
-                                         width=enc.width, height=enc.height, fps=round(n / secs, 1),
-                                         unchanged_frames_skipped=skipped,
-                                         capture_ms=round(cap_ms / max(n, 1), 1),
-                                         encode_ms=round(enc_ms / max(n, 1), 1),
-                                         mbit_s=round(sent * 8 / secs / 1e6, 2))
-                            n, cap_ms, enc_ms, sent, skipped, t_report = 0, 0.0, 0.0, 0, 0, t2
-                        dt = time.perf_counter() - t0
-                        if dt < frame_time:
-                            time.sleep(frame_time - dt)
+                    self._send_video(enc, sct, mon, index, fps, key)
+                except EncoderStalled as e:
+                    # After the laptop slept (Modern Standby) the Quick Sync session can come back dead: no
+                    # error, just no output, so every viewer timed out and retried for ever (10 Dec log: 255
+                    # reconnects). Use the next encoder for the rest of this run.
+                    _STALLED_ENCODERS.add(enc.info.name)
+                    print(f"Video: {e}; {enc.info.name} disabled until DeskVR-PC restarts")
                 finally:
-                    cap.close()
+                    _keep_awake(False)
                     enc.close()
-        except (ConnectionResetError, BrokenPipeError, ConnectionAbortedError):
+        except DISCONNECTED:
             print(f"Video viewer {self.client_address[0]} disconnected (display {index})")
         finally:
             Stats.remove(key)
+
+    def _send_video(self, enc, sct, mon, index, fps, key):
+        """Sends one display as H.264 until the headset goes away (the caller frees the encoder)."""
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-deskvr-video")
+        self.send_header("Cache-Control", "no-cache, no-store")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(video.stream_header(enc.width, enc.height))
+        print(f"Video: display {index} -> {self.client_address[0]} {enc.width}x{enc.height}@{fps} "
+              f"with {enc.info.name} ({'hardware' if enc.info.hardware else 'software'})")
+        cap, why = capture.open_capture(sct, mon, prefer_dxgi=self.cfg.capture != "gdi")
+        if why:
+            print(f"  display {index}: {why}; using GDI capture")
+        frame_time = 1.0 / fps
+        pointer = cursor.PointerOverlay(mon, enabled=self.cfg.draw_pointer)
+        n, cap_ms, enc_ms, sent, skipped = 0, 0.0, 0.0, 0, 0
+        t_report = time.perf_counter()
+        last_frame, last_sent, last_captured_us = None, 0.0, 0
+        silent = 0
+        try:
+            while True:
+                t0 = time.perf_counter()
+                captured_us = video.now_us()  # stamped at capture: the headset measures glass-to-glass from it
+                bgra = cap.grab()
+                moved = pointer.poll()
+                t1 = time.perf_counter()
+                if bgra is None and moved and last_frame is not None:
+                    # Only the mouse pointer moved (Windows draws it outside the captured image).
+                    bgra = last_frame
+                elif bgra is None:
+                    # DXGI: nothing changed on this display. Send nothing, except a repeat
+                    # once a second so the headset knows the link is alive.
+                    if last_frame is None or t1 - last_sent < 1.0:
+                        skipped += 1
+                        bgra = None
+                    else:
+                        bgra = last_frame
+                        captured_us = last_captured_us
+                if bgra is not None:
+                    last_frame, last_captured_us = bgra, captured_us
+                    packets = enc.encode(pointer.apply(bgra))
+                    silent = 0 if packets else silent + 1
+                    if silent >= STALL_FRAMES and enc.info.name != "libx264":
+                        raise EncoderStalled(f"{enc.info.name} returned nothing for {silent} frames")
+                    t2 = time.perf_counter()
+                    pts = captured_us
+                    for flags, data in packets:
+                        self.wfile.write(video.frame_bytes(data, flags, pts))
+                        sent += len(data) + 16
+                    self.wfile.flush()
+                    last_sent = t2
+                    n += 1
+                    cap_ms += (t1 - t0) * 1000
+                    enc_ms += (t2 - t1) * 1000
+                t2 = time.perf_counter()
+                if t2 - t_report >= 2.0:
+                    secs = t2 - t_report
+                    Stats.update(key, display=index, encoder=enc.info.name, capture=cap.name,
+                                 width=enc.width, height=enc.height, fps=round(n / secs, 1),
+                                 unchanged_frames_skipped=skipped,
+                                 capture_ms=round(cap_ms / max(n, 1), 1),
+                                 encode_ms=round(enc_ms / max(n, 1), 1),
+                                 mbit_s=round(sent * 8 / secs / 1e6, 2))
+                    n, cap_ms, enc_ms, sent, skipped, t_report = 0, 0.0, 0.0, 0, 0, t2
+                dt = time.perf_counter() - t0
+                if dt < frame_time:
+                    time.sleep(frame_time - dt)
+        finally:
+            cap.close()
 
     def _stream(self, q):
         import mss
@@ -411,10 +519,13 @@ class Handler(BaseHTTPRequestHandler):
                 if index < 1 or index >= len(monitors):
                     index = 1
                 mon = monitors[index]
+                pointer = cursor.PointerOverlay(mon, enabled=self.cfg.draw_pointer)
                 while True:
                     t0 = time.perf_counter()
                     shot = sct.grab(mon)
-                    img = Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
+                    pointer.poll()
+                    frame = pointer.apply(np.frombuffer(shot.bgra, dtype=np.uint8).reshape(shot.height, shot.width, 4))
+                    img = Image.frombytes("RGB", shot.size, frame.tobytes(), "raw", "BGRX")
                     tw, th = common.fit_size(img.width, img.height, w, h)
                     if (tw, th) != img.size:
                         img = img.resize((tw, th), Image.LANCZOS)
@@ -425,7 +536,7 @@ class Handler(BaseHTTPRequestHandler):
                     dt = time.perf_counter() - t0
                     if dt < frame_time:
                         time.sleep(frame_time - dt)
-        except (ConnectionResetError, BrokenPipeError, ConnectionAbortedError):
+        except DISCONNECTED:
             print(f"Viewer {self.client_address[0]} disconnected")
 
 
@@ -463,7 +574,7 @@ class Handler(BaseHTTPRequestHandler):
                 dt = time.perf_counter() - t0
                 if dt < frame_time:
                     time.sleep(frame_time - dt)
-        except (ConnectionResetError, BrokenPipeError, ConnectionAbortedError):
+        except DISCONNECTED:
             pass
 
     # ------------------------------------------------------------ "Get the phone app" page
@@ -506,6 +617,20 @@ class DeskVrHTTPServer(ThreadingHTTPServer):
 
     daemon_threads = True
     ssl_context: ssl.SSLContext | None = None
+    # On Windows SO_REUSEADDR lets a second program bind a port that is already in use, and then
+    # either one may get the headset's connections. Claim the port exclusively there instead.
+    allow_reuse_address = os.name != "nt"
+
+    def server_bind(self):
+        exclusive_bind(self.socket)
+        super().server_bind()
+
+    def handle_error(self, request, client_address):
+        # A headset that goes away mid-answer (cable pulled, app closed) is normal: no traceback for it.
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (ConnectionError, ssl.SSLError, socket.timeout, BrokenPipeError)):
+            return
+        super().handle_error(request, client_address)
 
     def finish_request(self, request, client_address):  # runs in the connection's own thread
         conn = request
@@ -536,9 +661,60 @@ class DeskVrHTTPServer(ThreadingHTTPServer):
 
 # ---------------------------------------------------------------- optional control
 
-def run_control_server(cfg: common.Config, host, ssl_context: ssl.SSLContext | None = None) -> None:
-    """Mouse/keyboard from VR. Only started when allow_control is true in config.json."""
+def run_ws_server(cfg: common.Config, host, ssl_context: ssl.SSLContext | None = None,
+                  hand_service: hands.HandService | None = None) -> None:
+    """WebSocket server on control_port, always running:
+    /hands   hand tracking on this PC (pictures in, hand points out),
+    /control mouse/keyboard from VR, refused unless allow_control is true in config.json."""
     import websockets
+
+    # Made on the first /control connection after "Allow mouse and keyboard control" is ticked, so the
+    # tick works straight away (it used to need a restart, and until then every pinch was refused).
+    control = {"handler": None}
+
+    async def handler(ws):
+        try:
+            path = ws.request.path  # websockets >= 13
+            addr = ws.remote_address[0]
+        except AttributeError:
+            path, addr = getattr(ws, "path", ""), ws.remote_address[0]
+        url = urlparse(path)
+        q = parse_qs(url.query)
+        if not common.is_private_client(addr) or not common.token_ok(cfg.token, (q.get("token") or [None])[0]):
+            await ws.close(code=4001, reason="unauthorized")
+            return
+        if url.path == "/hands":
+            if hand_service is None:
+                await ws.close(code=4004, reason="hand tracking not on this PC")
+                return
+            print(f"Hand tracking for {addr}: started")
+            try:
+                await hands.serve_connection(ws, hand_service)
+            finally:
+                print(f"Hand tracking for {addr}: stopped")
+            return
+        if not cfg.allow_control:
+            await ws.close(code=4003, reason="mouse and keyboard control is off on this PC")
+            return
+        if control["handler"] is None:
+            control["handler"] = make_control_handler(cfg)
+        await control["handler"](ws, addr)
+
+    async def main():
+        try:
+            from websockets.asyncio.server import serve
+        except ImportError:  # older websockets
+            serve = websockets.serve
+        hosts = host if isinstance(host, list) else [host]
+        # Hand pictures are small (about 15 KB); 1 MB leaves room without letting anyone flood memory.
+        async with serve(handler, hosts, cfg.control_port, ssl=ssl_context, max_size=1 << 20):
+            await asyncio.Future()
+
+    asyncio.run(main())
+
+
+def make_control_handler(cfg: common.Config):
+    """Mouse/keyboard from VR (only when allow_control is true in config.json)."""
     from pynput.keyboard import Controller as Keyboard, Key
     from pynput.mouse import Button, Controller as Mouse
 
@@ -554,17 +730,24 @@ def run_control_server(cfg: common.Config, host, ssl_context: ssl.SSLContext | N
             state["monitors"], state["at"] = list_monitors(), time.monotonic()
         return state["monitors"]
 
-    async def handler(ws):
-        try:
-            path = ws.request.path  # websockets >= 13
-            addr = ws.remote_address[0]
-        except AttributeError:
-            path, addr = getattr(ws, "path", ""), ws.remote_address[0]
-        q = parse_qs(urlparse(path).query)
-        if not common.is_private_client(addr) or not common.token_ok(cfg.token, (q.get("token") or [None])[0]):
-            await ws.close(code=4001, reason="unauthorized")
-            return
+    async def handler(ws, addr):
         print(f"Control connected from {addr}")
+        held_buttons = set()
+        try:
+            await serve_messages(ws, held_buttons)
+        except Exception as e:  # link dropped mid-message (cable pulled, app closed)
+            if "ConnectionClosed" not in type(e).__name__:
+                raise
+        finally:
+            # A link that drops while a pinch is held must not leave the PC's mouse button stuck down.
+            for b in list(held_buttons):
+                try:
+                    mouse.release(b)
+                except Exception:
+                    pass
+            print(f"Control from {addr} ended")
+
+    async def serve_messages(ws, held_buttons):
         async for raw in ws:
             try:
                 msg = json.loads(raw)
@@ -577,7 +760,9 @@ def run_control_server(cfg: common.Config, host, ssl_context: ssl.SSLContext | N
                         # Aimed at a window that is gone or not shared: never click elsewhere, but do
                         # let go of a held button so a drag can't leave it stuck down.
                         if t == "up":
-                            mouse.release(buttons.get(str(msg.get("button", "left")), Button.left))
+                            b = buttons.get(str(msg.get("button", "left")), Button.left)
+                            mouse.release(b)
+                            held_buttons.discard(b)
                         continue
                     if rect:  # input for a shared app window: map onto that window, wherever it is now
                         mon = {"left": rect[0], "top": rect[1], "width": rect[2], "height": rect[3]}
@@ -592,8 +777,10 @@ def run_control_server(cfg: common.Config, host, ssl_context: ssl.SSLContext | N
                     button = buttons.get(str(msg.get("button", "left")), Button.left)
                     if t == "down":
                         mouse.press(button)
+                        held_buttons.add(button)
                     elif t == "up":
                         mouse.release(button)
+                        held_buttons.discard(button)
                 elif t == "focus":
                     # Headset focus moved to this display: bring its top window forward so a keyboard
                     # plugged into the PC (or the headset's) types there.
@@ -608,6 +795,13 @@ def run_control_server(cfg: common.Config, host, ssl_context: ssl.SSLContext | N
                 elif t == "scroll":
                     dx = max(-20, min(20, int(msg.get("dx", 0))))
                     dy = max(-20, min(20, int(msg.get("dy", 0))))
+                    # Scroll what the hand points at (Windows scrolls the window under the pointer). Before,
+                    # it scrolled wherever the pointer was last left, often another window or display.
+                    if "x" in msg and "y" in msg and not held_buttons and not msg.get("window"):
+                        mons = monitors()
+                        idx = int(msg.get("monitor", 1))
+                        smon = mons[idx - 1] if 1 <= idx <= len(mons) else mons[0]
+                        mouse.position = common.normalized_to_absolute(smon, msg["x"], msg["y"])
                     mouse.scroll(dx, dy)
                 elif t == "key":
                     name = str(msg.get("key", "")).lower()
@@ -626,16 +820,7 @@ def run_control_server(cfg: common.Config, host, ssl_context: ssl.SSLContext | N
             except Exception as e:  # never crash on bad input
                 print("control message ignored:", e)
 
-    async def main():
-        try:
-            from websockets.asyncio.server import serve
-        except ImportError:  # older websockets
-            serve = websockets.serve
-        hosts = host if isinstance(host, list) else [host]
-        async with serve(handler, hosts, cfg.control_port, ssl=ssl_context):
-            await asyncio.Future()
-
-    asyncio.run(main())
+    return handler
 
 
 def private_ipv4_addresses() -> list[str]:
@@ -650,6 +835,45 @@ def private_ipv4_addresses() -> list[str]:
     except OSError:
         pass
     return found
+
+
+def exclusive_bind(sock: socket.socket) -> None:
+    """Windows only: refuse to share the port with another program (see DeskVrHTTPServer)."""
+    flag = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+    if os.name == "nt" and flag is not None:
+        try:
+            sock.setsockopt(socket.SOL_SOCKET, flag, 1)
+        except OSError:
+            pass
+
+
+def port_free(host: str, port: int) -> bool:
+    """True if nothing else is listening on host:port (checked with an exclusive bind)."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        exclusive_bind(s)
+        s.bind((host, port))
+        return True
+    except OSError:
+        return False
+    finally:
+        s.close()
+
+
+def choose_ports(cfg: common.Config, hosts: list[str], free=port_free, tries: int = 10) -> tuple[int, int] | None:
+    """The (port, control_port) to use. Keeps the configured pair when it is free on 127.0.0.1 (the USB
+    cable) and on every other address; otherwise steps up by 10 (8765/8766, 8775/8776, ...), because
+    another program on the PC may already own 8765. The headset learns the port from the QR code and
+    the control port from /info, so a moved pair still works after scanning."""
+    gap = cfg.control_port - cfg.port
+    if gap == 0:
+        gap = 1
+    for i in range(tries):
+        port = cfg.port + 10 * i
+        ctl = port + gap
+        if 0 < port < 65536 and 0 < ctl < 65536 and all(free(h, port) and free(h, ctl) for h in hosts):
+            return port, ctl
+    return None
 
 
 def bind_hosts(cfg: common.Config) -> list[str]:
@@ -699,6 +923,8 @@ class Services:
         self.hosts = bind_hosts(cfg)
         self.stop_event = threading.Event()
         self.servers: list[ThreadingHTTPServer] = []
+        self.usb: usb.UsbLink | None = None
+        self.hand_service: hands.HandService | None = None
         self.error: str | None = None
         Handler.cfg = cfg
         Handler.pair = pairing.Pairing()
@@ -735,11 +961,21 @@ class Services:
 
     def start(self) -> bool:
         cfg = self.cfg
-        threading.Thread(target=run_discovery, args=(cfg, self.stop_event), daemon=True).start()
-        usb.UsbLink([cfg.port, cfg.control_port]).start()
+        ports = choose_ports(cfg, self.hosts)
+        if ports is None:
+            self.error = (f"Port {cfg.port} (and the next ones DeskVR tries) is busy. Is DeskVR already "
+                          "running, or is another program using it?")
+            return False
+        if ports != (cfg.port, cfg.control_port):
+            print(f"Port {cfg.port} or {cfg.control_port} is used by another program on this PC; "
+                  f"DeskVR uses {ports[0]} and {ports[1]} instead. Scan the new QR code on the headset.")
+            cfg.port, cfg.control_port = ports
+            try:
+                self.save()
+            except OSError:
+                pass
         ctx = Handler.identity.server_context() if Handler.identity else None
-        if cfg.allow_control:
-            threading.Thread(target=run_control_server, args=(cfg, self.hosts, ctx), daemon=True).start()
+        # Claim the web port first: if that fails, nothing else (USB link, hand service) is left running.
         for h in self.hosts:
             try:
                 srv = DeskVrHTTPServer((h, cfg.port), Handler)
@@ -747,15 +983,33 @@ class Services:
                 self.servers.append(srv)
             except OSError as e:
                 print(f"Could not listen on {h}:{cfg.port}: {e}")
+                if h == "127.0.0.1":
+                    # Without loopback the USB cable would reach whatever else owns this port.
+                    self.error = f"Port {cfg.port} on 127.0.0.1 is busy, so the USB cable can't reach DeskVR."
+                    for srv in self.servers:
+                        srv.server_close()
+                    self.servers = []
+                    return False
         if not self.servers:
             self.error = f"Port {cfg.port} is busy. Is DeskVR already running?"
             return False
+        threading.Thread(target=run_discovery, args=(cfg, self.stop_event), daemon=True).start()
+        self.usb = usb.UsbLink([cfg.port, cfg.control_port])
+        self.usb.start()
+        self.hand_service = hands.HandService(APP_DIR, enabled=cfg.hands_on_pc)
+        # Check (and fetch the model) early, so the first headset doesn't wait for it.
+        threading.Thread(target=self.hand_service.available, daemon=True).start()
+        threading.Thread(target=run_ws_server, args=(cfg, self.hosts, ctx, self.hand_service), daemon=True).start()
+        if cfg.headset_shortcuts:
+            headset.ShortcutListener(EVENTS).start()
         for srv in self.servers:
             threading.Thread(target=srv.serve_forever, daemon=True).start()
         return True
 
     def stop(self) -> None:
         self.stop_event.set()
+        if self.usb is not None:
+            self.usb.running = False
         for srv in self.servers:
             srv.shutdown()
             srv.server_close()
@@ -809,6 +1063,7 @@ def main(argv: list[str] | None = None) -> int:
     import argparse
     ap = argparse.ArgumentParser(description="DeskVR PC companion")
     ap.add_argument("--headless", action="store_true", help="console only, no window or tray icon")
+    ensure_std_streams()
     args = ap.parse_args(argv)
     enable_dpi_awareness()
     cfg = common.load_config(CONFIG_PATH)

@@ -36,7 +36,25 @@
 | USB cable (adb) | `127.0.0.1` on the phone, forwarded to the PC by `adb reverse` (the companion keeps it set up) | Needs USB debugging and adb on the PC. The cable carries data; the S23 cannot take video **in** over USB-C |
 | USB cable (tethering) | The PC's address on the phone's USB-tethering network, found by *Find my PC* (the phone broadcasts on every interface) | No developer mode or adb. Windows has the RNDIS/NCM driver built in. Windows may also route its internet through the phone while it is on (see DECISIONS 59). Not tried with a real phone |
 
-Bluetooth is not used for video (too slow). Samsung DeX is not part of the design.
+Bluetooth is not used for video (too slow). Samsung DeX is not part of the design (DECISIONS 80).
+
+### Comparing the connections
+
+From specifications and design, **not measured** on the S23 and your PC yet (that is the first hardware test).
+
+| | USB cable, `adb reverse` | USB cable, tethering | Wi-Fi (5 GHz, same router) | Bluetooth |
+|---|---|---|---|---|
+| Latency added | ~1 ms; most predictable | ~1 ms | 2-10 ms, with spikes when the air is busy | 20-100 ms |
+| Bandwidth | S23 port is USB 3.2 Gen 1; adb's forwarding, not the cable, is the limit (well above 3 x 15 Mbit/s) | hundreds of Mbit/s | 100-600 Mbit/s real, shared with everything on the router | ~2 Mbit/s: can't carry video |
+| Stability | best: no interference | best | depends on the room, distance and neighbours | n/a for video |
+| Image quality | same H.264 settings on every link; a wired link can use a higher bitrate without stalls | same | may need a lower bitrate when the signal drops | n/a |
+| Setup | USB debugging on the phone + adb on the PC (DeskVR fetches adb) | turn on USB tethering; no developer mode | type nothing: *Find my PC* | n/a |
+| Battery | phone charges from the PC while connected | charges | radio costs battery | low |
+| Compatibility | any Windows PC with a USB port | Windows' built-in RNDIS/NCM driver | any PC on the same network | used only by keyboards and mice |
+| Reliability | cable can be pulled; DeskVR falls back to Wi-Fi | same; Windows may route its own internet through the phone | router or band changes break it; DeskVR reconnects | n/a |
+
+**Choice:** the USB-C cable is the default (DECISIONS 73), Wi-Fi is the wireless alternative. The cable
+carries data only: the S23's USB-C port can output video but not take it in.
 
 ## Why three screens are three desktops
 

@@ -32,6 +32,12 @@ class MssCapture:
 # reference-counted here and released only when the last viewer leaves.
 _shared: dict = {}
 _shared_lock = threading.Lock()
+# Every dxcam call goes through this one lock. Cameras on the same graphics adapter share one D3D11
+# device and its immediate context, which is not thread-safe: on Dylan's laptop (Intel graphics) four
+# displays opened at once crashed DeskVR-PC with heap corruption (0xc0000374) and left the GPU in
+# DXGI_ERROR_DEVICE_REMOVED. Grabs are cheap (the GPU copies only changed displays), so serialising
+# them costs little.
+_dxgi_lock = threading.RLock()
 
 
 class DxgiCapture:
@@ -40,6 +46,10 @@ class DxgiCapture:
     def __init__(self, monitor: dict):
         import dxcam
 
+        with _dxgi_lock:
+            self._open(dxcam, monitor)
+
+    def _open(self, dxcam, monitor: dict):
         factory = dxcam.__dict__["__factory"]
         found = None
         for d, outputs in enumerate(factory.outputs):
@@ -58,7 +68,7 @@ class DxgiCapture:
                                    processor_backend="numpy")
                 entry = _shared[found] = {"cam": cam, "users": 0, "lock": threading.Lock()}
             entry["users"] += 1
-        self.cam, self._lock = entry["cam"], entry["lock"]
+        self.cam, self._lock = entry["cam"], _dxgi_lock
         self.last = None
         # The first grab can return None until the display changes; force a frame.
         for _ in range(20):
@@ -70,6 +80,7 @@ class DxgiCapture:
         if self.last is None:
             self.close()
             raise RuntimeError("DXGI returned no frame")
+        self.failed = False
         self._first = True
 
     def grab(self):
@@ -86,7 +97,7 @@ class DxgiCapture:
         return frame
 
     def close(self):
-        with _shared_lock:
+        with _dxgi_lock, _shared_lock:
             entry = _shared.get(self.key)
             if entry is None:
                 return
@@ -94,17 +105,46 @@ class DxgiCapture:
             if entry["users"] > 0:
                 return
             del _shared[self.key]
+            try:
+                entry["cam"].release()
+            except Exception:
+                pass
+
+
+class FallbackCapture:
+    """DXGI with a safety net: if a grab fails mid-stream (graphics driver reset, display mode change,
+    DXGI_ERROR_DEVICE_REMOVED), the stream carries on with GDI instead of ending."""
+
+    def __init__(self, primary, fallback_factory, log=print):
+        self.cur, self._fallback_factory, self.log = primary, fallback_factory, log
+
+    @property
+    def name(self):
+        return self.cur.name
+
+    def grab(self):
         try:
-            entry["cam"].release()
-        except Exception:
-            pass
+            return self.cur.grab()
+        except Exception as e:
+            if self.cur.name == "gdi":
+                raise
+            self.log(f"  DXGI capture failed ({str(e)[:80]}); switching this display to GDI capture")
+            try:
+                self.cur.close()
+            except Exception:
+                pass
+            self.cur = self._fallback_factory()
+            return self.cur.grab()
+
+    def close(self):
+        self.cur.close()
 
 
 def open_capture(sct, monitor: dict, prefer_dxgi: bool = True):
     """Best capture for this display. Returns (capture, reason the faster one wasn't used or '')."""
     if prefer_dxgi and sys.platform == "win32":
         try:
-            return DxgiCapture(monitor), ""
+            return FallbackCapture(DxgiCapture(monitor), lambda: MssCapture(sct, monitor)), ""
         except Exception as e:  # dxcam missing, no GPU path, display not found
             return MssCapture(sct, monitor), f"DXGI unavailable ({str(e)[:80]})"
     return MssCapture(sct, monitor), ""

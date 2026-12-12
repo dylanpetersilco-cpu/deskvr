@@ -4,8 +4,10 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Rect
 import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CameraMetadata
 import android.util.Log
+import android.util.Range
 import android.util.Size
 import android.util.SizeF
 import androidx.camera.camera2.interop.Camera2CameraInfo
@@ -119,6 +121,14 @@ class CameraController(
             Camera2Interop.Extender(previewBuilder).setPhysicalCameraId(physicalId)
             Camera2Interop.Extender(analysisBuilder).setPhysicalCameraId(physicalId)
         }
+        // Hand tracking: in a dim room auto-exposure drops to ~15 fps with long, blurry exposures, which
+        // halves the tracking rate and smears fast fingers. Hold 30 fps when the camera offers it.
+        val fixedFps = steadyFpsRange(chosen)
+        for (b in listOf(Camera2Interop.Extender(previewBuilder), Camera2Interop.Extender(analysisBuilder))) {
+            if (fixedFps != null) b.setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fixedFps)
+            // Digital stabilisation shifts and crops the picture, so hands would no longer line up with where they are.
+            b.setCaptureRequestOption(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
+        }
         val preview = previewBuilder.build().also { it.setSurfaceProvider(surfaceProvider) }
         val analysis = analysisBuilder.build().also { it.setAnalyzer(analysisExecutor, analyzer) }
         val cam = p.bindToLifecycle(lifecycleOwner, selector, preview, analysis)
@@ -134,6 +144,14 @@ class CameraController(
     fun stop() {
         provider?.unbindAll()
         camera = null
+    }
+
+    /** A fixed 30 fps range ([30, 30]) if the camera lists one, else the 30-capped range with the highest floor. */
+    private fun steadyFpsRange(info: CameraInfo): Range<Int>? {
+        val ranges = Camera2CameraInfo.from(info).getCameraCharacteristic(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+            ?: return null
+        return ranges.firstOrNull { it.lower == 30 && it.upper == 30 }
+            ?: ranges.filter { it.upper == 30 && it.lower >= 20 }.maxByOrNull { it.lower }
     }
 
     private fun focalLength(info: CameraInfo): Float? =

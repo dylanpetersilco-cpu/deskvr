@@ -110,6 +110,47 @@ def focus(hwnd: int) -> bool:
     return bool(user32.SetForegroundWindow(hwnd))
 
 
+def foreground_window() -> int | None:
+    if not IS_WINDOWS:
+        return None
+    h = ctypes.windll.user32.GetForegroundWindow()
+    return int(h) if h else None
+
+
+def window_exe(hwnd: int) -> str:
+    """Lower-case program file name of a window's process ("chrome.exe"), or "" if unknown."""
+    if not IS_WINDOWS:
+        return ""
+    from ctypes import wintypes
+    pid = wintypes.DWORD()
+    ctypes.windll.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    h = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid.value)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return ""
+    try:
+        buf = ctypes.create_unicode_buffer(1024)
+        size = wintypes.DWORD(len(buf))
+        if ctypes.windll.kernel32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
+            return buf.value.replace("/", "\\").rsplit("\\", 1)[-1].lower()
+        return ""
+    finally:
+        ctypes.windll.kernel32.CloseHandle(h)
+
+
+def move_to_display(hwnd: int, mon: dict) -> bool:
+    """Moves a window onto display `mon` and maximises it there (used to open a web page on a headset screen)."""
+    if not IS_WINDOWS:
+        return False
+    user32 = ctypes.windll.user32
+    if not user32.IsWindow(hwnd):
+        return False
+    user32.ShowWindow(hwnd, 9)  # SW_RESTORE: a maximised window can't be moved to another display
+    ok = user32.SetWindowPos(hwnd, 0, int(mon["left"]) + 40, int(mon["top"]) + 40,
+                             max(400, int(mon["width"]) - 80), max(300, int(mon["height"]) - 80), 0x0004 | 0x0040)
+    user32.ShowWindow(hwnd, 3)  # SW_MAXIMIZE on its new display
+    return bool(ok)
+
+
 def top_window_at(x: int, y: int) -> int | None:
     """The top-level app window you'd see at desktop point (x, y), or None for the desktop/taskbar."""
     if not IS_WINDOWS:

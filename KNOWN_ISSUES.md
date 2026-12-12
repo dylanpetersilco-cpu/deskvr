@@ -26,7 +26,17 @@ Windows VMs (no GPU); the phone app compiles, passes lint and unit tests.
 - Minimised windows are not listed and can't be shown.
 - The phone's hardware decoder limits how many sharp screens play at once. The performance manager
   lowers size and frame rate as screens are added; 8-10 screens will not all be sharp at 30 fps.
-- 3DoF only (head rotation). No positional tracking.
+- Rotation only (3DoF) by default. Position tracking (6DoF) is an option that uses ARCore: it needs texture in
+  view (a blank wall stops it), always uses the main camera, costs more battery and heat, and may ask to
+  install Google Play Services for AR the first time. When ARCore loses tracking the view holds still.
+- Passthrough is one flat camera picture shown to both eyes: it is not depth-correct, and it is not equal to a
+  headset with stereo passthrough cameras.
+- Hand tracking on the PC adds the cable's round trip (a few ms) and the laptop's model time (about 25 ms on
+  a CI machine's CPU) to each result. The phone predicts hands forward to hide it; if it feels late, set
+  Settings > Hands > "Hand tracking runs on" to Phone.
+- The mouse pointer drawn into PC screens is always a plain arrow (not the text cursor or resize arrows).
+- Ctrl+Alt+Shift shortcuts also reach the Windows app that has focus (Windows has no way to hide a key
+  from apps without a driver); Ctrl+Alt+Shift+Enter could, in rare apps, do something there too.
 - USB-C carries data, not video: `adb reverse` (needs USB debugging and adb on the PC) or USB tethering
   (no developer mode; Windows may then use the phone's mobile data for its own internet).
 - Changing the number of virtual monitors from the headset needs you to lift the headset for Windows'
@@ -36,6 +46,17 @@ Windows VMs (no GPU); the phone app compiles, passes lint and unit tests.
 
 ## Not yet verified (test these first)
 
+Pass 4 (ghost hands, hand tracking on the PC, cable first, keyboard-and-mouse mode) is built and tested in
+CI only. On your laptop and S23, check in this order:
+- The USB cable: Get USB tools, then the DeskVR window says "Phone connected by cable", then pairing works.
+- Ghost hands line up with your real hands and look white and see-through (Settings > Hands > Ghost fill).
+- The performance overlay's hands line says "PC" (tracking on the laptop) and the rate stays near 30/s.
+  Pull the cable: it should switch to the phone ("GPU" or "CPU") within a few seconds.
+- Keyboard-and-mouse mode: the mouse pointer shows on the screens; looking at a screen moves it there;
+  Ctrl+Alt+Shift + arrows move the screen you look at.
+- Corner resize: no jump when the fist closes; sideways-only moves shrink and grow.
+- Browser / YouTube from the menu open on a PC screen.
+
 - Hand gestures in the headset (HAND_REPORT.md, "What to test first").
 - Real-hand cut-out quality and its cost on the S23's GPU.
 - Wi-Fi bandwidth with 3+ H.264 screens on a home router.
@@ -44,3 +65,5 @@ Windows VMs (no GPU); the phone app compiles, passes lint and unit tests.
 - USB tethering and `adb reverse` with a real cable: neither has been tried.
 - Capture-to-decoded latency per screen (shown in the headset's performance overlay).
 - Changing a virtual display's resolution or turning it to portrait from the headset.
+- Position tracking (Settings > Passthrough): lean left and right, the screens should stay put; cover the
+  camera, the view should hold still and carry on without a jump.

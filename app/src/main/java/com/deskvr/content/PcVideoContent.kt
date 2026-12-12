@@ -99,8 +99,12 @@ class PcVideoContent(
                 val res = requested
                 try { api.ensureClockSynced() } catch (_: Exception) {}
                 val url = api.videoUrl(monitor, res.width, res.height, fps, kbps)
-                statusText = "Connecting to PC…"
-                val call = api.client.newBuilder().readTimeout(java.time.Duration.ofSeconds(8)).build()
+                // A planned reconnect (new resolution) keeps showing the last picture instead of a blank
+                // "Connecting" card: on Dylan's S23 that card flashed black every few seconds.
+                if (!hasFrame) statusText = "Connecting to PC…"
+                // 20 s: a busy laptop took 5-18 s to send the first byte of a stream (11 Dec), and with 8 s every
+                // stream timed out and retried, adding more load. A live stream sends at least once a second.
+                val call = api.client.newBuilder().readTimeout(java.time.Duration.ofSeconds(20)).build()
                     .newCall(Request.Builder().url(url).build())
                 call.execute().use { r ->
                     currentResponse = r
@@ -113,6 +117,7 @@ class PcVideoContent(
                     val input = r.body.byteStream()
                     val chunk = ByteArray(128 * 1024)
                     var configured = false
+                    var needKeyframe = false
                     val info = MediaCodec.BufferInfo()
                     var frames = 0; var bytes = 0L; var decodeNs = 0L; var tReport = System.nanoTime()
                     while (running && !restartRequested && !paused) {
@@ -123,6 +128,9 @@ class PcVideoContent(
                             if (hdr.codec != VideoStream.CODEC_H264) throw IllegalStateException("Unknown codec ${hdr.codec}")
                             if (!configured) {
                                 // Wait for a keyframe carrying SPS/PPS, then start the hardware decoder.
+                                // Only start on a real keyframe: some encoders repeat SPS/PPS before P-frames, and
+                                // starting there shows black, speckled blocks until the next keyframe.
+                                if (!f.isKeyframe) continue
                                 val ps = AnnexB.parameterSets(f.data) ?: continue
                                 codec = startDecoder(hdr.width, hdr.height, ps.first, ps.second)
                                 configured = true
@@ -130,8 +138,11 @@ class PcVideoContent(
                                 backoffMs = 1000L
                             }
                             val c = codec ?: continue
+                            // After a dropped frame every frame up to the next keyframe would decode as
+                            // smeared blocks: hold the last good picture until a keyframe instead.
+                            if (needKeyframe && !f.isKeyframe) continue
                             val t0 = System.nanoTime()
-                            queue(c, f.data, f.ptsMicros, f.isKeyframe)
+                            needKeyframe = !queue(c, f.data, f.ptsMicros, f.isKeyframe)
                             drain(c, info)
                             decodeNs += System.nanoTime() - t0
                             frames++; bytes += f.data.size
@@ -151,6 +162,8 @@ class PcVideoContent(
                         }
                     }
                 }
+                // The PC ended the stream by itself (DeskVR closed, display removed): don't hammer it.
+                if (!restartRequested && running && !paused) sleep(500)
                 restartRequested = false
             } catch (e: Exception) {
                 if (!running) break
@@ -184,15 +197,17 @@ class PcVideoContent(
         return codec
     }
 
-    private fun queue(codec: MediaCodec, data: ByteArray, ptsUs: Long, key: Boolean) {
+    /** False when the frame could not be given to the decoder (then the next keyframe is awaited). */
+    private fun queue(codec: MediaCodec, data: ByteArray, ptsUs: Long, key: Boolean): Boolean {
         // Waits up to 50 ms for a free input buffer; a decoder that far behind is about to catch up.
         val idx = codec.dequeueInputBuffer(50_000)
-        if (idx < 0) { Log.w(TAG, "Decoder busy, frame dropped"); return }
-        val buf = codec.getInputBuffer(idx) ?: return
+        if (idx < 0) { Log.w(TAG, "Decoder busy, frame dropped; waiting for the next keyframe"); return false }
+        val buf = codec.getInputBuffer(idx) ?: return false
         buf.clear()
-        if (data.size > buf.capacity()) { codec.queueInputBuffer(idx, 0, 0, ptsUs, 0); return }
+        if (data.size > buf.capacity()) { codec.queueInputBuffer(idx, 0, 0, ptsUs, 0); return false }
         buf.put(data)
         codec.queueInputBuffer(idx, 0, data.size, ptsUs, if (key) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
+        return true
     }
 
     private fun drain(codec: MediaCodec, info: MediaCodec.BufferInfo) {
@@ -223,7 +238,8 @@ class PcVideoContent(
             pendingSize = null
             streamSize = Pair(w, h)
             st.setDefaultBufferSize(w, h)
-            copier?.ensure(w, h)
+            // The copy target is resized only when the first frame of the new size is copied (below):
+            // resizing it here showed an empty (black) texture until the new decoder's first frame.
         }
         // The decoder keeps running out of view (H.264 frames depend on each other); only the copy is skipped.
         if (!frameAvailable.getAndSet(false)) return
@@ -232,6 +248,7 @@ class PcVideoContent(
             if (!inView && hasFrame) return
             st.getTransformMatrix(texMatrix)
             if (streamSize.first > 0) {
+                copier?.ensure(streamSize.first, streamSize.second)
                 copier?.copy(oesTex, texMatrix)
                 hasFrame = true
             }
@@ -243,8 +260,36 @@ class PcVideoContent(
     override fun setResolution(resolution: ContentResolution) {
         if (resolution == requested) return
         requested = resolution
+        restart()
+    }
+
+    private fun restart() {
+        lastRestartMs = android.os.SystemClock.uptimeMillis()
         restartRequested = true
         try { currentResponse?.close() } catch (_: Exception) {}
+    }
+
+    /** Resolution the planner wants, and since when (it must hold before the stream is reopened). */
+    private var wantedRes: ContentResolution? = null
+    private var wantedSinceMs = 0L
+    @Volatile private var lastRestartMs = 0L
+
+    /**
+     * Every resolution change reopens the stream (new capture and encoder on the PC, a new keyframe).
+     * Held in a hand, the phone's view of a screen changes size constantly, and the stream was being
+     * reopened every couple of seconds: black flashes on the phone and wasted work on the PC. A new
+     * size must now be wanted for [RES_HOLD_MS], at most once every [RES_MIN_GAP_MS].
+     */
+    private fun requestResolution(res: ContentResolution) {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (res == requested) { wantedRes = null; return }
+        // Small changes (under 1.5x in height) are not worth a reopen: the phone scales the picture.
+        val ratio = res.height.toFloat() / requested.height.coerceAtLeast(1)
+        if (ratio in (1f / RES_MIN_RATIO)..RES_MIN_RATIO) { wantedRes = null; return }
+        if (res != wantedRes) { wantedRes = res; wantedSinceMs = now; return }
+        if (now - wantedSinceMs < RES_HOLD_MS || now - lastRestartMs < RES_MIN_GAP_MS) return
+        wantedRes = null
+        setResolution(res)
     }
 
     /**
@@ -259,7 +304,8 @@ class PcVideoContent(
             if (!wasPaused) { statusText = "Paused while out of view"; try { currentResponse?.close() } catch (_: Exception) {} }
             return
         }
-        setResolution(ContentResolution(plan.width, plan.height))
+        if (wasPaused) setResolution(ContentResolution(plan.width, plan.height))
+        else requestResolution(ContentResolution(plan.width, plan.height))
         if (wasPaused) { statusText = "Resuming…"; synchronized(wake) { wake.notifyAll() } }
     }
 
@@ -294,5 +340,12 @@ class PcVideoContent(
 
     private fun sleep(ms: Long) { try { Thread.sleep(ms) } catch (_: InterruptedException) {} }
 
-    companion object { private const val TAG = "DeskVR-H264" }
+    companion object {
+        private const val TAG = "DeskVR-H264"
+        // Measured on Dylan's S23 held in a hand: with 2.5 s / 8 s each display still reopened 8 times
+        // in 70 s. A new size must now be wanted for 6 s, at most every 30 s, and differ by 1.5x.
+        private const val RES_HOLD_MS = 6000L
+        private const val RES_MIN_GAP_MS = 30_000L
+        private const val RES_MIN_RATIO = 1.5f
+    }
 }

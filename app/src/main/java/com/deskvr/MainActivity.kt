@@ -73,13 +73,18 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        // CI only (debug builds): the emulator launch check opens the VR view without tapping the UI.
+        if (BuildConfig.DEBUG && savedInstanceState == null && intent?.getBooleanExtra(EXTRA_CI_ENTER_VR, false) == true) {
+            launchWithPermissions(VrActivity::class.java) { putExtra(VrActivity.EXTRA_CI_NO_HANDS, true) }
+        }
     }
 
     private fun hasPermission(p: String) = ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
 
     private fun launchWithPermissions(target: Class<*>, extras: Intent.() -> Unit = {}) {
         val intent = Intent(this, target).apply(extras)
-        val needed = listOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO).filterNot { hasPermission(it) }
+        val needed = listOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO).filterNot { hasPermission(it) } +
+            com.deskvr.net.LocalNetwork.needed(this)
         if (needed.isEmpty()) {
             startActivity(intent)
         } else {
@@ -88,5 +93,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    companion object { const val TAG = "DeskVR" }
+    companion object {
+        const val TAG = "DeskVR"
+        const val EXTRA_CI_ENTER_VR = "deskvr.ci_enter_vr"
+    }
 }

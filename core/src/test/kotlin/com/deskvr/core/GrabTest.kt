@@ -59,6 +59,22 @@ class GrabTest {
         assertEquals(GrabPhase.IDLE, m.phase)
     }
 
+    @Test fun aBlurredFrameMidGrabDoesNotDropTheWindow() {
+        // "The fist grab works but not always": a moving fist reads as relaxed or pinch-like for a few
+        // frames. The grab waits for the fist instead of letting go.
+        val m = GrabMachine(cfg)
+        m.update(true, HandGesture.OPEN, body, dirYaw(0f), 0)
+        assertTrue(m.update(true, HandGesture.FIST, null, dirYaw(0f), 50) is GrabEvent.Started)
+        assertNull(m.update(true, HandGesture.NONE, null, dirYaw(2f), 100))
+        assertNull(m.update(true, HandGesture.PINCH, null, dirYaw(3f), 150))
+        assertNull(m.update(true, HandGesture.FIST, null, dirYaw(4f), 200))
+        assertEquals(GrabPhase.GRABBING, m.phase)
+        // A relaxed hand that stays relaxed does let go, after the hold time.
+        m.update(true, HandGesture.NONE, null, dirYaw(4f), 250)
+        val end = m.update(true, HandGesture.NONE, null, dirYaw(4f), 250 + cfg.grabLossHoldMs)
+        assertTrue(end is GrabEvent.Ended)
+    }
+
     @Test fun fistWithoutHoverDoesNotGrab() {
         val m = GrabMachine(cfg)
         assertNull(m.update(true, HandGesture.FIST, body, dirYaw(0f), 0))
@@ -77,9 +93,18 @@ class GrabTest {
             val m = GrabMachine(cfg)
             m.update(true, HandGesture.OPEN, body, dirYaw(0f), 0)
             assertNull(m.update(true, g, body, dirYaw(0f), 50))
-            assertNull(m.update(true, HandGesture.FIST, body, dirYaw(0f), 100))
+            assertNull(m.update(true, g, body, dirYaw(0f), 300))
+            assertNull(m.update(true, HandGesture.FIST, body, dirYaw(0f), 350))
             assertEquals(GrabPhase.IDLE, m.phase)
         }
+    }
+
+    @Test fun relaxedHandHoversAndAPassingPinchStillGrabs() {
+        val m = GrabMachine(cfg)
+        assertNull(m.update(true, HandGesture.NONE, body, dirYaw(0f), 0))
+        assertEquals(GrabPhase.HOVER, m.phase)
+        m.update(true, HandGesture.PINCH, null, dirYaw(0f), 60)
+        assertTrue(m.update(true, HandGesture.FIST, null, dirYaw(0f), 120) is GrabEvent.Started)
     }
 
     @Test fun cornerStartsResize() {
@@ -127,6 +152,7 @@ class GrabTest {
         override fun state(id: Int) = if (id == s.id) s else null
         override fun setPose(id: Int, pose: ScreenPose) { s = s.copy(pose = pose) }
         override fun setSize(id: Int, size: ScreenSize) { s = s.copy(size = size) }
+        override fun setTilt(id: Int, tilt: Float) { s = s.copy(tilt = tilt) }
     }
 
     private fun window() = ScreenState(1, ScreenKind.BROWSER, ScreenPose(0f, 0f, 1.2f), ScreenSize.fromDiagonal(32f, 16f / 9f))
@@ -138,6 +164,98 @@ class GrabTest {
         c.update(mapOf(hand to HandInput(true, HandGesture.OPEN, GrabTarget(1, part), dir, reach)), w, 0.033f, t); t += 33
         c.update(mapOf(hand to HandInput(true, HandGesture.FIST, null, dir, reach)), w, 0.033f, t); t += 33
         return t
+    }
+
+    @Test fun aGrabLastsUntilTheHandOpens() {
+        val m = GrabMachine(cfg)
+        m.update(true, HandGesture.OPEN, body, dirYaw(0f), 0)
+        assertTrue(m.update(true, HandGesture.FIST, null, dirYaw(0f), 33) is GrabEvent.Started)
+        // A moving fist read as relaxed or pinch for a moment: still held, and the window still follows.
+        assertNull(m.update(true, HandGesture.NONE, null, dirYaw(5f), 100))
+        assertNull(m.update(true, HandGesture.PINCH, null, dirYaw(8f), 250))
+        assertEquals(GrabPhase.GRABBING, m.phase)
+        assertEquals(dirYaw(8f).x, m.lastHandDir.x, 1e-4f)
+        // Out of the camera for over a second, back as anything but open: still held.
+        assertNull(m.update(false, HandGesture.NONE, null, null, 300))
+        assertNull(m.update(false, HandGesture.NONE, null, null, 1500))
+        assertNull(m.update(true, HandGesture.NONE, null, dirYaw(8f), 1600))
+        assertTrue(m.isHolding)
+        // Opening the hand lets go at once.
+        val ev = m.update(true, HandGesture.OPEN, null, dirYaw(8f), 1700)
+        assertTrue(ev is GrabEvent.Ended && ev.reason == GrabEvent.EndReason.OPENED)
+    }
+
+    @Test fun aHandThatStaysRelaxedLetsGo() {
+        val m = GrabMachine(cfg)
+        m.update(true, HandGesture.OPEN, body, dirYaw(0f), 0)
+        m.update(true, HandGesture.FIST, null, dirYaw(0f), 33)
+        assertNull(m.update(true, HandGesture.NONE, null, dirYaw(0f), 100))
+        val ev = m.update(true, HandGesture.NONE, null, dirYaw(0f), 100 + GrabMachine.RELAX_RELEASE_MS)
+        assertTrue(ev is GrabEvent.Ended)
+    }
+
+    @Test fun twistingAHeldFistTiltsTheWindowInSteps() {
+        val c = WindowGrabController(noSmoothing())
+        val w = Windows(window())
+        val d = dirYaw(0f)
+        var t = 0L
+        fun step(g: HandGesture, rollDeg: Float, over: GrabTarget? = null, frames: Int = 1) = repeat(frames) {
+            c.update(mapOf(Hand.RIGHT to HandInput(true, g, over, d, 0.5f, roll = Math.toRadians(rollDeg.toDouble()).toFloat())), w, 0.033f, t); t += 33
+        }
+        fun tiltDeg() = Math.toDegrees(w.s.tilt.toDouble()).toFloat()
+        step(HandGesture.OPEN, 0f, body); step(HandGesture.FIST, 0f)
+        step(HandGesture.FIST, 6f, frames = 10)   // inside the dead zone: an ordinary move never tilts
+        assertEquals(0f, w.s.tilt, 1e-4f)
+        // Wobbling +-5 degrees around a 20 degree twist never flickers between steps.
+        val seen = HashSet<Float>()
+        for (i in 0 until 30) { step(HandGesture.FIST, if (i % 2 == 0) 25f else 15f); if (i > 10) seen += tiltDeg() }
+        assertEquals(1, seen.size)
+        step(HandGesture.FIST, 40f, frames = 15) // 32 past the dead zone -> 2 steps of 15
+        assertEquals(30f, tiltDeg(), 0.5f)
+        step(HandGesture.FIST, -120f, frames = 15) // far the other way: stops at flat
+        assertEquals(-90f, tiltDeg(), 0.5f)
+    }
+
+    @Test fun aDroppedWindowStaysWhereItWasWhenTheHandOpened() {
+        // Dylan, 11 Dec: "monitors move once I've already dropped them". Opening the hand shifts the palm
+        // for a few frames before the open hand is recognised; the window must not follow that.
+        val c = WindowGrabController(noSmoothing())
+        val w = Windows(window())
+        var t = grabWith(c, w, Hand.RIGHT, dirYaw(0f), 0.5f, 0)
+        repeat(10) { c.update(mapOf(Hand.RIGHT to HandInput(true, HandGesture.FIST, null, dirYaw(20f), 0.5f)), w, 0.033f, t); t += 33 }
+        val dropped = w.s.pose.yaw
+        // The hand opens: 4 frames still read as a fist while the palm slides 6 degrees, then it reads open.
+        for (k in 1..4) { c.update(mapOf(Hand.RIGHT to HandInput(true, HandGesture.FIST, null, dirYaw(20f + 1.5f * k), 0.5f)), w, 0.033f, t); t += 33 }
+        c.update(mapOf(Hand.RIGHT to HandInput(true, HandGesture.OPEN, null, dirYaw(26f), 0.5f)), w, 0.033f, t); t += 33
+        assertNull(c.held(Hand.RIGHT))
+        assertEquals(Math.toDegrees(dropped.toDouble()), Math.toDegrees(w.s.pose.yaw.toDouble()), 1.6)
+    }
+
+    @Test fun aRelaxedReleaseDoesNotDriftEither() {
+        val c = WindowGrabController(noSmoothing())
+        val w = Windows(window())
+        var t = grabWith(c, w, Hand.RIGHT, dirYaw(0f), 0.5f, 0)
+        repeat(5) { c.update(mapOf(Hand.RIGHT to HandInput(true, HandGesture.FIST, null, dirYaw(10f), 0.5f)), w, 0.033f, t); t += 33 }
+        val dropped = w.s.pose.yaw
+        // A loosely opened hand reads as "neither" and drifts away until the relax timeout lets go.
+        var k = 0
+        while (c.held(Hand.RIGHT) != null && k < 40) { k++; c.update(mapOf(Hand.RIGHT to HandInput(true, HandGesture.NONE, null, dirYaw(10f + k), 0.5f)), w, 0.033f, t); t += 33 }
+        assertNull(c.held(Hand.RIGHT))
+        assertEquals(Math.toDegrees(dropped.toDouble()), Math.toDegrees(w.s.pose.yaw.toDouble()), 0.6)
+    }
+
+    @Test fun aWindowMovedOverheadLiesFlatFacingYou() {
+        val c = WindowGrabController(noSmoothing())
+        val w = Windows(window())
+        var t = grabWith(c, w, Hand.RIGHT, dirYaw(0f), 0.5f, 0)
+        for (p in listOf(15f, 30f, 45f)) { c.update(mapOf(Hand.RIGHT to HandInput(true, HandGesture.FIST, null, dirYaw(0f, p), 0.5f)), w, 0.033f, t); t += 33 }
+        assertEquals(45f, Math.toDegrees(w.s.pose.pitch.toDouble()).toFloat(), 1f)
+        assertEquals(-45f, Math.toDegrees(w.s.tilt.toDouble()).toFloat(), 1f) // leans to face you
+    }
+
+    @Test fun aScreenCanGoAlmostOverhead() {
+        val p = GrabMotion.targetPose(ScreenPose(0f, 1.0f, 1.2f), dirYaw(0f), dirYaw(0f, 40f), 0.5f, 0.5f, cfg)
+        assertTrue(Math.toDegrees(p.pitch.toDouble()) > 80.0)
     }
 
     @Test fun heldWindowFollowsHandKeepingOffset() {
@@ -193,6 +311,59 @@ class GrabTest {
         assertEquals(GrabMode.MOVE, c.machine(Hand.RIGHT).mode)
     }
 
+    @Test fun twoHandResizeKeepsWorkingThroughATrackingGap() {
+        // Dylan, 11 Dec: two-hand resize "does not work". It only ran on frames where the LEFT hand was a
+        // tracked fist, so a flicker of that hand froze it, and its return made the size jump.
+        val c = WindowGrabController(noSmoothing())
+        val w = Windows(window())
+        val startW = w.s.size.widthIn
+        fun both(l: HandInput, r: HandInput, t: Long) = c.update(mapOf(Hand.LEFT to l, Hand.RIGHT to r), w, 0.033f, t)
+        fun fist(yaw: Float) = HandInput(true, HandGesture.FIST, null, dirYaw(yaw), 0.5f)
+        val gone = HandInput(false, HandGesture.NONE, null, null, 0f)
+        var t = grabWith(c, w, Hand.LEFT, dirYaw(10f), 0.5f, 0)
+        both(fist(10f), HandInput(true, HandGesture.OPEN, body, dirYaw(-10f), 0.5f), t); t += 33
+        both(fist(10f), fist(-10f), t); t += 33
+        assertEquals(GrabMode.SCALE, c.machine(Hand.RIGHT).mode)
+        // Left hand drops out of tracking; the right hand keeps stretching: 20 -> 25 degrees apart.
+        both(gone, fist(-15f), t); t += 33
+        assertEquals(GrabMode.SCALE, c.machine(Hand.RIGHT).mode)
+        assertEquals(startW * 1.25f, w.s.size.widthIn, 0.3f)
+        val during = w.s.size.widthIn
+        // Left hand comes back where it was: no jump.
+        both(fist(10f), fist(-15f), t); t += 33
+        both(fist(10f), fist(-15f), t); t += 33
+        assertEquals(during, w.s.size.widthIn, 0.3f)
+        // And stretching still works after it: 25 -> 30 degrees => 1.2x more.
+        both(fist(15f), fist(-15f), t); t += 33
+        assertEquals(during * 1.2f, w.s.size.widthIn, 0.4f)
+    }
+
+    @Test fun aPinchClicksWhereYouPointedJustBefore() {
+        val aim = com.deskvr.core.interact.PrePinchAim<String>()
+        val r = { x: Float -> com.deskvr.core.math.Ray(Vec3.ZERO, Vec3(x, 0f, -1f).normalized()) }
+        aim.record(0, "play", r(0f)); aim.record(33, "play", r(0f)); aim.record(66, "play", r(0f))
+        aim.record(100, "seek bar", r(0.05f)); aim.record(133, "seek bar", r(0.06f)) // fingers closing, aim slides
+        assertEquals("play", aim.pick(190)!!.target)
+        // Nothing recent: use the live aim.
+        assertNull(aim.pick(2000))
+    }
+
+    @Test fun recenterPalmHoldSurvivesFlicker() {
+        val h = com.deskvr.core.hand.HoldTimer(1500)
+        var fired = false
+        var t = 0L
+        while (t <= 1700) {
+            val active = (t / 33) % 6 != 5L // one frame in six reads as something else
+            if (h.consumeFired(h.update(active, t))) fired = true
+            t += 33
+        }
+        assertTrue(fired)
+        // A real stop (hand down for longer than the grace) restarts it.
+        val h2 = com.deskvr.core.hand.HoldTimer(1500)
+        h2.update(true, 0); h2.update(true, 1000); h2.update(false, 1100); h2.update(false, 1600)
+        assertTrue(h2.update(true, 1633) < 0.1f)
+    }
+
     @Test fun cornerResizeKeepsAspectAndLimits() {
         val c = WindowGrabController(noSmoothing())
         val w = Windows(window())
@@ -205,6 +376,51 @@ class GrabTest {
         c.update(mapOf(Hand.RIGHT to HandInput(true, HandGesture.FIST, null, dirYaw(-2f), 0.5f)), w, 0.033f, t)
         // Phone-sized is the floor (mission: phone size up to about 45 in), never smaller.
         assertTrue(w.s.size.heightIn >= ScreenSize.MIN_SIDE_IN - 1e-3f && w.s.size.diagonalIn >= ScreenSize.MIN_DIAGONAL_IN - 1e-3f)
+    }
+
+    /** Direction from the head to a point on the window's plane (window straight ahead at 1.2 m). */
+    private fun dirTo(xM: Float, yM: Float) = Vec3(xM, yM, -1.2f).normalized()
+
+    @Test fun cornerResizeDoesNotJumpWhenTheGrabStartsNearTheCorner() {
+        // The hover target is forgiving, so the fist often closes a few cm inside the corner. The old
+        // maths sized the window to the hand at once (a visible jump). Now nothing changes until the hand moves.
+        val c = WindowGrabController(noSmoothing())
+        val w = Windows(window())
+        val start = w.s.size
+        val hx = w.s.size.widthM / 2f * 0.85f; val hy = w.s.size.heightM / 2f * 0.85f
+        var t = grabWith(c, w, Hand.RIGHT, dirTo(hx, hy), 0.5f, 0, WindowPart.Corner(1))
+        c.update(mapOf(Hand.RIGHT to HandInput(true, HandGesture.FIST, null, dirTo(hx, hy), 0.5f)), w, 0.033f, t); t += 33
+        assertEquals(start.widthIn, w.s.size.widthIn, 0.05f)
+        assertEquals(start.heightIn, w.s.size.heightIn, 0.05f)
+        // Moving the hand 20% further out makes it 20% bigger.
+        c.update(mapOf(Hand.RIGHT to HandInput(true, HandGesture.FIST, null, dirTo(hx * 1.2f, hy * 1.2f), 0.5f)), w, 0.033f, t)
+        assertEquals(start.widthIn * 1.2f, w.s.size.widthIn, 0.3f)
+    }
+
+    @Test fun aspectLockedCornerShrinksWithASidewaysMoveToo() {
+        // Old maths took the larger of the two axis changes, so moving the hand only sideways inward could never shrink.
+        val c = WindowGrabController(noSmoothing())
+        val w = Windows(window())
+        val start = w.s.size
+        val hx = w.s.size.widthM / 2f; val hy = w.s.size.heightM / 2f
+        var t = grabWith(c, w, Hand.RIGHT, dirTo(hx, hy), 0.5f, 0, WindowPart.Corner(1))
+        c.update(mapOf(Hand.RIGHT to HandInput(true, HandGesture.FIST, null, dirTo(hx * 0.6f, hy), 0.5f)), w, 0.033f, t); t += 33
+        assertTrue("width ${w.s.size.widthIn} vs ${start.widthIn}", w.s.size.widthIn < start.widthIn * 0.9f)
+        assertEquals(start.aspect, w.s.size.aspect, 0.01f)
+        // And only upward makes it bigger.
+        c.update(mapOf(Hand.RIGHT to HandInput(true, HandGesture.FIST, null, dirTo(hx, hy * 1.5f), 0.5f)), w, 0.033f, t)
+        assertTrue(w.s.size.widthIn > start.widthIn * 1.05f)
+    }
+
+    @Test fun freeCornerResizeChangesWidthAndHeightSeparately() {
+        val c = WindowGrabController(noSmoothing())
+        val w = Windows(window().copy(aspectLocked = false))
+        val start = w.s.size
+        val hx = w.s.size.widthM / 2f; val hy = w.s.size.heightM / 2f
+        val t = grabWith(c, w, Hand.RIGHT, dirTo(-hx, -hy), 0.5f, 0, WindowPart.Corner(3))
+        c.update(mapOf(Hand.RIGHT to HandInput(true, HandGesture.FIST, null, dirTo(-hx * 1.25f, -hy), 0.5f)), w, 0.033f, t)
+        assertEquals(start.widthIn * 1.25f, w.s.size.widthIn, 0.3f)
+        assertEquals(start.heightIn, w.s.size.heightIn, 0.2f)
     }
 
     @Test fun deadZoneAndSmoothingStopJitter() {
@@ -287,22 +503,30 @@ class GrabTest {
         assertEquals(TouchEvent.Click(at), p.release(TouchPoint(0.31f, 0.4f), 200))
     }
 
-    @Test fun slowPinchIsNotAClickAndLongHoldIsALongPress() {
+    @Test fun slowPinchStillClicksAndLongHoldIsALongPress() {
         val p = PinchTouch(cfg)
         p.press(TouchPoint(0.5f, 0.5f), dirYaw(0f), 0)
-        assertEquals(TouchEvent.Cancel, p.release(TouchPoint(0.5f, 0.5f), cfg.clickMaxMs + 100))
+        assertTrue(p.release(TouchPoint(0.5f, 0.5f), cfg.clickMaxMs + 100) is TouchEvent.Click)
         p.press(TouchPoint(0.5f, 0.5f), dirYaw(0f), 0)
         assertNull(p.move(TouchPoint(0.5f, 0.5f), dirYaw(0f), cfg.longPressMs - 10))
         assertTrue(p.move(TouchPoint(0.5f, 0.5f), dirYaw(0f), cfg.longPressMs + 1) is TouchEvent.LongPress)
         assertTrue(p.release(TouchPoint(0.5f, 0.5f), cfg.longPressMs + 200) is TouchEvent.LongPressEnd)
     }
 
+    @Test fun aHandBlurringOutWhileClosingStillGrabs() {
+        val m = GrabMachine(cfg)
+        m.update(true, HandGesture.OPEN, body, dirYaw(0f), 0)
+        m.update(false, HandGesture.NONE, null, null, 100) // blurred while curling
+        val ev = m.update(true, HandGesture.FIST, null, dirYaw(0f), 200)
+        assertTrue(ev is GrabEvent.Started)
+    }
+
     @Test fun pinchAndMoveScrolls() {
         val p = PinchTouch(cfg)
         p.press(TouchPoint(0.5f, 0.5f), dirYaw(0f), 0)
-        val start = p.move(TouchPoint(0.5f, 0.45f), dirYaw(0f, 3f), 50)
+        val start = p.move(TouchPoint(0.5f, 0.45f), dirYaw(0f, 9f), 50)
         assertTrue(start is TouchEvent.DragStart && !start.afterLongPress)
-        assertTrue(p.move(TouchPoint(0.5f, 0.4f), dirYaw(0f, 5f), 80) is TouchEvent.DragMove)
+        assertTrue(p.move(TouchPoint(0.5f, 0.4f), dirYaw(0f, 11f), 80) is TouchEvent.DragMove)
         assertTrue(p.release(TouchPoint(0.5f, 0.4f), 120) is TouchEvent.DragEnd)
         // Fist or tracking loss mid-pinch: cancelled, never a click.
         p.press(TouchPoint(0.5f, 0.5f), dirYaw(0f), 0)
@@ -373,4 +597,5 @@ class CalibrationControllerTest {
         org.junit.Assert.assertFalse(c.onPinch(0.5f, 0.5f, 0))
         org.junit.Assert.assertFalse(c.active)
     }
+
 }

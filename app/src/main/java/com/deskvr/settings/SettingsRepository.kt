@@ -31,6 +31,10 @@ class SettingsRepository(private val context: Context) {
         val refresh = intPreferencesKey("refresh_hz")
         val passOn = booleanPreferencesKey("pass_on")
         val passZoom = floatPreferencesKey("pass_zoom")
+        val viewSize = floatPreferencesKey("view_size")
+        val buttonsDown = booleanPreferencesKey("buttons_down")
+        val camTurn = intPreferencesKey("camera_turn")
+        val camMirror = booleanPreferencesKey("camera_mirror")
         val passX = floatPreferencesKey("pass_x")
         val passY = floatPreferencesKey("pass_y")
         val passOpacity = floatPreferencesKey("pass_opacity")
@@ -41,9 +45,10 @@ class SettingsRepository(private val context: Context) {
         val resize = stringPreferencesKey("resize_mode")
         val pcHost = stringPreferencesKey("pc_host")
         val pcPort = intPreferencesKey("pc_port")
+        val pcControlPort = intPreferencesKey("pc_control_port")
         val pcToken = stringPreferencesKey("pc_token")
         val pcPin = stringPreferencesKey("pc_cert_pin")
-        val pcConn = stringPreferencesKey("pc_connection")
+        val pcConn = stringPreferencesKey("pc_connection_v2")
         val pcVideo = stringPreferencesKey("pc_video")
         val pcFps = intPreferencesKey("pc_fps")
         val pcKbps = intPreferencesKey("pc_kbps")
@@ -72,7 +77,14 @@ class SettingsRepository(private val context: Context) {
         val uiVolume = floatPreferencesKey("ui_sound_volume")
         val haptics = booleanPreferencesKey("ui_haptics")
         val blur = booleanPreferencesKey("ui_glass_blur")
-        val handLook = stringPreferencesKey("hand_look")
+        // "_v2" keys: the defaults changed (ghost hands, USB cable), so older saved values are not reused.
+        val handLook = stringPreferencesKey("hand_look_v3")
+        val handsOn = booleanPreferencesKey("hands_on")
+        val positionTracking = booleanPreferencesKey("position_tracking_v2") // v2: on by default (Dylan, 10 Dec)
+        val handCompute = stringPreferencesKey("hand_compute")
+        val ghostFill = floatPreferencesKey("ghost_fill")
+        val appsOnPc = booleanPreferencesKey("apps_on_pc")
+        val mouseGaze = booleanPreferencesKey("mouse_follows_gaze")
         val hoverGlow = booleanPreferencesKey("hover_glow")
         val maskSize = floatPreferencesKey("hand_mask_size")
         val maskSoft = floatPreferencesKey("hand_mask_softness")
@@ -84,7 +96,7 @@ class SettingsRepository(private val context: Context) {
         val firstRun = booleanPreferencesKey("first_run_done")
         val streamBudget = floatPreferencesKey("stream_budget_mpps")
         val deskLayout = stringPreferencesKey("desk_layout")
-        val fistCurl = floatPreferencesKey("g_fist_curl")
+        val fistCurl = floatPreferencesKey("g_fist_curl_v2") // v2: measured scale (Dec 10); old 1.0 values are ignored
         val clickMax = longPreferencesKey("g_click_max")
         val longPress = longPreferencesKey("g_long_press")
         val reachNear = floatPreferencesKey("g_reach_near")
@@ -104,11 +116,12 @@ class SettingsRepository(private val context: Context) {
             p[K.ipd] = c.ipdMm; p[K.fov] = c.fovDeg; p[K.k1] = c.k1; p[K.k2] = c.k2
             p[K.renderScale] = c.renderScale; p[K.refresh] = c.refreshHz
             p[K.passOn] = c.passthroughEnabled; p[K.passZoom] = c.passthroughZoom
+            p[K.viewSize] = c.viewSize; p[K.buttonsDown] = c.buttonsDown; p[K.camTurn] = c.cameraTurnDeg; p[K.camMirror] = c.cameraMirror
             p[K.passX] = c.passthroughOffsetX; p[K.passY] = c.passthroughOffsetY
             p[K.passOpacity] = c.passthroughOpacity; p[K.lens] = c.cameraLens.name
             p[K.diag] = c.defaultDiagonalIn; p[K.aspect] = c.defaultAspect.name; p[K.dist] = c.defaultDistanceM
             p[K.resize] = c.resizeMode.name
-            p[K.pcHost] = c.pcHost.trim(); p[K.pcPort] = c.pcPort; p[K.pcToken] = c.pcToken.trim()
+            p[K.pcHost] = c.pcHost.trim(); p[K.pcPort] = c.pcPort; p[K.pcControlPort] = c.pcControlPort; p[K.pcToken] = c.pcToken.trim()
             p[K.pcPin] = c.pcCertPin
             p[K.pcConn] = c.pcConnection.name; p[K.pcVideo] = c.pcVideo.name; p[K.pcFps] = c.pcFps; p[K.pcKbps] = c.pcBitrateKbps
             p[K.gestureVersion] = GESTURE_VERSION
@@ -118,6 +131,8 @@ class SettingsRepository(private val context: Context) {
             p[K.uiScale] = c.uiScale; p[K.reduceMotion] = c.reduceMotion; p[K.highContrast] = c.highContrast
             p[K.uiVolume] = c.uiSoundVolume; p[K.haptics] = c.haptics; p[K.blur] = c.glassBlur
             p[K.handLook] = c.handLook.name; p[K.hoverGlow] = c.hoverGlow
+            p[K.handsOn] = c.handTrackingEnabled; p[K.positionTracking] = c.positionTracking; p[K.handCompute] = c.handCompute.name; p[K.ghostFill] = c.ghostHandOpacity
+            p[K.appsOnPc] = c.appsOnPc; p[K.mouseGaze] = c.mouseFollowsGaze
             p[K.maskSize] = c.handMaskSize; p[K.maskSoft] = c.handMaskSoftness
             p[K.calX] = c.touchCalOffsetX; p[K.calY] = c.touchCalOffsetY; p[K.calScale] = c.touchCalScale
             p[K.reachCal] = c.reachCalibrated; p[K.debugPointer] = c.debugShowPointer; p[K.firstRun] = c.firstRunDone
@@ -159,6 +174,10 @@ class SettingsRepository(private val context: Context) {
             refreshHz = this[K.refresh] ?: d.refreshHz,
             passthroughEnabled = this[K.passOn] ?: d.passthroughEnabled,
             passthroughZoom = this[K.passZoom] ?: d.passthroughZoom,
+            viewSize = this[K.viewSize] ?: d.viewSize,
+            buttonsDown = this[K.buttonsDown] ?: d.buttonsDown,
+            cameraTurnDeg = this[K.camTurn] ?: d.cameraTurnDeg,
+            cameraMirror = this[K.camMirror] ?: d.cameraMirror,
             passthroughOffsetX = this[K.passX] ?: d.passthroughOffsetX,
             passthroughOffsetY = this[K.passY] ?: d.passthroughOffsetY,
             passthroughOpacity = this[K.passOpacity] ?: d.passthroughOpacity,
@@ -169,6 +188,7 @@ class SettingsRepository(private val context: Context) {
             resizeMode = enumOr(this[K.resize], d.resizeMode),
             pcHost = this[K.pcHost] ?: d.pcHost,
             pcPort = this[K.pcPort] ?: d.pcPort,
+            pcControlPort = this[K.pcControlPort] ?: d.pcControlPort,
             pcToken = this[K.pcToken] ?: d.pcToken,
             pcCertPin = this[K.pcPin] ?: d.pcCertPin,
             pcConnection = enumOr(this[K.pcConn], d.pcConnection),
@@ -191,8 +211,8 @@ class SettingsRepository(private val context: Context) {
                 palmWidthMeters = this[K.palmWidth] ?: g.palmWidthMeters,
                 fistCurlBelow = this[K.fistCurl] ?: g.fistCurlBelow,
                 fistReleaseAbove = (this[K.fistCurl] ?: g.fistCurlBelow) + (g.fistReleaseAbove - g.fistCurlBelow),
-                clickMaxMs = this[K.clickMax] ?: g.clickMaxMs,
-                longPressMs = this[K.longPress] ?: g.longPressMs,
+                clickMaxMs = (if (newGestures) this[K.clickMax] else null) ?: g.clickMaxMs,
+                longPressMs = (if (newGestures) this[K.longPress] else null) ?: g.longPressMs,
                 reachNearM = this[K.reachNear] ?: g.reachNearM,
                 reachFarM = this[K.reachFar] ?: g.reachFarM,
                 depthMinCutoff = this[K.depthCutoff] ?: g.depthMinCutoff,
@@ -208,6 +228,12 @@ class SettingsRepository(private val context: Context) {
             glassBlur = this[K.blur] ?: d.glassBlur,
             handLook = enumOr(this[K.handLook], d.handLook),
             hoverGlow = this[K.hoverGlow] ?: d.hoverGlow,
+            handTrackingEnabled = this[K.handsOn] ?: d.handTrackingEnabled,
+            positionTracking = this[K.positionTracking] ?: d.positionTracking,
+            handCompute = enumOr(this[K.handCompute], d.handCompute),
+            ghostHandOpacity = this[K.ghostFill] ?: d.ghostHandOpacity,
+            appsOnPc = this[K.appsOnPc] ?: d.appsOnPc,
+            mouseFollowsGaze = this[K.mouseGaze] ?: d.mouseFollowsGaze,
             handMaskSize = this[K.maskSize] ?: d.handMaskSize,
             handMaskSoftness = this[K.maskSoft] ?: d.handMaskSoftness,
             touchCalOffsetX = this[K.calX] ?: d.touchCalOffsetX,
@@ -221,7 +247,8 @@ class SettingsRepository(private val context: Context) {
         ).clamped()
     }
 
-    private companion object { const val GESTURE_VERSION = 2 }
+    // 3: thresholds measured on real hands (Dec 10).
+    private companion object { const val GESTURE_VERSION = 6 } // 6: forgiving pinch (open 0.65, every still pinch clicks, long press 900 ms)
 
     private inline fun <reified E : Enum<E>> enumOr(name: String?, default: E): E =
         name?.let { n -> enumValues<E>().firstOrNull { it.name == n } } ?: default

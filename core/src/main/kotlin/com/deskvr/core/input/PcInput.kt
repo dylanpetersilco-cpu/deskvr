@@ -35,7 +35,7 @@ object PcInput {
      * Turns a pinch-drag on page content into wheel notches: [notchFraction] of the screen's height
      * per notch. Dragging the content UP (v decreasing) scrolls DOWN the page, like a touchscreen.
      */
-    class ScrollAccumulator(private val notchFraction: Float = 0.04f) {
+    class ScrollAccumulator(private val notchFraction: Float = 0.03f) {
         private var accX = 0f; private var accY = 0f
         fun reset() { accX = 0f; accY = 0f }
         /** Returns (dx, dy) notches to send for a drag of (du, dv) and keeps the remainder. */

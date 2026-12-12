@@ -27,6 +27,10 @@ class Shaders {
         val uFeather = GLES30.glGetUniformLocation(id, "uFeather")
         val uAlpha = GLES30.glGetUniformLocation(id, "uAlpha")
         val uTint = GLES30.glGetUniformLocation(id, "uTint")
+        /** x: 1 = ghost hands, y: fill opacity, z: rim width, w: finger-to-palm blend width. */
+        val uGhost = GLES30.glGetUniformLocation(id, "uGhost")
+        /** Ghost wrist fade: wrist x, y and the wrist -> knuckle direction over its length. */
+        val uWrist = GLES30.glGetUniformLocation(id, "uWrist")
     }
 
     class TexProgram(vs: String, fs: String) {
@@ -55,6 +59,7 @@ class Shaders {
         val uTex = GLES30.glGetUniformLocation(id, "uTex")
         val uLensCenter = GLES30.glGetUniformLocation(id, "uLensCenter")
         val uK = GLES30.glGetUniformLocation(id, "uK")
+        val uFill = GLES30.glGetUniformLocation(id, "uFill")
         val uAspect = GLES30.glGetUniformLocation(id, "uAspect")
     }
 
@@ -143,13 +148,18 @@ float segDist(vec2 p, vec2 a, vec2 b) {
     float t = l2 < 1e-12 ? 0.0 : clamp(dot(p - a, v) / l2, 0.0, 1.0);
     return length(p - (a + v * t));
 }
+uniform vec4 uGhost;
+uniform vec4 uWrist;
+float smin(float a, float b, float k) {
+    float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
+    return b + (a - b) * h - k * h * (1.0 - h);
+}
 void main() {
     vec2 p = vec2(vRaw.x * uAspect, vRaw.y);
+    bool ghost = uGhost.x > 0.5;
+    float palmSize = uGhost.w / 0.07;  // HandMaskShape.GHOST_BLEND
     float d = 1e9;
-    for (int i = 0; i < 16; i++) {
-        if (i >= uSegN) break;
-        d = min(d, segDist(p, uSeg[i].xy, uSeg[i].zw) - uRad[i]);
-    }
+    float pd = 1e9;
     if (uPolyN >= 3) {
         bool inside = true;
         float e = 1e9;
@@ -160,11 +170,36 @@ void main() {
             e = min(e, segDist(p, a, b));
             if ((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x) < 0.0) inside = false;
         }
-        d = min(d, inside ? -e : e);
+        pd = inside ? -e : e;
+    }
+    if (ghost) {
+        // Same as core HandMaskShape.ghostDistance: smooth union, palm grown by 6% of the palm size.
+        d = pd - palmSize * 0.06;
+        for (int i = 0; i < 16; i++) {
+            if (i >= uSegN) break;
+            d = smin(d, segDist(p, uSeg[i].xy, uSeg[i].zw) - uRad[i], max(uGhost.w, 1e-5));
+        }
+    } else {
+        for (int i = 0; i < 16; i++) {
+            if (i >= uSegN) break;
+            d = min(d, segDist(p, uSeg[i].xy, uSeg[i].zw) - uRad[i]);
+        }
+        d = min(d, pd);
     }
     float t = clamp((d + uFeather * 0.5) / uFeather, 0.0, 1.0);
     float cov = 1.0 - t * t * (3.0 - 2.0 * t);
     if (cov <= 0.002) discard;
+    if (ghost) {
+        // Same formula as core HandMaskShape.ghostAlpha (unit-tested there).
+        float inside = -d;
+        float fres = 1.0 - smoothstep(0.0, uGhost.z, inside);
+        float edge = 1.0 - smoothstep(0.0, uGhost.z * 0.22, inside);
+        float a = uGhost.y + max(0.66 - uGhost.y, 0.0) * fres + 0.28 * edge;
+        float fade = 1.0;
+        if (dot(uWrist.zw, uWrist.zw) > 0.0) fade = smoothstep(-0.30, 0.35, dot(p - uWrist.xy, uWrist.zw));
+        outColor = vec4(0.90, 0.925, 0.96, clamp(a * cov * fade, 0.0, 1.0) * uAlpha);
+        return;
+    }
     vec2 uv = (uTexMatrix * vec4(vRaw, 0.0, 1.0)).xy;
     vec3 c = texture(uTex, uv).rgb;
     c = mix(c, uTint.rgb, uTint.a);
@@ -209,6 +244,7 @@ in vec2 vUv;
 uniform sampler2D uTex;
 uniform vec2 uLensCenter;
 uniform vec2 uK;
+uniform float uFill;  // < 1 magnifies so the picture fills the lens instead of a small centre patch
 uniform float uAspect; // viewport height / width
 out vec4 outColor;
 void main() {
@@ -216,7 +252,7 @@ void main() {
     vec2 p = vec2(d.x * 2.0, d.y * 2.0 * uAspect);
     float r2 = dot(p, p);
     float f = 1.0 + uK.x * r2 + uK.y * r2 * r2;
-    vec2 src = vec2(0.5) + d * f;
+    vec2 src = vec2(0.5) + d * f * uFill;
     if (src.x < 0.0 || src.x > 1.0 || src.y < 0.0 || src.y > 1.0) {
         outColor = vec4(0.0, 0.0, 0.0, 1.0);
     } else {

@@ -60,6 +60,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.Executors
 
+/** The PC as seen through the USB cable (`adb reverse`). */
+private const val USB_HOST = "127.0.0.1"
+
 /**
  * "Pair with PC": scan the QR code shown by DeskVR-PC (or pick a PC found on the Wi-Fi and type
  * its 6-digit code). Trades the code for the PC's token with /pair, saves the connection, then checks it.
@@ -91,29 +94,49 @@ fun PairScreen(
                 try {
                     // From the QR code the PC's certificate is pinned before the first byte; by typed code it is
                     // learned on this connection and shown as a check code to compare with the PC window.
-                    val api = PcApi({ host }, { port }, { "" }, { fingerprint })
-                    val token = api.pair(code, android.os.Build.MODEL ?: "headset")
-                    val pin = fingerprint.ifEmpty { api.learnedPin }
+                    val device = android.os.Build.MODEL ?: "headset"
+                    fun tryPair(h: String): Pair<String, String> {
+                        val api = PcApi({ h }, { port }, { "" }, { fingerprint })
+                        return api.pair(code, device) to fingerprint.ifEmpty { api.learnedPin }
+                    }
+                    // USB cable first (the PC forwards 127.0.0.1 through adb): it works on school and office networks
+                    // that stop devices reaching each other, and it is faster. Wi-Fi only if no cable answers.
+                    // The QR fingerprint still pins the same PC either way.
+                    var usb = true
+                    val (token, pin) = try { tryPair(USB_HOST) } catch (cable: Exception) {
+                        if (host == USB_HOST || host.isBlank()) throw cable
+                        try { tryPair(host).also { usb = false } } catch (wifi: Exception) { throw wifi }
+                    }
                     val cur = repo.settings.first()
-                    repo.save(cur.copy(pcHost = host, pcPort = port, pcToken = token, pcCertPin = pin, pcConnection = PcConnection.WIFI))
-                    val info = PcApi({ host }, { port }, { token }, { pin }).fetchInfo()
+                    repo.save(cur.copy(pcHost = host, pcPort = port, pcToken = token, pcCertPin = pin,
+                        pcConnection = if (usb) PcConnection.USB else PcConnection.WIFI))
+                    val info = PcApi({ if (usb) USB_HOST else host }, { port }, { token }, { pin }).fetchInfo()
+                    repo.save(repo.settings.first().copy(pcControlPort = info.controlPort))
                     paired = true
-                    "Paired with $label over an encrypted link: ${info.monitors.size} display(s)" +
+                    "Paired with $label over an encrypted link${if (usb) " on the USB cable" else ""}: ${info.monitors.size} display(s)" +
                         (if (info.windows.isNotEmpty()) " and ${info.windows.size} window(s)" else "") +
                         ". Security check code ${CertPin.checkCode(pin)}" +
                         (if (fingerprint.isNotEmpty()) " (verified from the QR code)." else ": the PC window should show the same.")
                 } catch (e: Exception) {
-                    "Couldn't pair with $label: ${PcApi.explain(e)}. Is DeskVR running on the PC, and are both on the same Wi-Fi?"
+                    "Couldn't pair with $label: ${PcApi.explain(e)}. Is DeskVR running on the PC? Plug the phone into the PC with " +
+                        "a USB-C cable (USB debugging on, and allow this computer on the phone), then scan again. " +
+                        "Wi-Fi is only tried when no cable answers."
                 }
             }
             status = msg
         }
     }
 
-    LaunchedEffect(Unit) { if (!hasCam) askCam.launch(Manifest.permission.CAMERA) }
+    var hasLan by remember { mutableStateOf(com.deskvr.net.LocalNetwork.granted(ctx)) }
+    val askLan = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { hasLan = it }
+    LaunchedEffect(hasCam) {
+        if (!hasCam) askCam.launch(Manifest.permission.CAMERA)
+        else if (!hasLan) askLan.launch(com.deskvr.net.LocalNetwork.PERMISSION)
+    }
     // "Find my PC": a UDP broadcast every few seconds while this screen is open (no address needed).
-    LaunchedEffect(Unit) {
-        while (true) {
+    LaunchedEffect(hasLan) {
+        // Android 17 blocks LAN broadcasts (EPERM) until the local network permission is granted.
+        while (hasLan) {
             val list = try { withContext(Dispatchers.IO) { PcApi.discover() } } catch (_: Exception) { emptyList() }
             for (pc in list) if (found.none { it.address == pc.address && it.port == pc.port }) found += pc
             delay(4000)
@@ -137,7 +160,8 @@ fun PairScreen(
                 OutlinedButton(onClick = { askCam.launch(Manifest.permission.CAMERA) }, shape = CircleShape) { Text("Allow the camera to scan") }
             }
             GlassSection("PCs found on this Wi-Fi") {
-                if (found.isEmpty()) Text("Looking… (DeskVR must be running on the PC)", style = MaterialTheme.typography.bodyMedium)
+                if (!hasLan) Text("Allow \"nearby devices\" / local network for DeskVR to look for PCs on Wi-Fi. The USB cable and the QR code work without it.", style = MaterialTheme.typography.bodyMedium)
+                else if (found.isEmpty()) Text("Looking… (DeskVR must be running on the PC)", style = MaterialTheme.typography.bodyMedium)
                 for (pc in found) {
                     OutlinedButton(onClick = { chosen = pc }, shape = CircleShape, modifier = Modifier.fillMaxWidth()) {
                         Text("${pc.name}  (${pc.address})")

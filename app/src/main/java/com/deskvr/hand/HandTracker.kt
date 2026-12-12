@@ -56,7 +56,26 @@ class HandTracker(private val context: Context) : ImageAnalysis.Analyzer {
         private set
     private val assigner = HandTrackAssigner()
 
+    /** False in keyboard-and-mouse mode: camera pictures are not looked at at all. */
+    @Volatile var enabled = true
+    /** Hand tracking on the PC (thin client). When it can't be used, the phone's own model takes over. */
+    @Volatile var remote: RemoteHands? = null
+        set(value) {
+            field = value
+            value?.onResult = { id, ms, dets -> onRemoteResult(id, ms, dets) }
+        }
+    /** Where the last result came from: "PC", "GPU", "CPU" (shown in the performance overlay and self-test). */
+    @Volatile var source = "none"
+        private set
+    private var nextRemoteId = 1L
+    /** PC answer time (ms, smoothed) and how many answers it is based on. */
+    @Volatile private var remoteLatencyMs = 0f
+    @Volatile private var remoteAnswers = 0
+    /** Until then the phone's own model is used because the PC was slower (see [submit]). */
+    @Volatile private var remoteSlowUntilMs = 0L
+
     private var landmarker: HandLandmarker? = null
+    private var localTried = false
     private var lastSubmitMs = 0L
     private var lastTimestampMs = 0L
     private val pending = java.util.concurrent.ConcurrentHashMap<Long, FrameMeta>()
@@ -70,9 +89,22 @@ class HandTracker(private val context: Context) : ImageAnalysis.Analyzer {
 
     private data class FrameMeta(val rotation: Int, val rawW: Int, val rawH: Int, val captureNs: Long, val submitMs: Long)
 
-    fun start() {
-        landmarker = create(Delegate.GPU) ?: create(Delegate.CPU)
-        if (landmarker == null) lastError = "Hand tracking model failed to load (is hand_landmarker.task in assets?)"
+    /**
+     * Loads the phone's own model now. With [lazy] (hand tracking on the PC) it is loaded only when the
+     * PC can't track hands, so a thin-client phone never spends memory or GPU time on it.
+     */
+    fun start(lazy: Boolean = false) {
+        if (lazy) return
+        ensureLocal()
+    }
+
+    private fun ensureLocal(): HandLandmarker? {
+        if (landmarker == null && !localTried) {
+            localTried = true
+            landmarker = create(Delegate.GPU) ?: create(Delegate.CPU)
+            if (landmarker == null) lastError = "Hand tracking model failed to load (is hand_landmarker.task in assets?)"
+        }
+        return landmarker
     }
 
     private fun create(delegate: Delegate): HandLandmarker? = try {
@@ -105,41 +137,83 @@ class HandTracker(private val context: Context) : ImageAnalysis.Analyzer {
         landmarker = null
     }
 
+    /** True when a new camera frame would be used now (lets the ARCore path skip copying frames for nothing). */
+    fun wantsFrame(nowMs: Long = SystemClock.uptimeMillis()): Boolean =
+        enabled && !closed && nowMs - lastSubmitMs >= 1000L / targetFps.coerceIn(1, 60)
+
     override fun analyze(image: ImageProxy) {
         try {
-            val lm = landmarker
-            val nowMs = SystemClock.uptimeMillis()
-            val interval = 1000L / targetFps.coerceIn(1, 60)
-            if (lm == null || closed || nowMs - lastSubmitMs < interval) return
-            lastSubmitMs = nowMs
-            val bitmap: Bitmap = image.toBitmap() // RGBA_8888 output format -> cheap
-            val rotation = image.imageInfo.rotationDegrees
-            val nowRt = SystemClock.elapsedRealtimeNanos()
-            val camTs = image.imageInfo.timestamp
-            // Use the camera timestamp when it is on the same clock (within 0.5 s), else estimate.
-            val captureNs = if (kotlin.math.abs(nowRt - camTs) < 500_000_000L) camTs else nowRt - 25_000_000L
-            // MediaPipe requires strictly increasing timestamps.
-            val ts = maxOf(nowMs, lastTimestampMs + 1)
-            lastTimestampMs = ts
-            pending[ts] = FrameMeta(rotation, bitmap.width, bitmap.height, captureNs, nowMs)
-            if (pending.size > 8) pending.keys.sorted().take(pending.size - 8).forEach { pending.remove(it) }
-            lm.detectAsync(BitmapImageBuilder(bitmap).build(), ts)
-        } catch (e: Throwable) {
-            lastError = e.message
-            Log.w(TAG, "analyze failed", e)
+            submit(image.imageInfo.rotationDegrees, image.imageInfo.timestamp) { image.toBitmap() } // RGBA_8888 -> cheap
         } finally {
             image.close()
         }
     }
 
+    /**
+     * One camera frame from either camera owner: CameraX ([analyze]) or ARCore (position tracking).
+     * [rotation] turns the sensor-oriented picture upright; [makeBitmap] is only called when the frame is used.
+     */
+    fun submit(rotation: Int, camTs: Long, makeBitmap: () -> Bitmap) {
+        try {
+            val nowMs = SystemClock.uptimeMillis()
+            if (!wantsFrame(nowMs)) return
+            val rem = remote
+            // A PC that is too slow, or whose hand link keeps failing, is left alone for 10 minutes: no
+            // reconnect every few seconds. Each reconnect made the PC load its hand model again, which on
+            // his laptop (11 Dec) kept the PC app so busy that video streams timed out before they started.
+            if (rem != null && remoteSlowUntilMs <= nowMs && rem.failuresInARow >= 2) {
+                Log.i(TAG, "PC hand tracking link failed ${rem.failuresInARow} times: using the phone's own model for 10 minutes")
+                remoteSlowUntilMs = nowMs + PC_RETRY_AFTER_MS
+                rem.close()
+            }
+            if (rem != null && nowMs >= remoteSlowUntilMs) rem.ensureConnected()
+            else if (rem != null && lockedHands.isEmpty()) rem.close()
+            // Still connecting to the PC (first few seconds): wait rather than load the phone's model for nothing.
+            if (rem != null && rem.waiting(nowMs)) return
+            // The PC only helps when it is actually faster. On 10 Dec his busy laptop took 100 ms to 5 s an
+            // answer (the phone: ~33 ms at 30 a second), so hands dropped out and every grab ended "LOST".
+            // A slow PC is skipped for 10 minutes (retrying every minute dropped a grab each time), then tried again.
+            // Never switch back to the PC in the middle of a grab or a pinch.
+            val pcSlow = nowMs < remoteSlowUntilMs || (remoteSlowUntilMs > 0L && lockedHands.isNotEmpty() && source != "PC")
+            val useRemote = rem != null && !pcSlow && rem.usable(nowMs)
+            val lm = if (useRemote) null else ensureLocal()
+            // The phone's model couldn't load: a slow PC is still better than none.
+            if (pcSlow && lm == null) { remoteSlowUntilMs = 0L; return }
+            if (!useRemote && lm == null) return
+            lastSubmitMs = nowMs
+            val bitmap: Bitmap = makeBitmap()
+            val nowRt = SystemClock.elapsedRealtimeNanos()
+            // Use the camera timestamp when it is on the same clock (within 0.5 s), else estimate.
+            val captureNs = if (kotlin.math.abs(nowRt - camTs) < 500_000_000L) camTs else nowRt - 25_000_000L
+            if (useRemote) {
+                val id = nextRemoteId++
+                pending[id] = FrameMeta(rotation, bitmap.width, bitmap.height, captureNs, nowMs)
+                trimPending()
+                if (!rem!!.submit(id, bitmap)) pending.remove(id)
+                return
+            }
+            lm!!
+            // MediaPipe requires strictly increasing timestamps.
+            val ts = maxOf(nowMs, lastTimestampMs + 1)
+            lastTimestampMs = ts
+            pending[-ts] = FrameMeta(rotation, bitmap.width, bitmap.height, captureNs, nowMs) // local ids are negative
+            trimPending()
+            lm.detectAsync(BitmapImageBuilder(bitmap).build(), ts)
+        } catch (e: Throwable) {
+            lastError = e.message
+            Log.w(TAG, "analyze failed", e)
+        }
+    }
+
+    private fun trimPending() {
+        if (pending.size > 8) pending.keys.sortedBy { kotlin.math.abs(it) }.take(pending.size - 8).forEach { pending.remove(it) }
+    }
+
     private fun onResult(result: HandLandmarkerResult) {
-        val meta = pending.remove(result.timestampMs()) ?: return
-        val (uw, uh) = ImageMapping.uprightSize(meta.rawW, meta.rawH, meta.rotation)
-        val tSec = meta.captureNs / 1e9
+        val meta = pending.remove(-result.timestampMs()) ?: return
         val all = result.landmarks()
         val handedness = result.handedness()
-        // Raw detections in upright, unmirrored image coordinates.
-        val raws = ArrayList<Pair<FloatArray, com.google.mediapipe.tasks.components.containers.Category?>>(2)
+        val dets = ArrayList<RemoteHands.Det>(2)
         for (i in all.indices) {
             val points = all[i]
             if (points.size < LM.COUNT) continue
@@ -147,12 +221,45 @@ class HandTracker(private val context: Context) : ImageAnalysis.Analyzer {
             for (j in 0 until LM.COUNT) {
                 xyz[j * 3] = points[j].x(); xyz[j * 3 + 1] = points[j].y(); xyz[j * 3 + 2] = points[j].z()
             }
+            val cat = handedness.getOrNull(i)?.firstOrNull()
+            dets += RemoteHands.Det(xyz, cat?.categoryName() ?: "Right", cat?.score() ?: 1f)
+        }
+        source = delegateName
+        deliver(meta, dets, SystemClock.uptimeMillis() - meta.submitMs)
+    }
+
+    private fun onRemoteResult(id: Long, @Suppress("UNUSED_PARAMETER") pcMs: Long, dets: List<RemoteHands.Det>) {
+        val meta = pending.remove(id) ?: return
+        val now = SystemClock.uptimeMillis()
+        val latency = now - meta.submitMs
+        remoteLatencyMs = if (remoteAnswers == 0) latency.toFloat() else remoteLatencyMs + (latency - remoteLatencyMs) * 0.15f
+        remoteAnswers++
+        if (remoteAnswers >= 10 && remoteLatencyMs > PC_TOO_SLOW_MS && localTried.not().or(landmarker != null)) {
+            Log.i(TAG, "PC hand tracking too slow (%.0f ms an answer): using the phone's own model for 10 minutes".format(remoteLatencyMs))
+            remoteSlowUntilMs = now + PC_RETRY_AFTER_MS
+            remoteAnswers = 0
+            remote?.close()
+        }
+        source = "PC"
+        deliver(meta, dets, latency)
+    }
+
+    /** Same path for the phone's own model and the PC's: rotate upright, keep hand identity, smooth, publish. */
+    @Synchronized
+    private fun deliver(meta: FrameMeta, found: List<RemoteHands.Det>, latencyMs: Long) {
+        if (!enabled) return
+        val (uw, uh) = ImageMapping.uprightSize(meta.rawW, meta.rawH, meta.rotation)
+        val tSec = meta.captureNs / 1e9
+        // Raw detections in upright, unmirrored image coordinates.
+        val raws = ArrayList<Pair<FloatArray, RemoteHands.Det>>(2)
+        for (d in found) {
+            val xyz = d.xyz.copyOf()
             ImageMapping.landmarksToUpright(xyz, meta.rotation, mirrored = false)
-            raws += xyz to handedness.getOrNull(i)?.firstOrNull()
+            raws += xyz to d
         }
         // Keep each physical hand in its slot by position continuity; labels only break ties.
         val dets = raws.map { (xyz, cat) ->
-            val label = Handedness.actualHand(cat?.categoryName() ?: "Right", imageMirrored = false)
+            val label = Handedness.actualHand(cat.label, imageMirrored = false)
             val cx = (xyz[LM.WRIST * 3] + xyz[LM.MIDDLE_MCP * 3]) / 2f
             val cy = (xyz[LM.WRIST * 3 + 1] + xyz[LM.MIDDLE_MCP * 3 + 1]) / 2f
             HandTrackAssigner.Detection(cx, cy, label)
@@ -166,11 +273,11 @@ class HandTracker(private val context: Context) : ImageAnalysis.Analyzer {
             val f = filters.getValue(slot)
             f.configure(filterMinCutoff.toDouble(), filterBeta.toDouble(), filterDCutoff.toDouble())
             f.filter(xyz, tSec)
-            hands += HandLandmarks(xyz, slot, uw, uh, cat?.score() ?: 1f)
+            hands += HandLandmarks(xyz, slot, uw, uh, cat.score)
         }
         if (hands.isNotEmpty()) framesWithHands++
         for (h in Hand.entries) if (h !in seen) filters.getValue(h).reset()
-        latest.set(HandFrame(hands, meta.captureNs, SystemClock.uptimeMillis() - meta.submitMs, uw, uh))
+        latest.set(HandFrame(hands, meta.captureNs, latencyMs, uw, uh))
 
         resultCount++
         val now = SystemClock.uptimeMillis()
@@ -178,5 +285,10 @@ class HandTracker(private val context: Context) : ImageAnalysis.Analyzer {
         if (now - resultWindowStart >= 1000) { resultFps = resultCount * 1000f / (now - resultWindowStart); resultCount = 0; resultWindowStart = now }
     }
 
-    companion object { private const val TAG = "DeskVR-Hands" }
+    companion object {
+        private const val TAG = "DeskVR-Hands"
+        /** Slower than this (smoothed) and the phone's own model (~33 ms on an S23) is better. */
+        private const val PC_TOO_SLOW_MS = 90f
+        private const val PC_RETRY_AFTER_MS = 600_000L
+    }
 }
