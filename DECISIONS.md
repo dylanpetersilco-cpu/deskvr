@@ -594,9 +594,63 @@ mode the phone's own Disney+ / Instagram app opens on the phone desktop when ins
 (Lucide "tv-minimal-play" and "camera"), no logos. With seven buttons the menu is two rows (5 or fewer
 stay one arc), no wider than the old five-button arc.
 
+## Virtual environments and screens pinned to the room (16 December 2026)
+
+Dylan approved both on 16 Dec ("Numbers 2 and 3 are absolutely amazing"). His standing default applies
+where he said nothing: behave like a Quest (behaviour only, no Meta/Horizon names).
+
+E1. **Three places plus your room**: Mountaintop (summit above a sea of clouds, sunrise), Space (high
+orbit, the Earth below and ahead: North America, Great Lakes, Hudson Bay), Cinema (dark auditorium,
+red seats stepping down to a big unlit screen, warm wall lights). Chosen from a new dock button,
+"Environment", which opens a popover of four cards (Your room / Mountaintop / Space / Cinema). The
+choice is remembered (settings key `environment`). Default stays Your room, so nothing changes until he
+picks one.
+E2. **Procedural, baked once.** Each place is a GLSL program (`assets/env/env_*.glsl`). Running it per
+pixel per frame would cost far too much, so on choosing it is rendered once into a 1024-per-face cube map,
+one 64-row strip per frame (about a second, no frame held up), then drawn with one texture lookup per
+pixel: cheaper than the passthrough it replaces. Cube map + mipmaps ~32 MB of GPU memory, freed when
+going back to the room. Previews were checked by rendering the same GLSL in a desktop browser (WebGL2 =
+the same GLSL ES 3.00); never seen on the phone yet.
+E3. **Smooth cross-fade, never a cut** (core `RoomFade`): the room fades out over 0.7 s and back in over
+0.35 s (faster in, because fading in is the "someone is talking to me" case), cosine-eased. The place
+only starts fading in once it is baked.
+E4. **Double-tap the goggles to see your room** (Quest-style), and again to go back. Detected from the
+accelerometer (core `DoubleTapDetector`): two sharp jolts 90-450 ms apart after calm, each under 60 ms;
+long bumps, head nods and fast head turns (gyroscope) never count. Only does something while a place is
+chosen. While peeking, the camera picture is shown fully solid even if passthrough is off. Threshold
+untuned on real goggles: every tap is logged as "Tap: N m/s2" (tag DeskVR-Taps). Settings switch
+"Double-tap the goggles to see your room" turns it off. No hand gesture was added (the bug-sweep thread
+owns new hand gestures; the double-tap can't collide with any of them).
+E5. **Hands stay in front.** Hands are drawn after the place and the screens exactly as before, from the
+camera picture, so in a place you see your real hands over everything (a headset's "passthrough
+hands"). Nothing in the pinch/touch/click path changed.
+E6. Recording follows what you see: in a place the video is 90 deg wide like passthrough-off.
+
+P1. **Pin a screen to the room**: a pin button on every screen's top bar. A pinned screen hangs on an
+ARCore anchor, so walking across the room leaves it where it is. The walking limit was raised from 1.5 m
+to 8 m (core `PositionFusion.maxRadiusM`). Moving a pinned screen with a fist pins it again where it is
+dropped. Recenter, Gather and layouts leave pinned screens where they are. Needs position tracking (on by
+default); without it the pin button says so.
+P2. **Coming back later** (goggles off, app closed): ARCore's own anchors do not survive a session, and
+Cloud Anchors would send pictures of his room to Google and need a Google Cloud key, so neither is used.
+Instead, when he pins, DeskVR saves a small grey picture of what he is looking at (the wall behind the
+screen) as a room landmark (ARCore Augmented Images, built in, no extra library). Next session, when ARCore
+recognises a landmark, every pinned screen glides back to its exact spot. The pin positions are saved
+in the layout (format v3) relative to that room frame (core `RoomFrame`).
+P3. **Degrades, never dumps screens on the floor.** Until a landmark is recognised, pinned screens sit
+where they were relative to where he sits (close if he sits at the same desk). Tracking lost: everything
+holds still. A recognition that would put any screen more than 1.6 m below or 2.5 m above his eyes or
+more than 8 m away is ignored. After 60 s of tracking without recognising the room, DeskVR learns the
+room afresh where he is (pins stay where they are now). A landmark ARCore refuses (plain wall) gives a
+tip: a poster or shelf behind the screen helps.
+P4. **Honest limits.** The S23 has one camera for tracking: ARCore's position drifts a few cm per metre
+walked and re-recognising a picture depends on light and how flat/detailed the spot is. Expect pinned
+screens to come back within a few cm when the landmark is seen, and only seat-relative (tens of cm) when
+it isn't. None of this has been tried on the phone yet.
+
 ## Things deliberately left out
 
-39. **Position tracking (6DoF) is off by default**: seated, rotation only, unless turned on in Settings (see 78).
+39. **Position tracking (6DoF)**: on by default since 10 Dec (Dylan's choice); room pinning needs it (P1).
 40. **No user-agent spoofing**, per the brief.
 41. **No analytics, crash reporting or frame saving.** Frames stay in memory and are dropped after use;
     the only exception is a recording you start yourself with Record (R1), saved on the phone only.

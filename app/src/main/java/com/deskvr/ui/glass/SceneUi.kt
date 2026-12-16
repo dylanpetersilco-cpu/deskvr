@@ -106,11 +106,11 @@ object WindowChrome {
                 val icon = when (id) {
                     "back" -> "back"; "reload" -> "reload"; "rotate" -> "rotate"; "size" -> "size"; "curve" -> "curve"
                     "lock" -> if (e.state.aspectLocked) "lock" else "unlock"
-                    "orient" -> "orient"; "min" -> "minimize"; "max" -> "maximize"; "res" -> "pc"
+                    "orient" -> "orient"; "min" -> "minimize"; "max" -> "maximize"; "res" -> "pc"; "pin" -> "pin"
                     else -> "more"
                 }
                 val st = Controls.State(ctx.anim.hover(key + id, e.hoveredButton == id, nowMs), 0f, false, false)
-                val selected = (id == "curve" && e.state.curved) || (id == "orient" && (e.state.tilt != 0f || e.state.turn != 0f))
+                val selected = (id == "curve" && e.state.curved) || (id == "pin" && e.state.pinned) || (id == "orient" && (e.state.tilt != 0f || e.state.turn != 0f))
                 val style = if (selected) ControlStyle.SELECTED else ControlStyle.GHOST
                 Controls.button(ctx, pf, rr, st, style, icon = icon)
             }

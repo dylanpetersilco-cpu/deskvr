@@ -12,7 +12,11 @@ import com.deskvr.core.hand.Yuv
 import com.deskvr.core.head.PositionFusion
 import com.deskvr.core.math.Vec3
 import com.deskvr.hand.HandTracker
+import com.google.ar.core.Anchor
 import com.google.ar.core.ArCoreApk
+import com.google.ar.core.AugmentedImage
+import com.google.ar.core.AugmentedImageDatabase
+import com.google.ar.core.Pose
 import com.google.ar.core.CameraConfig
 import com.google.ar.core.CameraConfigFilter
 import com.google.ar.core.Config
@@ -64,6 +68,9 @@ class ArCoreCamera(
         private set
     @Volatile var running = false
         private set
+    /** Changes whenever a new ARCore session (a new, unrelated world) starts; anchors from an older one are gone. */
+    @Volatile var sessionId = 0
+        private set
 
     /** Called once on the GL thread when the camera's intrinsics are known (for the hand projector). */
     var onCameraDescribed: ((CameraDescription) -> Unit)? = null
@@ -80,6 +87,7 @@ class ArCoreCamera(
                 val s = Session(activity)
                 configure(s)
                 session = s
+                sessionId++
                 boundTexture = 0
                 geometrySet = false
             }
@@ -117,13 +125,112 @@ class ArCoreCamera(
         describeCamera(cc.cameraId)
         val rotation = (sensorOrientation - degrees(displayRotation()) + 360) % 360
         passthrough.useArCore(cc.textureSize.width, cc.textureSize.height, rotation)
-        s.configure(Config(s).apply {
-            updateMode = Config.UpdateMode.LATEST_CAMERA_IMAGE // never block the 120 Hz render loop
-            focusMode = Config.FocusMode.AUTO
-            planeFindingMode = Config.PlaneFindingMode.DISABLED
-            lightEstimationMode = Config.LightEstimationMode.DISABLED
-            depthMode = Config.DepthMode.DISABLED
-        })
+        s.configure(baseConfig(s, null))
+    }
+
+    private fun baseConfig(s: Session, db: AugmentedImageDatabase?) = Config(s).apply {
+        updateMode = Config.UpdateMode.LATEST_CAMERA_IMAGE // never block the 120 Hz render loop
+        focusMode = Config.FocusMode.AUTO
+        planeFindingMode = Config.PlaneFindingMode.DISABLED
+        lightEstimationMode = Config.LightEstimationMode.DISABLED
+        depthMode = Config.DepthMode.DISABLED
+        // Room landmarks (pictures of flat, detailed spots) for pinned screens; see room.RoomPinning.
+        if (db != null) augmentedImageDatabase = db
+    }
+
+    // ------------------------------------------------------------------ room pinning (anchors + landmarks)
+
+    /** A room landmark ARCore saw this frame, fully tracked: centre position, its +X axis, its measured width. */
+    class Sighting(val name: String, val pos: Vec3, val xAxis: Vec3, val widthM: Float)
+
+    /** Landmarks fully tracked in the last [onGlFrame]. */
+    val sightings = ArrayList<Sighting>()
+    @Volatile private var pendingDb: AugmentedImageDatabase? = null
+    private var capture: ((Bitmap) -> Unit)? = null
+    private val dbWorker = Executors.newSingleThreadExecutor { Thread(it, "deskvr-arcore-landmarks") }
+
+    /** GL thread. A point fixed to the real room (ARCore world), or null if ARCore can't make one now. */
+    fun createAnchor(arPos: Vec3): Anchor? = try {
+        session?.takeIf { running && trackingState == "tracking" }?.createAnchor(Pose.makeTranslation(arPos.x, arPos.y, arPos.z))
+    } catch (e: Exception) { Log.w(TAG, "Anchor refused: ${e.message}"); null }
+
+    /** Where [a] is now (ARCore world), or null while ARCore isn't sure (it is then left where it was). */
+    fun anchorPosition(a: Anchor): Vec3? =
+        if (a.trackingState == TrackingState.TRACKING) a.pose.let { Vec3(it.tx(), it.ty(), it.tz()) } else null
+
+    /** The next camera picture's centre, upright, as a grey picture (for a new landmark). GL thread. */
+    fun captureCentre(onPicture: (Bitmap) -> Unit) { capture = onPicture }
+
+    /**
+     * Builds ARCore's picture list from [landmarks] (name, picture, width in metres or 0 if not known yet) on a
+     * worker thread; it is switched on in the next [onGlFrame]. [onResult] gets the names ARCore refused
+     * (too little detail to be found again), on the worker thread.
+     */
+    fun setLandmarks(landmarks: List<Triple<String, Bitmap, Float>>, onResult: (refused: List<String>) -> Unit) {
+        val s = session ?: return
+        dbWorker.execute {
+            val refused = ArrayList<String>()
+            try {
+                val db = AugmentedImageDatabase(s)
+                for ((name, bmp, w) in landmarks) {
+                    try { if (w > 0f) db.addImage(name, bmp, w) else db.addImage(name, bmp) }
+                    catch (e: Exception) { Log.w(TAG, "Landmark $name refused: ${e.javaClass.simpleName}"); refused += name }
+                }
+                pendingDb = db
+                Log.i(TAG, "Landmarks: ${landmarks.size - refused.size} ready, ${refused.size} refused")
+            } catch (e: Exception) {
+                Log.w(TAG, "Landmark list failed: ${e.message}")
+            }
+            onResult(refused)
+        }
+    }
+
+    private fun applyPendingDb(s: Session) {
+        val db = pendingDb ?: return
+        pendingDb = null
+        try { s.configure(baseConfig(s, db)) } catch (e: Exception) { Log.w(TAG, "Landmarks not switched on: ${e.message}") }
+    }
+
+    private fun collectSightings(frame: com.google.ar.core.Frame) {
+        sightings.clear()
+        for (img in frame.getUpdatedTrackables(AugmentedImage::class.java)) {
+            if (img.trackingState != TrackingState.TRACKING || img.trackingMethod != AugmentedImage.TrackingMethod.FULL_TRACKING) continue
+            val p = img.centerPose
+            val x = p.xAxis
+            sightings += Sighting(img.name, Vec3(p.tx(), p.ty(), p.tz()), Vec3(x[0], x[1], x[2]), img.extentX)
+        }
+    }
+
+    private fun captureIfAsked(frame: com.google.ar.core.Frame) {
+        val cb = capture ?: return
+        val image = try { frame.acquireCameraImage() } catch (_: Exception) { return }
+        capture = null
+        try {
+            val w = image.width; val h = image.height
+            val side = (minOf(w, h) * 3 / 4).coerceAtLeast(64)
+            val x0 = (w - side) / 2; val y0 = (h - side) / 2
+            val plane = image.planes[0]
+            val buf = plane.buffer; val stride = plane.rowStride
+            val px = IntArray(side * side)
+            for (yy in 0 until side) {
+                val row = (y0 + yy) * stride + x0
+                for (xx in 0 until side) {
+                    val v = buf.get(row + xx).toInt() and 0xFF
+                    px[yy * side + xx] = (0xFF shl 24) or (v shl 16) or (v shl 8) or v
+                }
+            }
+            var bmp = Bitmap.createBitmap(px, side, side, Bitmap.Config.ARGB_8888)
+            val turn = passthrough.rotationDegrees
+            if (turn % 360 != 0) {
+                val m = android.graphics.Matrix().apply { postRotate(turn.toFloat()) }
+                bmp = Bitmap.createBitmap(bmp, 0, 0, side, side, m, true)
+            }
+            cb(bmp)
+        } catch (e: Exception) {
+            Log.w(TAG, "Landmark picture failed: ${e.message}")
+        } finally {
+            image.close()
+        }
     }
 
     private fun describeCamera(id: String) {
@@ -159,8 +266,10 @@ class ArCoreCamera(
             s.setDisplayGeometry(displayRotation(), w, h)
             geometrySet = true
         }
+        applyPendingDb(s)
         val frame = try { s.update() } catch (e: Exception) { return null }
         passthrough.updateFromArCore(frame)
+        collectSightings(frame)
         val cam = frame.camera
         if (!describedCamera && cam.trackingState != TrackingState.STOPPED) describeIntrinsics(cam)
         feedHands(frame)
@@ -170,6 +279,7 @@ class ArCoreCamera(
             return null
         }
         trackingState = "tracking"
+        captureIfAsked(frame)
         val pose = cam.displayOrientedPose
         lastRotation = com.deskvr.core.math.Quat(pose.qw(), pose.qx(), pose.qy(), pose.qz())
         return Vec3(pose.tx(), pose.ty(), pose.tz()) to PositionFusion.yawFromZAxis(pose.zAxis)
@@ -255,6 +365,7 @@ class ArCoreCamera(
     fun release() {
         close()
         worker.shutdown()
+        dbWorker.shutdown()
     }
 
     private fun explain(e: Exception): String = when (e) {
