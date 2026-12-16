@@ -89,21 +89,30 @@ class WebMenuController(
 
     val isOpen get() = state != State.CLOSED
 
-    /** Menu position for a hand at [handPos] (world), head at origin with yaw [headYaw]. */
-    fun anchorFor(handPos: Vec3, headYaw: Float): Vec3 {
+    /**
+     * Menu position for a hand at [handPos] (world), head at [headPos] with yaw [headYaw]. With position
+     * tracking the head is not at the world origin: measuring from the origin put the menu on the wrong side
+     * of the hand and turned it to face a point the head had left.
+     */
+    fun anchorFor(handPos: Vec3, headYaw: Float, headPos: Vec3 = Vec3.ZERO): Vec3 {
         val right = Quat.fromYaw(headYaw).rotate(Vec3.RIGHT)
-        val lateral = handPos.dot(right)
+        val rel = handPos - headPos
+        val lateral = rel.dot(right)
         val toward = if (lateral >= 0f) -1f else 1f // move toward the midline
-        val raw = handPos + right * (toward * midlineOffset)
+        val raw = rel + right * (toward * midlineOffset)
         // Keep at least 25 cm from the head so it is readable.
         val d = raw.length()
-        return if (d < 0.25f) raw.normalized() * 0.25f else raw
+        return headPos + (if (d < 0.25f) raw.normalized() * 0.25f else raw)
     }
 
-    fun open(hand: Hand, handPos: Vec3, headYaw: Float, timeMs: Long) {
+    /** Where the head was at the last open/follow (the menu faces it). */
+    private var headAt: Vec3 = Vec3.ZERO
+
+    fun open(hand: Hand, handPos: Vec3, headYaw: Float, timeMs: Long, headPos: Vec3 = Vec3.ZERO) {
         state = State.FOLLOWING
         ownerHand = hand
-        center = anchorFor(handPos, headYaw)
+        headAt = headPos
+        center = anchorFor(handPos, headYaw, headPos)
         yaw = faceYaw(center)
         hovered = -1
         openAnim = 0f
@@ -111,9 +120,10 @@ class WebMenuController(
     }
 
     /** While the pose is held the menu smoothly follows the hand. */
-    fun follow(handPos: Vec3, headYaw: Float, dtSec: Float) {
+    fun follow(handPos: Vec3, headYaw: Float, dtSec: Float, headPos: Vec3 = Vec3.ZERO) {
         if (state != State.FOLLOWING) return
-        val target = anchorFor(handPos, headYaw)
+        headAt = headPos
+        val target = anchorFor(handPos, headYaw, headPos)
         val k = (1f - kotlin.math.exp(-dtSec * 12f)).coerceIn(0f, 1f)
         center = center.lerp(target, k)
         yaw = faceYaw(center)
@@ -187,7 +197,7 @@ class WebMenuController(
     }
 
     /** Yaw that makes the panel face the head (same convention as ScreenPose). */
-    private fun faceYaw(p: Vec3) = atan2(-p.x, -p.z)
+    private fun faceYaw(p: Vec3): Float { val d = p - headAt; return atan2(-d.x, -d.z) }
 
     companion object {
         const val BUTTON_RADIUS = 0.032f

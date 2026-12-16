@@ -206,6 +206,18 @@ class Stats:
 PLAIN_PATHS = {"/", "/app", "/DeskVR.apk", "/health"}
 
 
+def _open_encoder(tw: int, th: int, fps: int, kbps):
+    """H.264 encoder for a tw x th stream: the first working one not disabled this run. Without a GPU
+    encoder, anything above 1440p is sent at 1440p (libx264 can't keep 4K at 30 fps on a laptop CPU)."""
+    order = [n for n in video.ENCODER_ORDER if n not in _STALLED_ENCODERS] or ["libx264"]
+    enc = video.H264Encoder(tw, th, fps, kbps, order=order)
+    if not enc.info.hardware and tw * th > common.SOFTWARE_MAX_SIZE[0] * common.SOFTWARE_MAX_SIZE[1]:
+        enc.close()
+        tw, th = video.even_size(*common.fit_size(tw, th, *common.SOFTWARE_MAX_SIZE))
+        enc = video.H264Encoder(tw, th, fps, kbps, order=["libx264"])
+    return enc
+
+
 class Handler(BaseHTTPRequestHandler):
     cfg: common.Config = common.Config()
     pair: pairing.Pairing | None = None
@@ -434,13 +446,7 @@ class Handler(BaseHTTPRequestHandler):
                 mon = monitors[index]
                 tw, th = video.even_size(*common.fit_size(mon["width"], mon["height"], w, h))
                 try:
-                    order = [n for n in video.ENCODER_ORDER if n not in _STALLED_ENCODERS] or ["libx264"]
-                    enc = video.H264Encoder(tw, th, fps, kbps, order=order)
-                    if not enc.info.hardware and tw * th > common.SOFTWARE_MAX_SIZE[0] * common.SOFTWARE_MAX_SIZE[1]:
-                        # No GPU encoder: 4K in software would drop frames, so send 1440p instead.
-                        enc.close()
-                        tw, th = video.even_size(*common.fit_size(tw, th, *common.SOFTWARE_MAX_SIZE))
-                        enc = video.H264Encoder(tw, th, fps, kbps, order=["libx264"])
+                    enc = _open_encoder(tw, th, fps, kbps)
                 except Exception as e:
                     return self._deny(503, f"no H.264 encoder: {e}")
                 _keep_awake(True)
@@ -474,8 +480,8 @@ class Handler(BaseHTTPRequestHandler):
         tw, th = video.even_size(*common.fit_size(first.width, first.height, w, h))
         key = f"{self.client_address[0]}:{self.client_address[1]} window {hwnd}"
         try:
-            order = [n for n in video.ENCODER_ORDER if n not in _STALLED_ENCODERS] or ["libx264"]
-            enc = video.H264Encoder(tw, th, fps, kbps, order=order)
+            # Same software-encoder size cap as displays: a maximised window on a 4K monitor is 4K too.
+            enc = _open_encoder(tw, th, fps, kbps)
         except Exception as e:
             return self._deny(503, f"no H.264 encoder: {e}")
         mon = {"left": 0, "top": 0, "width": first.width, "height": first.height}

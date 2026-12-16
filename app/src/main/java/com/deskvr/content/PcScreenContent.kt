@@ -53,6 +53,10 @@ class PcScreenContent(
     private var resolution = ContentResolution(1920, 1080)
     private var lastPlan: StreamPlan? = null
     private val scroll = PcInput.ScrollAccumulator()
+    /** Flick-to-keep-scrolling after a pinch-drag scroll (web pages and DeX apps do this natively). */
+    private val fling = com.deskvr.core.interact.KineticScroll()
+    /** Where the wheel is aimed while a fling runs (the point the drag let go at). */
+    private var flingU = 0.5f; private var flingV = 0.5f
 
     /** True while the H.264 path is live (false: MJPEG, by choice, for a window, or after a fallback). */
     val isVideo get() = active is PcVideoContent
@@ -96,6 +100,10 @@ class PcScreenContent(
             lastPlan?.let { applyPlan(it) }
         }
         active.updateGl(nowMs, inView)
+        if (fling.flinging) {
+            val (du, dv) = fling.step(android.os.SystemClock.uptimeMillis())
+            if (control == null) fling.stop() else scrollDrag(flingU, flingV, du, dv)
+        }
     }
 
     override fun setResolution(resolution: ContentResolution) {
@@ -156,18 +164,23 @@ class PcScreenContent(
             is TouchEvent.DragEnd -> TouchEvent.DragEnd(fit(ev0.at, true)!!)
             TouchEvent.Cancel -> ev0
         }
+        val now = android.os.SystemClock.uptimeMillis()
+        // Any new pinch stops a page that is still gliding, like a finger on a phone screen.
+        if (ev is TouchEvent.Down || ev is TouchEvent.Click || ev is TouchEvent.DragStart || ev == TouchEvent.Cancel) fling.stop()
         when (ev) {
             is TouchEvent.Down -> c.move(ev.at.u, ev.at.v)
             is TouchEvent.Click -> c.click(ev.at.u, ev.at.v, PcInput.Button.LEFT)
             is TouchEvent.LongPress -> Unit // no right-click by holding: a held pinch is a left click on release
-            is TouchEvent.DragStart -> if (ev.afterLongPress) { dragMode = 2; lastU = ev.from.u; lastV = ev.from.v; c.down(ev.from.u, ev.from.v) } else { dragMode = 1; scroll.reset(); lastU = ev.from.u; lastV = ev.from.v }
+            is TouchEvent.DragStart -> if (ev.afterLongPress) { dragMode = 2; lastU = ev.from.u; lastV = ev.from.v; c.down(ev.from.u, ev.from.v) } else { dragMode = 1; scroll.reset(); lastU = ev.from.u; lastV = ev.from.v; fling.begin(ev.from.u, ev.from.v, now) }
             is TouchEvent.DragMove -> when (dragMode) {
                 2 -> crossTarget?.let { (m, u, v) -> c.moveOn(m, u, v) } ?: run { lastU = ev.at.u; lastV = ev.at.v; c.move(ev.at.u, ev.at.v) }
-                1 -> { scrollDrag(ev.at.u, ev.at.v, ev.at.u - lastU, ev.at.v - lastV); lastU = ev.at.u; lastV = ev.at.v }
+                1 -> { scrollDrag(ev.at.u, ev.at.v, ev.at.u - lastU, ev.at.v - lastV); lastU = ev.at.u; lastV = ev.at.v; fling.add(ev.at.u, ev.at.v, now) }
                 else -> Unit
             }
             is TouchEvent.DragEnd -> {
                 if (dragMode == 2) crossTarget?.let { (m, u, v) -> c.upOn(m, u, v) } ?: c.up(ev.at.u, ev.at.v)
+                // Let go of a scroll while still moving: the page keeps going and slows down.
+                if (dragMode == 1 && fling.release(now)) { flingU = lastU; flingV = lastV }
                 dragMode = 0; crossTarget = null; endScroll()
             }
             TouchEvent.Cancel -> {

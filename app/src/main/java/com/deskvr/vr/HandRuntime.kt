@@ -107,6 +107,8 @@ class HandRuntime(val hand: Hand, cfg: GestureConfig) {
     var hoverTarget: Target? = null
     var touching: Touching? = null
     var palmProgress = 0f
+    /** This hand reads as an open palm toward you, free (not pinching or holding): one half of the two-palm recenter. */
+    var palmOpen = false
 
     fun configure(cfg: GestureConfig) {
         classifier.config = cfg; depth.config = cfg; touch.config = cfg; web.config = cfg
@@ -134,7 +136,7 @@ class HandRuntime(val hand: Hand, cfg: GestureConfig) {
         landmarks = null; shown = null; world = null; touchRay = null; palmRay = null; mask = null; frontMask = null
         hoverTarget = null; shape = null; aim.clear()
         predictor.reset(); depth.reset(); classifier.reset(); hover.reset(); grabHover.reset()
-        gesture = HandGesture.NONE; wasPinching = false; pinchLife.reset(); reach = 0f
+        gesture = HandGesture.NONE; wasPinching = false; pinchLife.reset(); reach = 0f; palmOpen = false
     }
 
     private fun palmOf(w: Array<Vec3>): Vec3 =

@@ -56,6 +56,11 @@ class ViewRecorder private constructor(
     private var samplesWritten = 0
     private var videoDone = false
     private var audioDone = audio == null
+    /**
+     * The microphone stopped before its track was added (taken by another app, or the audio encoder
+     * failed). The muxer then starts with the video track alone: the video must not be lost with the sound.
+     */
+    private var audioFailed = false
     private var lastVideoPtsUs = -1L
     private var lastAudioPtsUs = -1L
     /** Encoded samples that arrive before the muxer has every track (copied, then written in order). */
@@ -116,12 +121,17 @@ class ViewRecorder private constructor(
                     if (inIdx >= 0) {
                         val inBuf = codec.getInputBuffer(inIdx)!!
                         inBuf.clear()
-                        val n = rec.read(chunk, 0, minOf(chunk.size, inBuf.remaining())).coerceAtLeast(0)
+                        val got = rec.read(chunk, 0, minOf(chunk.size, inBuf.remaining()))
+                        // A negative count is an error (microphone taken away, audio server died): it stays
+                        // that way, so end the sound track here instead of spinning on empty buffers.
+                        val micGone = got < 0
+                        if (micGone) Log.w(TAG, "microphone read failed ($got): rest of the video is silent")
+                        val n = got.coerceAtLeast(0)
                         if (startUs < 0) startUs = System.nanoTime() / 1000
                         val ptsUs = startUs + framesRead * 1_000_000L / RecordingSpec.AUDIO_SAMPLE_RATE
                         framesRead += n / 2 // 16-bit mono
                         inBuf.put(chunk, 0, n)
-                        val eos = stopping.get()
+                        val eos = stopping.get() || micGone
                         codec.queueInputBuffer(inIdx, 0, n, ptsUs, if (eos) MediaCodec.BUFFER_FLAG_END_OF_STREAM else 0)
                         if (eos) eosQueued = true
                     }
@@ -146,7 +156,14 @@ class ViewRecorder private constructor(
             try { rec.stop() } catch (_: Exception) {}
             rec.release()
         }
-        synchronized(lock) { audioDone = true }
+        synchronized(lock) {
+            audioDone = true
+            if (audioTrack < 0 && !muxerStarted) {
+                // No sound track ever arrived: go on with video only (startMuxerIfReady sees audioFailed).
+                audioFailed = true
+                startMuxerIfReady()
+            }
+        }
         finishIfDone()
     }
 
@@ -156,18 +173,27 @@ class ViewRecorder private constructor(
         synchronized(lock) {
             if (muxerStarted) return
             if (isVideo && videoTrack < 0) videoTrack = muxer.addTrack(format)
-            if (!isVideo && audioTrack < 0) audioTrack = muxer.addTrack(format)
-            if (videoTrack >= 0 && (audio == null || audioTrack >= 0)) {
-                muxer.start(); muxerStarted = true
-                for ((v, bytes, i) in pending) writeLocked(v, ByteBuffer.wrap(bytes), i)
-                pending.clear()
-            }
+            if (!isVideo && audioTrack < 0 && !audioFailed) audioTrack = muxer.addTrack(format)
+            startMuxerIfReady()
         }
+    }
+
+    /** Holding [lock]: starts the file once every track it will have is known, and writes what waited. */
+    private fun startMuxerIfReady() {
+        if (muxerStarted || videoTrack < 0) return
+        if (audio != null && audioTrack < 0 && !audioFailed) return
+        muxer.start(); muxerStarted = true
+        for ((v, bytes, i) in pending) {
+            if (!v && audioTrack < 0) continue
+            writeLocked(v, ByteBuffer.wrap(bytes), i)
+        }
+        pending.clear()
     }
 
     private fun write(isVideo: Boolean, buf: ByteBuffer, info: MediaCodec.BufferInfo) {
         synchronized(lock) {
             buf.position(info.offset); buf.limit(info.offset + info.size)
+            if (!isVideo && audioFailed) return
             if (!muxerStarted) {
                 if (pending.size < 600) {
                     val copy = ByteArray(info.size); buf.get(copy)
