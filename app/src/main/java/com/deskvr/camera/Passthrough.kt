@@ -120,6 +120,8 @@ class Passthrough {
         arMode = true
     }
 
+    fun setArRotation(rotation: Int) { if (arMode) { rotationDegrees = rotation; arMatrixReady = false } }
+
     /** GL thread: the texture ARCore should write into (made on first use, and again after the GL context is rebuilt). */
     fun arTextureGl(): Int {
         if (arTexture == 0) arTexture = GlUtil.genOesTexture()

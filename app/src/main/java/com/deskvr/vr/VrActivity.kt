@@ -75,10 +75,10 @@ class VrActivity : ComponentActivity(), SceneHost {
         if (BuildConfig.DEBUG && intent?.getBooleanExtra(EXTRA_CI_NO_HANDS, false) == true) {
             settings = settings.copy(handTrackingEnabled = false)
         }
-        // The manifest asks for landscape (power/volume buttons facing up). A headset that holds the
-        // phone the other way round sets "buttons facing down" in Settings: same picture, turned 180°.
-        requestedOrientation = if (settings.buttonsDown) ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
-            else ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        // Whichever way round the phone sits in the goggles, the phone's own gravity sensor picks the landscape
+        // that is upright (16 Dec: the saved "buttons facing down" no longer matched how the phone sat, so the
+        // camera picture and head tracking were 180 degrees out and the screens looked "sideways").
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         passthrough.extraTurnDeg = settings.cameraTurnDeg
         passthrough.mirror = settings.cameraMirror
 
@@ -93,7 +93,6 @@ class VrActivity : ComponentActivity(), SceneHost {
 
         @Suppress("DEPRECATION")
         displayRotation = windowManager.defaultDisplay.rotation
-        if (settings.buttonsDown && displayRotation == Surface.ROTATION_90) displayRotation = Surface.ROTATION_270
         passthrough.displayRotationDegrees = rotationDegrees(displayRotation)
         val dm = resources.displayMetrics
         val dpi = (dm.xdpi + dm.ydpi) / 2f
@@ -155,6 +154,7 @@ class VrActivity : ComponentActivity(), SceneHost {
             Log.i(TAG, "Display rotation now $r")
             displayRotation = r
             passthrough.displayRotationDegrees = rotationDegrees(r)
+            ar?.displayRotationChanged()
         }
     }
 

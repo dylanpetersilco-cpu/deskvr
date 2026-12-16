@@ -113,9 +113,7 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.bodySmall)
 
             GlassSection("Lenses and display") {
-                ChoiceRow("Power and volume buttons in the headset", listOf("Facing up" to false, "Facing down" to true), cur.buttonsDown) {
-                    update(cur.copy(buttonsDown = it))
-                }
+                // (No "buttons up / down" choice any more: the phone's gravity sensor picks the upright landscape.)
                 SliderRow("View size (how much of each lens the picture fills)", cur.viewSize * 100f, 50f..100f, "%.0f%%") {
                     update(cur.copy(viewSize = it / 100f))
                 }

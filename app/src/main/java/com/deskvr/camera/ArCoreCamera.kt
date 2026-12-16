@@ -128,6 +128,11 @@ class ArCoreCamera(
         s.configure(baseConfig(s, null))
     }
 
+    /** The phone turned to the other landscape: the camera picture turns with it (ARCore's own geometry follows per frame). */
+    fun displayRotationChanged() {
+        passthrough.setArRotation((sensorOrientation - degrees(displayRotation()) + 360) % 360)
+    }
+
     private fun baseConfig(s: Session, db: AugmentedImageDatabase?) = Config(s).apply {
         updateMode = Config.UpdateMode.LATEST_CAMERA_IMAGE // never block the 120 Hz render loop
         focusMode = Config.FocusMode.AUTO

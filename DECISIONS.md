@@ -748,3 +748,10 @@ Dylan wants environments and room pins on the bar where passthrough is, easy to 
 Environment button opens the picker (Your room, Mountaintop, Space, Cinema: "Your room" is off). New dock button
 "Pin screens to room": on pins every open screen where it is; off unpins them all. The goggles double-tap and the
 per-screen pin button remain as extras.
+
+## 121. The phone picks its upright landscape itself (16 Dec)
+Dylan saw every screen "sideways". The phone's screenshot at VR start showed the camera picture upside down:
+the saved "power and volume buttons facing down" setting forced reverse landscape, which no longer matched how
+the phone sat in his goggles, and the start-up code even forced 270 degrees before Android had applied it. Now
+the VR view uses sensor landscape (gravity decides; no setting, as on a headset), and a later turn updates the
+ARCore camera picture rotation and the hand-tracking rotation, not only the head tracker.
