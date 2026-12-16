@@ -60,6 +60,10 @@ data class DeskVrSettings(
     val cameraLens: CameraLens = CameraLens.MAIN_WIDE,
     /** Position tracking (6DoF) with ARCore: leaning and shifting move the view. Off = rotation only (3DoF). On by default since Dylan chose it (10 Dec 2026): without it screens slid whenever the phone moved. */
     val positionTracking: Boolean = true,
+    /** Virtual place shown instead of your room (core.env.Environment name). "ROOM" = the real room (default). */
+    val environment: String = "ROOM",
+    /** Double-tap the goggles to fade the real room in and out while an environment is chosen. */
+    val doubleTapRoom: Boolean = true,
     /** Extra clockwise turn of the camera picture (0/90/180/270), only if it still looks wrong. */
     val cameraTurnDeg: Int = 0,
     /** Flip the camera picture left-to-right. */

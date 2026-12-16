@@ -22,6 +22,10 @@ data class ScreenState(
     val aspectLocked: Boolean = true,
     /** Hidden from view; its stream is paused. Brought back by Home (gather) or Show all. */
     val minimized: Boolean = false,
+    /** Pinned to a real place in the room (a wall, above the desk): stays there when you walk or take the goggles off. */
+    val pinned: Boolean = false,
+    /** Where a pinned screen is in the saved room frame (see core.room.RoomFrame), or null if the room isn't known. */
+    val roomPos: com.deskvr.core.math.Vec3? = null,
 ) {
     // Always drawn straight: tilt and turn (from old saved layouts) are ignored (Dylan, 12 Dec: no rotating).
     val rect: WorldRect get() = WorldRect.forScreen(pose, size, curved)
