@@ -23,6 +23,12 @@ rewritten in Kotlin: the virtual-display flags per Android version (`NewDisplayC
 input injection onto one display (`wrappers/InputManager`: `injectInputEvent` + `setDisplayId`) plus
 the keyboard placement call (`wrappers/WindowManager.setDisplayImePolicy`).
 
+**Grafika** (https://github.com/google/grafika, Apache-2.0, Copyright Google). The first-person
+recorder (`app/.../record/`) follows Grafika's well-known pattern for recording a GL scene: draw into a
+MediaCodec input surface as a second EGL window surface on the same context with a recordable config
+(`RecordFBOActivity`, `WindowSurface`), stamp frames with `eglPresentationTimeANDROID`, drain the
+encoder on its own thread into one MediaMuxer (`VideoEncoderCore`). Rewritten in Kotlin, no file copied.
+
 ## Phone app (Android), versions pinned in `gradle/libs.versions.toml`
 
 | Component | Version | Licence |

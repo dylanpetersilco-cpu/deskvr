@@ -120,7 +120,7 @@ object WindowChrome {
 
 /** The web-pose menu as glass discs on an arc, with a springy pop-in. */
 object MenuGlass {
-    private fun iconFor(g: Glyph) = when (g) { Glyph.GLOBE -> "browser"; Glyph.SPARK -> "assistant"; Glyph.PLAY -> "video"; Glyph.MONITOR -> "pc"; Glyph.RECENTER -> "recenter"; Glyph.APPS -> "grid2x2" }
+    private fun iconFor(g: Glyph) = when (g) { Glyph.GLOBE -> "browser"; Glyph.SPARK -> "assistant"; Glyph.PLAY -> "video"; Glyph.MONITOR -> "pc"; Glyph.RECENTER -> "recenter"; Glyph.APPS -> "grid2x2"; Glyph.TV -> "tv"; Glyph.CAMERA -> "camera" }
 
     /** Ease-out with a little overshoot (a spring feel without per-button state). */
     private fun pop(t: Float, reduce: Boolean): Float {
@@ -140,7 +140,7 @@ object MenuGlass {
             val dist = c.length().coerceAtLeast(0.2f)
             val m = UiMetrics.metersPerDp(dist, 1f)
             // Staggered pop so the arc unfolds from the centre out.
-            val stagger = (open * 1.3f - kotlin.math.abs(i - 1.5f) * 0.1f).coerceIn(0f, 1f)
+            val stagger = (open * 1.3f - kotlin.math.abs(i % 5 - 1.5f) * 0.1f).coerceIn(0f, 1f)
             val grow = pop(stagger, ctx.reduceMotion)
             val hovered = i == menu.hovered
             val h = ctx.anim.hover("menu$i", hovered, ctx.nowMs)

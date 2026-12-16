@@ -38,6 +38,7 @@ ICONS = {
     "webPose": "hand-metal", "window": "app-window", "unplug": "unplug",
     "lock": "lock", "unlock": "lock-open", "orient": "rotate-3d", "minimize": "minimize-2", "maximize": "maximize",
     "save": "save", "open": "folder-open",
+    "tv": "tv-minimal-play", "camera": "camera", "record": "circle-dot", "stop": "square",
 }
 
 def fmt(v):

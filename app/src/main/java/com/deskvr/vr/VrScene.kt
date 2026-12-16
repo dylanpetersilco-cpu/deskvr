@@ -53,6 +53,7 @@ import com.deskvr.core.math.Quat
 import com.deskvr.core.math.Ray
 import com.deskvr.core.math.Vec3
 import com.deskvr.core.menu.MenuConfig
+import com.deskvr.core.menu.MenuItem
 import com.deskvr.core.menu.WebMenuController
 import com.deskvr.core.perf.FpsCounter
 import com.deskvr.core.perf.ThermalAction
@@ -91,6 +92,10 @@ import com.deskvr.core.screens.WorldRect
 import com.deskvr.feedback.Feedback
 import com.deskvr.gl.Draw
 import com.deskvr.gl.RenderTarget
+import com.deskvr.record.EncoderSurface
+import com.deskvr.record.ViewRecorder
+import com.deskvr.core.render.FramePacer
+import com.deskvr.core.render.RecordingSpec
 import com.deskvr.gl.Shaders
 import com.deskvr.hand.HandFrame
 import com.deskvr.hand.HandTracker
@@ -264,6 +269,16 @@ class VrScene(
     private var lastThermalOffer = -1
     private var lastThermal = 0
 
+    // "Record": the first-person view as a flat 16:9 video (see RecordingSpec)
+    private var recorder: ViewRecorder? = null
+    private var encoderSurface: EncoderSurface? = null
+    private val recordPacer = FramePacer()
+    private val recordLock = Any()
+    private val recProj = FloatArray(16)
+    private val recPassRect = FloatArray(4)
+    /** True while the recording view is being drawn (animations step only in the eye passes). */
+    private var recordingPass = false
+
     // matrices
     private val proj = FloatArray(16)
     private val view = FloatArray(16)
@@ -350,6 +365,8 @@ class VrScene(
     }
 
     fun release() {
+        stopRecording("VR closed")
+        releaseEncoderSurface()
         screens.forEach { it.content.releaseGl(); it.releaseChrome() }
         screens.clear()
         glass?.release(); glass = null
@@ -1184,6 +1201,7 @@ class VrScene(
         when {
             kind == null -> recenter(nowMs)
             kind == ScreenKind.DEX_DESKTOP -> openDexApps(nowMs)
+            dexMode && item.androidPackage.isNotEmpty() && openPhoneAppOnDex(item, nowMs) -> Unit
             dexMode && item.url.isNotEmpty() -> openWebOnDex(item.label, kind, item.url, nowMs)
             kind == ScreenKind.PC_MONITOR -> spawnPcScreen(nowMs)
             settings.appsOnPc && pcApi.configured -> openWebOnPc(item.label, item.url, nowMs)
@@ -1222,7 +1240,9 @@ class VrScene(
 
     private fun createContent(s: ScreenState): ScreenContent = when (s.kind) {
         ScreenKind.BROWSER, ScreenKind.CLAUDE, ScreenKind.YOUTUBE -> {
-            val item = MenuConfig.DEFAULT_ITEMS.firstOrNull { it.kind == s.kind }
+            // Disney+ and Instagram are browser screens too: name them by their page, not "Browser".
+            val item = MenuConfig.DEFAULT_ITEMS.firstOrNull { it.kind == s.kind && it.url.isNotEmpty() && it.url == s.source }
+                ?: MenuConfig.DEFAULT_ITEMS.firstOrNull { it.kind == s.kind }
             GeckoContent(context, s.source.ifBlank { item?.url ?: "https://www.google.com/" }, item?.label ?: "Web")
         }
         ScreenKind.PC_MONITOR -> {
@@ -1315,6 +1335,19 @@ class VrScene(
         val desk = spawnDexDesktop() ?: return
         (desk.content as? DexDisplayContent)?.launch(app.component, app.label)
         showMessage("Opening ${app.label} on the desktop…", nowMs, icon = "pc")
+    }
+
+    /**
+     * DeX mode, Disney+ / Instagram: the phone's own app on the phone desktop, when it is installed and
+     * the helper runs. Returns false (so the web page opens instead) when either is missing.
+     */
+    private fun openPhoneAppOnDex(item: MenuItem, nowMs: Long): Boolean {
+        if (DexBridge.service == null) return false
+        val app = (dexAppList.takeIf { it.isNotEmpty() } ?: try { DexApps.load(context).also { dexAppList = it } } catch (e: Exception) { emptyList() })
+            .firstOrNull { it.component.substringBefore('/') == item.androidPackage } ?: return false
+        Log.i(TAG, "Menu: ${item.label} opens the phone app ${app.component}")
+        openDexApp(app, ownWindow = false, nowMs)
+        return true
     }
 
     /**
@@ -1543,6 +1576,7 @@ class VrScene(
                 id == "keyboard" -> showKeyboard(!keyboardPanel.visible)
                 id == "passthrough" -> setPassthrough(!settings.passthroughEnabled, nowMs)
                 id == "recenter" -> recenter(nowMs)
+                id == "record" -> toggleRecording(nowMs)
                 id == "status" -> { syncSliders(); togglePopover(quick) }
             }
             layoutsPanel -> when {
@@ -1969,6 +2003,7 @@ class VrScene(
         }
         dock.running = screens.map { it.state.kind.name }.toSet()
         dock.passthroughOn = settings.passthroughEnabled
+        dock.recording = recorder?.isStopping == false
         dock.keyboardOpen = keyboardPanel.visible; dock.layoutsOpen = layoutsPanel.visible; dock.quickSettingsOpen = quick.visible
         quick.passthroughOn = settings.passthroughEnabled; quick.lowPower = settings.lowPowerMode; quick.refreshHz = eff.refreshHz
         keyboardPanel.listening = listening
@@ -2051,7 +2086,9 @@ class VrScene(
             Matrix.multiplyMM(headLockedVP, 0, proj, 0, eyeT, 0)
             target.bind()
             renderEye(nowMs)
+            if (recorder != null) drawRecordingDot(nowMs)
         }
+        recordFrameIfDue(nowMs)
         // Distortion pass, side by side.
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
         GLES30.glViewport(0, 0, viewW, viewH)
@@ -2094,7 +2131,7 @@ class VrScene(
             if (e.state.minimized) continue
             val p = CubicBezier.STANDARD.ease(e.spawnProgress(nowMs))
             e.focusAnim.set(if (e.id == focusedId || screens.size == 1) 1f else 0f)
-            e.focusAnim.step(16f, settings.reduceMotion)
+            if (!recordingPass) e.focusAnim.step(16f, settings.reduceMotion)
             val r = e.rect
             val scale = if (settings.reduceMotion) 1f else GlassTokens.Motion.panelOpenFromScale + (1f - GlassTokens.Motion.panelOpenFromScale) * p
             val rect = r.copy(halfWidth = r.halfWidth * scale, halfHeight = r.halfHeight * scale)
@@ -2157,6 +2194,97 @@ class VrScene(
             val up = toHead.cross(right)
             draw.ring(pc + toHead * 0.02f, right, up, 0.06f, 0.008f, h.palmProgress, FOCUS_COLOR)
         }
+    }
+
+    // ------------------------------------------------------------------ recording (first-person video)
+
+    /** Dock "Record": starts a recording, or stops the one running. GL thread. */
+    private fun toggleRecording(nowMs: Long) {
+        if (recorder != null) { stopRecording("stopped"); return }
+        releaseEncoderSurface()
+        val withMic = ViewRecorder.micAllowed(context)
+        val rec = try { ViewRecorder.create(context, withMic) } catch (e: Exception) {
+            Log.e(TAG, "Recording didn't start", e)
+            showMessage("Couldn't start recording: ${e.message}", nowMs, icon = "alert"); return
+        }
+        val surf = try { EncoderSurface(rec.inputSurface) } catch (e: Exception) {
+            Log.e(TAG, "Encoder surface refused", e)
+            rec.onFinished = { _, _ -> }
+            rec.stop()
+            showMessage("Couldn't start recording: this phone's graphics refused the video surface.", nowMs, icon = "alert"); return
+        }
+        rec.onFinished = { uri, why ->
+            // Background thread. The EGL surface is released on the GL thread.
+            post {
+                if (recorder === rec) recorder = null
+                releaseEncoderSurface()
+                val now = SystemClock.uptimeMillis()
+                val len = RecordingSpec.elapsedText(now - rec.startedAtMs)
+                if (uri != null) showMessage("Recording saved ($len): Gallery, Movies/DeskVR", now, icon = "check")
+                else showMessage("Recording not saved: $why", now, icon = "alert")
+            }
+        }
+        synchronized(recordLock) { recorder = rec; encoderSurface = surf }
+        recordPacer.reset()
+        Log.i(TAG, "Recording ${rec.width}x${rec.height}, sound=${rec.hasAudio} -> ${rec.fileName}")
+        feedback.click()
+        showMessage(if (rec.hasAudio) "Recording what you see, with the microphone" else "Recording what you see (no sound: microphone not allowed)", nowMs, icon = "record")
+    }
+
+    /** Ends a recording, from any thread (VrActivity calls it when VR pauses). The file finishes in the background. */
+    fun stopRecording(reason: String) {
+        val rec = synchronized(recordLock) { recorder } ?: return
+        if (rec.isStopping) return
+        Log.i(TAG, "Recording ending: $reason")
+        synchronized(recordLock) { rec.stop() }
+    }
+
+    private fun releaseEncoderSurface() {
+        val surf = synchronized(recordLock) { encoderSurface.also { encoderSurface = null } } ?: return
+        try { surf.release() } catch (e: Exception) { Log.w(TAG, "encoder surface release", e) }
+    }
+
+    /**
+     * Draws the recording view, 30 times a second: the same scene from between the eyes (no eye
+     * offset, no lens distortion), 16:9, as wide as the camera picture fills.
+     */
+    private fun recordFrameIfDue(nowMs: Long) {
+        val rec = recorder ?: return
+        val nowNs = System.nanoTime()
+        if (rec.isStopping || !recordPacer.due(nowNs)) return
+        synchronized(recordLock) {
+            val surf = encoderSurface ?: return
+            if (rec.isStopping) return
+            val showPass = settings.passthroughEnabled && passthrough.hasFrame
+            computePassRect(recPassRect)
+            val hfov = RecordingSpec.horizontalFovDeg(showPass, recPassRect[2], recPassRect[3], recPassRect[0], recPassRect[1], 20f)
+            EyeGeometry.perspective(RecordingSpec.verticalFovDeg(hfov), rec.width.toFloat() / rec.height, 0.05f, 100f, recProj)
+            Matrix.setIdentityM(eyeT, 0)
+            Matrix.multiplyMM(view, 0, eyeT, 0, rot, 0)
+            if (headPos != Vec3.ZERO) Matrix.translateM(view, 0, -headPos.x, -headPos.y, -headPos.z)
+            Matrix.multiplyMM(draw.viewProj, 0, recProj, 0, view, 0)
+            Matrix.multiplyMM(headLockedVP, 0, recProj, 0, eyeT, 0)
+            val ok = surf.frame(nowNs) {
+                GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+                GLES30.glViewport(0, 0, rec.width, rec.height)
+                recordingPass = true
+                try { renderEye(nowMs) } finally { recordingPass = false }
+            }
+            if (!ok) { Log.e(TAG, "Encoder surface stopped taking frames"); rec.stop() }
+        }
+    }
+
+    /** A small red dot near the top left of your view while recording (not in the video itself). */
+    private fun drawRecordingDot(nowMs: Long) {
+        val rec = recorder ?: return
+        if (rec.isStopping) return
+        // Gently pulses, like a camera's tally light.
+        val a = 0.75f + 0.25f * kotlin.math.sin((nowMs - rec.startedAtMs) / 300f)
+        val col = floatArrayOf(RECORD_COLOR[0], RECORD_COLOR[1], RECORD_COLOR[2], a)
+        GLES30.glDisable(GLES30.GL_DEPTH_TEST)
+        val p = headPos + headQ.rotate(Vec3(-0.17f, 0.13f, -1f))
+        draw.disc(p, headQ.rotate(Vec3.RIGHT), headQ.rotate(Vec3.UP), 0.008f, col)
+        GLES30.glEnable(GLES30.GL_DEPTH_TEST)
     }
 
     /** Where the passthrough quad sits in head space (used by glass to sample the blurred camera). */
@@ -2239,6 +2367,7 @@ class VrScene(
         private const val TAG = "DeskVR-Scene"
         private val FOCUS_COLOR = Draw.rgba(0x409CFFFFL)
         private val GAZE_COLOR = Draw.rgba(0xF2F6FFD9L)
+        private val RECORD_COLOR = Draw.rgba(0xFF3B30FFL)
         private val LOADING_COLOR = Draw.rgba(0x1C2230FFL)
         private val LETTERBOX_COLOR = Draw.rgba(0x050608FFL)
         private const val HAND_LOST_MS = 200L

@@ -188,6 +188,12 @@ The cable carries data, not video, so any USB-C cable that transfers data works.
 4. Video: Settings > **Windows PC** > Video (Auto / H.264 / MJPEG), frame rate and bitrate. App
    windows always use MJPEG.
 5. Something wrong? Settings > **Check my setup**, then **Copy debug report**.
+6. **Record a video of what you see** (for YouTube): pinch **Record what you see** on the dock (the
+   circle button next to Recenter). A red dot shows top-left while it runs; pinch the same button
+   (now a square, "Stop recording") to finish. The video is a normal 1080p 16:9 MP4 with your
+   microphone, one view (not the two lens views), in the phone's Gallery under **Movies/DeskVR**.
+7. The hand-pose app menu has **Browser, Claude, YouTube, Disney+, Instagram, PC Screen** and
+   **Recenter** (two rows).
 
 ## 5e. Samsung DeX mode (phone only, no PC)
 
