@@ -135,6 +135,15 @@ class DexTest {
         for (s in DexSetupState.entries) assertTrue(DexSetup.steps(s).isNotEmpty())
     }
 
+    @Test fun headlineSaysHowToRestartShizuku() {
+        assertEquals(null, DexSetup.headline(DexSetupState.READY))
+        for (s in DexSetupState.entries.filter { it != DexSetupState.READY }) assertTrue(!DexSetup.headline(s).isNullOrBlank())
+        // After a phone restart: both ways to start it again are named.
+        val line = DexSetup.headline(DexSetupState.NOT_RUNNING)!!
+        assertTrue("Start-Shizuku.cmd" in line && "Open Shizuku" in line)
+        assertTrue(DexSetup.steps(DexSetupState.NOT_RUNNING).any { "Start-Shizuku.cmd" in it })
+    }
+
     @Test fun limitsOneDesktopAndFourDisplays() {
         val one = listOf(st(1, ScreenKind.DEX_DESKTOP))
         assertFalse(ScreenLimits.canAdd(one, ScreenKind.DEX_DESKTOP))

@@ -334,6 +334,15 @@ class VrScene(
             if (dexMode) {
                 if (screens.none { it.state.kind == ScreenKind.DEX_DESKTOP }) spawnDexDesktop(announce = false)
                 applyEffectiveSettings()
+                // Shizuku stops on every phone restart: say so at once, with how to start it again,
+                // instead of leaving a desktop that never appears.
+                Thread({
+                    val line = com.deskvr.core.dex.DexSetup.headline(DexBridge.setupState(context))
+                    if (line != null) {
+                        Log.w(TAG, "DeX mode without the helper: $line")
+                        post { showMessage(line, SystemClock.uptimeMillis(), icon = "alert") }
+                    }
+                }, "deskvr-dex-check").apply { isDaemon = true }.start()
                 return
             }
             // First start (nothing saved): the PC is the computer, so open its monitors, not a phone browser.
@@ -1374,7 +1383,8 @@ class VrScene(
                 val ready = DexBridge.service != null || DexBridge.setupState(context) == com.deskvr.core.dex.DexSetupState.READY
                 dexApps.message = when {
                     list.isEmpty() -> "No apps found."
-                    !ready -> "Android apps need Shizuku running (see DeX setup on the phone's start screen)."
+                    !ready -> com.deskvr.core.dex.DexSetup.headline(DexBridge.setupState(context))
+                        ?: "Android apps need Shizuku running (see DeX setup on the phone's start screen)."
                     else -> "Pinch an app. Back: the arrow on its screen. Type with a Bluetooth keyboard or the Keyboard button."
                 }
             }

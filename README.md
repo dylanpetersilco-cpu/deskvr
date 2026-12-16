@@ -215,7 +215,9 @@ DeskVR's helper use the phone's own "shell" rights (no PC, no root).
    choose **Start via Wireless debugging**. The first time it asks you to pair once through a
    notification; Shizuku shows each step.
 3. Back in DeskVR tap **Allow DeskVR** and choose **Allow**. The card says **Status: ready**.
-4. After every phone restart, open Shizuku and start it again (step 2, no pairing).
+4. After every phone restart Shizuku stops. Start it again either way: plug the phone into the laptop
+   and double-click **Start-Shizuku.cmd** in the DeskVR folder (no Wi-Fi needed), or do step 2 again
+   (no pairing). DeskVR tells you on the start screen and in the headset when Shizuku isn't running.
 
 Without Shizuku, DeX mode still starts, with DeskVR's built-in web screens (Browser, Claude,
 YouTube) instead of Android apps.

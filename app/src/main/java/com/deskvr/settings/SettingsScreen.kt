@@ -106,6 +106,7 @@ fun SettingsScreen(
             } else OutlinedButton(onClick = startDex, modifier = Modifier.fillMaxWidth().height(64.dp), shape = CircleShape) {
                 Text("Samsung DeX mode (phone only)", style = MaterialTheme.typography.titleLarge)
             }
+            DexStartStatus()
             Text("Laptop / PC: your Windows screens in the headset. DeX mode: no PC needed; your phone's Android apps on a desktop in the headset.",
                 style = MaterialTheme.typography.bodySmall)
             OutlinedButton(onClick = onSelfTest, modifier = Modifier.fillMaxWidth(), shape = CircleShape) { Text("Check my setup") }
@@ -408,6 +409,36 @@ private fun PcSetup(cur: DeskVrSettings, deviceModel: String, update: (DeskVrSet
     }
 }
 
+
+/**
+ * Under the DeX button on the start screen: says plainly, before the phone goes into the headset,
+ * when Android apps won't open (above all "Shizuku stopped because the phone restarted") and how to
+ * fix it. Nothing is shown when DeX mode is ready. Re-checked every 2 s, so it clears by itself once
+ * Shizuku is started from the laptop or the Shizuku app.
+ */
+@Composable
+private fun DexStartStatus() {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var state by remember { mutableStateOf(DexSetupState.READY) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            state = withContext(Dispatchers.IO) { DexBridge.setupState(ctx) }
+            kotlinx.coroutines.delay(2000)
+        }
+    }
+    val line = DexSetup.headline(state) ?: return
+    Text("DeX mode: $line", style = MaterialTheme.typography.bodyMedium, color = Color(0xFFFFC069), fontWeight = FontWeight.SemiBold)
+    when (state) {
+        DexSetupState.NOT_RUNNING, DexSetupState.DENIED -> OutlinedButton(onClick = {
+            ctx.packageManager.getLaunchIntentForPackage(Dex.SHIZUKU_PACKAGE)?.let {
+                ctx.startActivity(it.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+        }, shape = CircleShape, modifier = Modifier.fillMaxWidth()) { Text("Open Shizuku") }
+        DexSetupState.NEEDS_PERMISSION -> OutlinedButton(onClick = { DexBridge.requestPermission { } },
+            shape = CircleShape, modifier = Modifier.fillMaxWidth()) { Text("Allow DeskVR") }
+        else -> Unit
+    }
+}
 
 /**
  * DeX mode's one-time setup, step by step: Shizuku (free, open source) gives DeskVR's helper the

@@ -242,7 +242,7 @@ jobs:
       - name: Assemble dist
         shell: pwsh
         run: |
-          # dist holds exactly DeskVR.apk, DeskVR-PC.exe, INSTALL.md, QUICKSTART.md.
+          # dist holds exactly DeskVR.apk, DeskVR-PC.exe, INSTALL.md, QUICKSTART.md, Start-Shizuku.cmd (DeX mode).
           # An unsigned APK can't be installed, so without the signing secrets the debug-signed
           # build is shipped instead (installs fine; updates may need an uninstall first).
           $apk = Get-ChildItem apk -Filter *.apk | Where-Object { $_.Name -notlike "*unsigned*" } | Select-Object -First 1
@@ -260,7 +260,7 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "test-$($env:GITHUB_SHA.Substring(0,7))" dist\DeskVR-PC.exe dist\DeskVR.apk --clobber
+        run: gh release upload "test-$($env:GITHUB_SHA.Substring(0,7))" dist\DeskVR-PC.exe dist\DeskVR.apk dist\Start-Shizuku.cmd --clobber
       - uses: actions/upload-artifact@v4
         continue-on-error: true
         with:

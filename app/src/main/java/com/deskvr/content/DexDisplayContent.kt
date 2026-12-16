@@ -110,8 +110,9 @@ class DexDisplayContent(
         if (released) return
         if (svc == null) {
             pending.clear()
-            statusText = "Android apps need the Shizuku helper: ${DexBridge.status}"
-            onNotice("Android apps need Shizuku running. Browser, Claude and YouTube still open as DeskVR web screens.")
+            val why = com.deskvr.core.dex.DexSetup.headline(DexBridge.setupState(context)) ?: DexBridge.status
+            statusText = why
+            onNotice("$why Browser, Claude and YouTube still open as DeskVR web screens.")
             return
         }
         try {

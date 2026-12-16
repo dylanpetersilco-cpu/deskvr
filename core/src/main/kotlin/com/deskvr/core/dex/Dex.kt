@@ -154,10 +154,10 @@ object DexSetup {
             "1. Tap \"Get Shizuku\" and install it.",
             "2. Come back here; the next step appears.")
         DexSetupState.NOT_RUNNING -> listOf(
-            "Shizuku is installed but not started (it has to be started again after every phone restart).",
-            "1. Connect to any Wi-Fi (nothing leaves the phone; it talks to itself).",
-            "2. Tap \"Open Shizuku\", then \"Start via Wireless debugging\" and follow its steps (the first time it asks you to pair once from the notification).",
-            "3. Come back here when Shizuku says it is running.")
+            "Shizuku isn't running. It stops every time the phone restarts, so start it again:",
+            "Easiest, with the laptop: plug the phone in with the USB cable and double-click Start-Shizuku.cmd in the DeskVR folder.",
+            "Or on the phone alone: connect to any Wi-Fi, tap \"Open Shizuku\", then \"Start via Wireless debugging\" (the first time it asks you to pair once from the notification).",
+            "Come back here when Shizuku says it is running.")
         DexSetupState.TOO_OLD -> listOf(
             "Your Shizuku is too old for DeX mode.",
             "Tap \"Get Shizuku\" and install the newest version, then start it again.")
@@ -168,6 +168,19 @@ object DexSetup {
             "DeskVR was refused in Shizuku.",
             "Open Shizuku, go to its list of apps, and switch DeskVR on.")
         DexSetupState.READY -> listOf("Ready: Android apps open on a desktop in the headset.")
+    }
+
+    /**
+     * One line for the headset and the start screen when Android apps can't open yet, or null when
+     * they can. Short enough to read in VR; the full steps are on the start screen's DeX setup card.
+     */
+    fun headline(s: DexSetupState): String? = when (s) {
+        DexSetupState.READY -> null
+        DexSetupState.NOT_RUNNING -> "Shizuku isn't running (it stops when the phone restarts). Take the phone out and start it: Start-Shizuku.cmd on the laptop, or Open Shizuku > Start."
+        DexSetupState.NEEDS_PERMISSION -> "DeskVR isn't allowed in Shizuku yet. Take the phone out and tap Allow DeskVR under DeX setup."
+        DexSetupState.DENIED -> "DeskVR is switched off in Shizuku. Open Shizuku, Authorized applications, and switch DeskVR on."
+        DexSetupState.NOT_INSTALLED -> "Android apps need the free Shizuku app. See DeX setup on the start screen."
+        DexSetupState.TOO_OLD -> "Shizuku is too old for DeX mode. Install the newest Shizuku."
     }
 
     /** Without the helper DeX mode still starts, with DeskVR's own web screens instead of Android apps. */
