@@ -755,3 +755,10 @@ the saved "power and volume buttons facing down" setting forced reverse landscap
 the phone sat in his goggles, and the start-up code even forced 270 degrees before Android had applied it. Now
 the VR view uses sensor landscape (gravity decides; no setting, as on a headset), and a later turn updates the
 ARCore camera picture rotation and the hand-tracking rotation, not only the head tracker.
+
+## 122. Dock and panel buttons act when the pinch closes (16 Dec)
+"Pinching the Environment button does nothing." Panel buttons acted on release, and only if the hand was still
+over the button or hadn't dragged; Dylan holds pinches 0.5-2 s (today's log: drags at 567 and 726 ms), so opening
+the fingers moved the aim off a small dock button and the press was dropped. They now act on the pinch closing,
+as the app menu icons already did (that fixed the same complaint there), and each press is logged
+("Panel button: Dock environment").

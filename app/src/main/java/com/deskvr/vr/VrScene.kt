@@ -1032,9 +1032,15 @@ class VrScene(
             // App menu icons act as soon as the pinch closes. Waiting for the release (like other buttons) lost
             // Dylan's taps: opening a pinch often reads as a fist for a frame (cancel) or drifts off the icon.
             is Target.MenuButton -> if (ev is TouchEvent.Down) { Log.i(TAG, "Menu: icon ${tg.index} pinched"); selectMenuItem(tg.index, nowMs) }
-            is Target.PanelButtonT -> when {
-                ev is TouchEvent.Down -> { tg.panel.pressed = tg.id; feedback.touch() }
-                released && uiFires -> { feedback.click(); onPanelButton(tg.panel, tg.id, nowMs) }
+            // Dock and panel buttons act as soon as the pinch closes, like the app menu icons. Acting on release
+            // lost presses (16 Dec, "the Environment button does nothing"): Dylan holds a pinch for a second or
+            // more, the hand drifts and opening the fingers moves the aim off a small dock button, or reads as a
+            // fist for a frame, and the release was then thrown away.
+            is Target.PanelButtonT -> if (ev is TouchEvent.Down) {
+                tg.panel.pressed = tg.id
+                feedback.click()
+                Log.i(TAG, "Panel button: ${tg.panel.javaClass.simpleName} ${tg.id}")
+                onPanelButton(tg.panel, tg.id, nowMs)
             }
             is Target.KeyT -> when {
                 ev is TouchEvent.Down -> { keyboardPanel.pressed = KeyboardPanel.keyId(tg.key.row, tg.key.x); feedback.touch() }
