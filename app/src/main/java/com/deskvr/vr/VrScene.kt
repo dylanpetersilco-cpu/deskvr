@@ -1879,7 +1879,11 @@ class VrScene(
         if (p.visible) { p.visible = false; feedback.panelClosed(); return }
         for (o in listOf(quick, layoutsPanel, environmentsPanel, pcPicker, dexApps)) if (o !== p) o.visible = false
         val pitch = dock.placement.pitch + Math.toRadians(14.0).toFloat()
-        p.placeAt(dock.placement.yaw, pitch, GlassTokens.Layout.panelDistanceM)
+        // Never behind a screen: a screen pulled closer than the usual panel distance would hide the popover.
+        val nearest = screens.filter { !it.state.minimized }.minOfOrNull { it.state.pose.distance } ?: Float.MAX_VALUE
+        val dist = minOf(GlassTokens.Layout.panelDistanceM, nearest - 0.15f).coerceAtLeast(0.45f)
+        p.placeAt(dock.placement.yaw, pitch, dist)
+        Log.i(TAG, "Popover ${p.javaClass.simpleName} open at %.2f m".format(dist))
         p.visible = true
         feedback.panelOpened()
     }
