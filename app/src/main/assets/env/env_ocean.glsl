@@ -96,7 +96,9 @@ vec3 environment(vec3 d) {
     sand = mix(sand, vec3(0.12, 0.18, 0.2), rock);
     float weed = smoothstep(0.55, 0.75, snoise(vec3(p * 0.8, 9.0))) * rock;
     sand = mix(sand, vec3(0.05, 0.3, 0.15), weed);
-    sand += vec3(0.6, 0.9, 0.9) * caustic(p) * 0.45 * (1.0 - rock * 0.5);
+#ifndef DESKVR_BAKED
+    sand += vec3(0.6, 0.9, 0.9) * caustic(p) * 0.45 * (1.0 - rock * 0.5);   // in the app: live, moving (env_ocean_live.glsl)
+#endif
     float fog = exp(-t * 0.075);
     col = mix(col, sand * vec3(0.5, 0.85, 0.9), fog);
   }

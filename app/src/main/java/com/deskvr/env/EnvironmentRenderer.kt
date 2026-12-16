@@ -34,6 +34,12 @@ class EnvironmentRenderer(private val context: Context) {
     private var drawPos = -1
     private var drawInv = -1
     private var drawCube = -1
+    private var drawFloor = -1
+    private var drawTime = -1
+    /** Place the draw program was built for (each place may add its own live, moving layer). */
+    private var drawEnv: Environment? = null
+    private val particles = EnvParticles()
+    private val startMs = android.os.SystemClock.uptimeMillis()
     private var bakeProg = 0
     private var bakePos = -1
     private var uM = -1; private var uS = -1; private var uT = -1
@@ -49,7 +55,7 @@ class EnvironmentRenderer(private val context: Context) {
         if (!env.isVirtual) { release(); return }
         if (baked == env) return
         try {
-            ensureDrawProgram()
+            ensureDrawProgram(env)
             if (cube == 0) allocCube()
             if (fbo == 0) fbo = IntArray(1).also { GLES30.glGenFramebuffers(1, it, 0) }[0]
             if (bakeProg != 0) GLES30.glDeleteProgram(bakeProg)
@@ -118,13 +124,22 @@ class EnvironmentRenderer(private val context: Context) {
         return true
     }
 
-    /** Draws the place over the whole eye view (no depth written). [invViewProj] = inverse of the eye's view-projection. */
-    fun draw(invViewProj: FloatArray) {
-        if (!ready || drawProg == 0) return
+    /**
+     * Draws the place over the whole eye view (no depth written), then its floating particles.
+     * [viewProj] = the eye's view-projection (with head position), [invViewProj] its inverse.
+     */
+    fun draw(invViewProj: FloatArray, viewProj: FloatArray) {
+        val env = baked
+        if (!ready || drawProg == 0 || env == null) return
+        // Seconds for the moving parts; wrapped every 20 minutes so float precision never runs out (every
+        // loop in the shaders and particles is short, so the wrap is one jump, once in a long while).
+        val t = ((android.os.SystemClock.uptimeMillis() - startMs) % 1_200_000L) / 1000f
         GLES30.glDisable(GLES30.GL_DEPTH_TEST)
         GLES30.glDisable(GLES30.GL_BLEND)
         GLES30.glUseProgram(drawProg)
         GLES30.glUniformMatrix4fv(drawInv, 1, false, invViewProj, 0)
+        GLES30.glUniform3f(drawFloor, if (env.hasFloor) 1f else 0f, if (env.hasFloor) env.floorY else 0f, env.floorRadius)
+        GLES30.glUniform1f(drawTime, t)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_CUBE_MAP, cube)
         GLES30.glUniform1i(drawCube, 0)
@@ -135,6 +150,7 @@ class EnvironmentRenderer(private val context: Context) {
         GLES30.glDisableVertexAttribArray(drawPos)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_CUBE_MAP, 0)
         GLES30.glEnable(GLES30.GL_BLEND)
+        particles.draw(env, viewProj, invViewProj, t)
     }
 
     /** Frees the GPU memory (about 32 MB for the cube map and its mipmaps). */
@@ -145,20 +161,33 @@ class EnvironmentRenderer(private val context: Context) {
         if (bakeProg != 0) GLES30.glDeleteProgram(bakeProg)
         cube = 0; earthTex = 0; fbo = 0; bakeProg = 0
         baked = null; ready = false
+        particles.release()
     }
 
     /** The GL context was lost (VR paused): every handle is invalid, forget them without deleting. */
     fun onContextLost() {
-        cube = 0; earthTex = 0; fbo = 0; bakeProg = 0; drawProg = 0
+        cube = 0; earthTex = 0; fbo = 0; bakeProg = 0; drawProg = 0; drawEnv = null
         baked = null; ready = false
+        particles.onContextLost()
     }
 
-    private fun ensureDrawProgram() {
-        if (drawProg != 0) return
-        drawProg = GlUtil.program(DRAW_VS, DRAW_FS)
+    private fun ensureDrawProgram(env: Environment) {
+        if (drawProg != 0 && drawEnv == env) return
+        if (drawProg != 0) GLES30.glDeleteProgram(drawProg)
+        drawProg = 0
+        drawProg = try {
+            GlUtil.program(DRAW_VS, drawFragment(env))
+        } catch (e: Exception) {
+            // A live layer that won't compile on this GPU must not cost the whole place: draw it still.
+            Log.e(TAG, "Live layer for $env failed, drawing it without movement", e)
+            GlUtil.program(DRAW_VS, drawFragment(env, live = false))
+        }
+        drawEnv = env
         drawPos = GLES30.glGetAttribLocation(drawProg, "aPos")
         drawInv = GLES30.glGetUniformLocation(drawProg, "uInvViewProj")
         drawCube = GLES30.glGetUniformLocation(drawProg, "uCube")
+        drawFloor = GLES30.glGetUniformLocation(drawProg, "uFloor")
+        drawTime = GLES30.glGetUniformLocation(drawProg, "uTime")
     }
 
     private fun allocCube() {
@@ -191,8 +220,24 @@ class EnvironmentRenderer(private val context: Context) {
 
     private fun asset(name: String) = context.assets.open("env/$name").bufferedReader().use { it.readText() }
 
+    /** The place's live layer (env_<name>_live.glsl), or a pass-through when it has none. */
+    private fun liveSource(env: Environment): String = try {
+        asset("env_${env.name.lowercase()}_live.glsl")
+    } catch (e: java.io.IOException) {
+        PASS_LIVE
+    }
+
+    private fun drawFragment(env: Environment, live: Boolean = true): String = buildString {
+        append("#version 300 es\nprecision highp float;\nprecision highp int;\n")
+        append(asset("env_common.glsl")).append('\n')
+        append(if (live) liveSource(env) else PASS_LIVE).append('\n')
+        append(DRAW_FS_MAIN)
+    }
+
     private fun bakeFragment(env: Environment): String = buildString {
         append("#version 300 es\nprecision highp float;\nprecision highp int;\n")
+        // Parts a place draws live (moving) are left out of the bake: see env_*_live.glsl.
+        append("#define DESKVR_BAKED 1\n")
         append("uniform sampler2D uEarthDay;\n")
         append(asset("env_common.glsl")).append('\n')
         append(asset("env_${env.name.lowercase()}.glsl")).append('\n')
@@ -206,6 +251,7 @@ class EnvironmentRenderer(private val context: Context) {
         const val SIZE = 1024
         private const val STRIP = 64
         private const val STRIPS_PER_FRAME = 1
+        private const val PASS_LIVE = "vec3 live(vec3 col, vec3 d, vec3 eye, float t) { return col; }\n"
 
         /** Per face: major axis, direction of +s, direction of +t (OpenGL cube map convention). */
         private val FACES = arrayOf(
@@ -232,23 +278,40 @@ void main() {
 in vec2 aPos;
 uniform mat4 uInvViewProj;
 out vec3 vDir;
+out vec3 vNear;
 void main() {
     vec4 far = uInvViewProj * vec4(aPos, 1.0, 1.0);
     vec4 near = uInvViewProj * vec4(aPos, -1.0, 1.0);
-    vDir = far.xyz / far.w - near.xyz / near.w;
+    vNear = near.xyz / near.w;
+    vDir = far.xyz / far.w - vNear;
     gl_Position = vec4(aPos, 0.999, 1.0);
 }"""
 
-        private const val DRAW_FS = """#version 300 es
-precision mediump float;
+        /**
+         * After the place's own live() layer. The ground (uFloor: has ground, its height, its reach) is looked
+         * up where this eye's ray really meets it, so it has depth in stereo and shifts as you lean or walk; the
+         * cube map was baked from the start position (0,0,0), so the lookup direction is just the hit point.
+         */
+        private const val DRAW_FS_MAIN = """
 in vec3 vDir;
+in vec3 vNear;
 uniform samplerCube uCube;
+uniform vec3 uFloor;
+uniform float uTime;
 out vec4 o;
 void main() {
-    vec3 c = texture(uCube, normalize(vDir)).rgb;
+    vec3 d = normalize(vDir);
+    vec3 look = d;
+    if (uFloor.x > 0.5 && d.y < -1e-4) {
+        float t = (uFloor.y - vNear.y) / d.y;
+        vec3 hit = vNear + d * t;
+        if (t > 0.0 && (uFloor.z <= 0.0 || length(hit.xz) < uFloor.z)) look = normalize(hit);
+    }
+    vec3 c = texture(uCube, look).rgb;
+    c = live(c, d, vNear, uTime);
     // A touch of dither so the dark cinema and space don't band.
     float n = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
-    o = vec4(c + (n - 0.5) / 255.0, 1.0);
+    o = vec4(clamp(c, 0.0, 1.0) + (n - 0.5) / 255.0, 1.0);
 }"""
     }
 }

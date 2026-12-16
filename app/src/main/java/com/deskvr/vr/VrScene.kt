@@ -2288,7 +2288,7 @@ class VrScene(
         if (env) {
             // A virtual place instead of your room (behind everything; screens and hands draw over it).
             Matrix.invertM(invVP, 0, draw.viewProj, 0)
-            envRenderer?.draw(invVP)
+            envRenderer?.draw(invVP, draw.viewProj)
         } else if (g != null && (!showPass || settings.passthroughOpacity < 0.99f)) {
             // The void shows when passthrough is off, and behind a partly transparent passthrough.
             Matrix.invertM(invVP, 0, draw.viewProj, 0)

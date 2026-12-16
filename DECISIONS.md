@@ -677,6 +677,24 @@ sparkles, fish, sunset, aperture, orbit. The Black Hole and Northern Lights bake
 E8. **Picker with nine places**: two rows of five cards (1000 dp wide, cards 124 dp tall), the short last
 row centred, blurbs shortened to fit. Still a popover from the dock's Environment button; nothing else on
 the dock changed.
+E9. **A place you are in, not a picture (16 Dec, Dylan: "a full scene that I'm literally in, not just a
+photo")**. Every place already covered the whole sphere, above and below. What a baked cube map can't give
+is depth and movement, so two things are added on top of it. (a) The ground is looked up where each eye's
+ray really meets it (core `Environment.floorY`, the shader's ground height; Mountaintop only within its
+3.2 m summit), so the two eyes see it at its true distance and it slides correctly under you when you lean
+or walk; sky, mountains and space stay at infinity, which is right for things that far away. (b) Things
+floating around you in real 3D (`EnvParticles`, one GL_POINTS draw, all motion in the vertex shader): falling
+snow on the frozen lake and blowing snow on the mountaintop, rising bubbles and specks in the ocean, sparks
+over the grid, embers orbiting the black hole in its disk (hidden behind its shadow), spores on the alien
+world, dust in the cinema. None closer than 1.3 m, so they never sit among your screens or hands. Space has
+none: nothing near you in orbit.
+E10. **Moving parts (Dylan: "have a couple of them moving... like actual snow falling")**. Besides the
+particles, four places draw a live layer every frame (`env_<name>_live.glsl`, the bake leaves those parts
+out with `DESKVR_BAKED`): the neon grid scrolls toward you and pulses with rolling light waves, the aurora
+curtains ripple, the light patterns on the sea floor move and the shafts sway, and pulses of light run along
+the alien veins. All loops are seamless and cost a few noise lookups per pixel; if a live layer fails to
+compile on the phone, the place still shows, without movement. Not movable: the black hole's lensed disk
+itself (the orbiting embers carry its motion), Space and the Cinema backdrop.
 
 P1. **Pin a screen to the room**: a pin button on every screen's top bar. A pinned screen hangs on an
 ARCore anchor, so walking across the room leaves it where it is. The walking limit was raised from 1.5 m

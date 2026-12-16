@@ -91,7 +91,14 @@ class EnvironmentsAndRoomTest {
             val shader = java.io.File(envDir, "env_${env.name.lowercase()}.glsl")
             assertTrue("missing $shader", shader.isFile)
             assertTrue("$shader has no environment()", shader.readText().contains("vec3 environment(vec3 d)"))
+            // The ground drawn with depth must sit where the shader paints it.
+            if (env.hasFloor) assertTrue("$shader ground ${env.floorY}",
+                shader.readText().contains(String.format(java.util.Locale.US, "%.1f", -env.floorY)))
+            val live = java.io.File(envDir, "env_${env.name.lowercase()}_live.glsl")
+            if (live.isFile) assertTrue("$live has no live()", live.readText().contains("vec3 live(vec3 col, vec3 d, vec3 eye, float t)"))
         }
+        assertFalse(Environment.SPACE.hasFloor)
+        assertTrue(Environment.NEON.hasFloor)
     }
 
     // ---------------------------------------------------------------- double tap

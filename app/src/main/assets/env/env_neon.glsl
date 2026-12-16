@@ -28,7 +28,7 @@ vec3 neSky(vec3 d) {
     float k = (0.35 - sy) / 1.35;               // 0 at the first stripe, 1 at the bottom
     float period = 0.13;
     float f = fract((sy - 0.35) / period);
-    stripes = step(k * 0.75, f);                // gaps get wider toward the bottom
+    stripes = smoothstep(k * 0.75 - 0.04, k * 0.75 + 0.04, f) * smoothstep(1.0, 0.96, f);   // gaps widen toward the bottom
   }
   float disc = smoothstep(NE_SUN_R, NE_SUN_R - 0.004, a);
   col = mix(col, sunCol, disc * stripes);
@@ -77,6 +77,9 @@ vec3 environment(vec3 d) {
   // Far away the lines merge: blend to their average colour instead of shimmering.
   float merge = smoothstep(0.25, 0.9, max(w.x, w.y) * 4.0);
   float lit = mix(line + glow * 0.35, 0.22, merge);
+#ifdef DESKVR_BAKED
+  lit = 0.0;   // in the app the grid lines are drawn live, scrolling toward you (env_neon_live.glsl)
+#endif
   vec3 lineCol = mix(vec3(1.0, 0.15, 0.75), vec3(0.2, 0.85, 1.0), smoothstep(-0.4, 0.4, sin(atan(p.x, -p.y) * 0.0 + t * 0.02)));
   vec3 col = vec3(0.03, 0.0, 0.06) + lineCol * lit;
   // The sun's reflection streak in the floor straight ahead.
