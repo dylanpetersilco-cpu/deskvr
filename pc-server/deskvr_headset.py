@@ -176,11 +176,11 @@ def open_on_display(url: str, mon: dict, windows_mod, wait_s: float = 6.0, log=p
     before = windows_mod.foreground_window() if hasattr(windows_mod, "foreground_window") else None
     log(f"Open from headset: {url} -> display at x={mon.get('left')}, y={mon.get('top')}")
     allowed = BROWSER_EXES
-    app = claude_app_exe() if is_claude_url(url) else None
+    app = claude_app_command() if is_claude_url(url) else None
     if app:
         # Claude opens in the Claude desktop app, where Dylan is already signed in (16 Dec ask), not a browser tab.
         allowed = BROWSER_EXES | {"claude.exe"}
-        subprocess.Popen([app])  # noqa: S603  (fixed program path, no arguments from the headset)
+        subprocess.Popen(app)  # noqa: S603  (fixed program, no arguments from the headset)
     elif sys.platform == "win32":
         # A NEW browser window, so a browser you already have open (with your own tabs) stays where it is
         # (Dylan's Chrome window with his other tabs was moved onto the headset screen).
@@ -232,6 +232,37 @@ def claude_app_exe(env=None, isfile=os.path.isfile) -> str | None:
     ):
         if path and isfile(path):
             return path
+    return None
+
+
+_store_app_id: list[str | None] = []
+
+
+def claude_store_app_id(run=subprocess.run) -> str | None:
+    """App id of the Microsoft Store Claude app (e.g. "Claude_pzs8sxrjxfjjc!Claude"), or None. Looked up once."""
+    if _store_app_id:
+        return _store_app_id[0]
+    found = None
+    if sys.platform == "win32":
+        try:
+            out = run(["powershell", "-NoProfile", "-Command",
+                       "Get-StartApps | Where-Object { $_.Name -eq 'Claude' } | Select-Object -First 1 -ExpandProperty AppID"],
+                      capture_output=True, text=True, timeout=10, creationflags=0x08000000).stdout.strip()
+            found = out if out and "!" in out and "\n" not in out else None
+        except Exception:  # noqa: BLE001
+            found = None
+    _store_app_id.append(found)
+    return found
+
+
+def claude_app_command() -> list[str] | None:
+    """How to start the Claude desktop app: its program (installer version) or its Store app id, else None."""
+    exe = claude_app_exe()
+    if exe:
+        return [exe]
+    app_id = claude_store_app_id()
+    if app_id:
+        return ["explorer.exe", "shell:AppsFolder\\" + app_id]
     return None
 
 

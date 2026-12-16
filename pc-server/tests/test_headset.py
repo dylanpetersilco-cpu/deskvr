@@ -201,7 +201,7 @@ def test_a_chat_app_jumping_to_the_front_is_not_moved_but_the_new_browser_window
 def test_claude_opens_in_the_claude_app_when_it_is_installed(monkeypatch):
     started = []
     monkeypatch.setattr(hs.subprocess, "Popen", lambda cmd, **k: started.append(cmd))
-    monkeypatch.setattr(hs, "claude_app_exe", lambda: r"C:\Users\d\AppData\Local\AnthropicClaude\claude.exe")
+    monkeypatch.setattr(hs, "claude_app_command", lambda: [r"C:\Users\d\AppData\Local\AnthropicClaude\claude.exe"])
     monkeypatch.setattr(hs.time, "sleep", lambda s: None)
 
     class Seq(_FakeWindows):
@@ -227,3 +227,11 @@ def test_claude_app_is_found_only_where_it_is_installed():
     assert hs.claude_app_exe(env, isfile=lambda p: p.endswith("AnthropicClaude" + hs.os.sep + "claude.exe"))
     assert hs.claude_app_exe(env, isfile=lambda p: False) is None
     assert hs.is_claude_url("https://claude.ai/new") and not hs.is_claude_url("https://youtube.com/")
+
+
+def test_store_claude_app_starts_by_its_app_id(monkeypatch):
+    monkeypatch.setattr(hs, "claude_app_exe", lambda: None)
+    monkeypatch.setattr(hs, "claude_store_app_id", lambda: "Claude_pzs8sxrjxfjjc!Claude")
+    assert hs.claude_app_command() == ["explorer.exe", "shell:AppsFolder\\Claude_pzs8sxrjxfjjc!Claude"]
+    monkeypatch.setattr(hs, "claude_store_app_id", lambda: None)
+    assert hs.claude_app_command() is None
