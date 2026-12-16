@@ -1662,6 +1662,7 @@ class VrScene(
                 id == "passthrough" -> setPassthrough(!settings.passthroughEnabled, nowMs)
                 id == "recenter" -> recenter(nowMs)
                 id == "record" -> toggleRecording(nowMs)
+                id == "roompins" -> toggleAllRoomPins(nowMs)
                 id == "environment" -> {
                     environmentsPanel.chosen = roomFade.environment.name
                     environmentsPanel.doubleTapOn = settings.doubleTapRoom
@@ -1772,6 +1773,29 @@ class VrScene(
     }
 
     /** Environments popover: go to a virtual place (or back to your room). Fades smoothly once it is ready. */
+    /**
+     * The dock's "Pin screens to room" switch (16 Dec, Dylan wants both new features on the bar as easy
+     * on/off): on pins every open screen where it is now; off unpins them all. The per-screen pin stays.
+     */
+    private fun toggleAllRoomPins(nowMs: Long) {
+        val pinned = screens.filter { it.state.pinned }
+        if (pinned.isNotEmpty()) {
+            for (e in pinned) roomPins.toggle(arCamera, positionFusion, e, screens)
+            showMessage("Room pins off: screens move with layouts and recenter again", nowMs, icon = "pinOff")
+        } else {
+            val open = screens.filter { !it.state.minimized }
+            if (open.isEmpty()) { showMessage("Open a screen first, then pin it to your room", nowMs, icon = "alert"); return }
+            var last: Pair<String, String>? = null
+            var ok = 0
+            for (e in open) { val r = roomPins.toggle(arCamera, positionFusion, e, screens); last = r; if (e.state.pinned) ok++ }
+            if (ok == open.size) showMessage("Room pins on: your screens stay where they are when you walk around", nowMs, icon = "pin")
+            else last?.let { (msg, icon) -> showMessage(msg, nowMs, icon = icon) }
+        }
+        dock.roomPinsOn = screens.any { it.state.pinned }
+        Log.i(TAG, "Room pins: ${if (dock.roomPinsOn) "on" else "off"} (${screens.count { it.state.pinned }} pinned)")
+        layoutDirty = true
+    }
+
     private fun chooseEnvironment(env: com.deskvr.core.env.Environment, nowMs: Long) {
         environmentsPanel.chosen = env.name
         if (env == roomFade.environment && !roomFade.peek) return
@@ -2147,6 +2171,7 @@ class VrScene(
         dock.running = screens.map { it.state.kind.name }.toSet()
         dock.passthroughOn = settings.passthroughEnabled
         dock.recording = recorder?.isStopping == false
+        dock.roomPinsOn = screens.any { it.state.pinned }
         dock.keyboardOpen = keyboardPanel.visible; dock.layoutsOpen = layoutsPanel.visible; dock.environmentsOpen = environmentsPanel.visible; dock.quickSettingsOpen = quick.visible
         quick.passthroughOn = settings.passthroughEnabled; quick.lowPower = settings.lowPowerMode; quick.refreshHz = eff.refreshHz
         keyboardPanel.listening = listening

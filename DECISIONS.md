@@ -712,3 +712,9 @@ not restored at start and every PC display is opened; (b) the menu opens pages o
 unless the PC can't be reached; (c) Claude opens in the Claude desktop app when it is installed on the PC
 (%LOCALAPPDATA%\AnthropicClaude\claude.exe), moved onto the chosen headset display. Phone web pages keep their
 cookies between runs (GeckoView non-private profile), but Google sign-in may refuse an embedded browser.
+
+## 120. Both new features are switches on the dock (16 Dec)
+Dylan wants environments and room pins on the bar where passthrough is, easy to turn on and off. The dock's
+Environment button opens the picker (Your room, Mountaintop, Space, Cinema: "Your room" is off). New dock button
+"Pin screens to room": on pins every open screen where it is; off unpins them all. The goggles double-tap and the
+per-screen pin button remain as extras.
