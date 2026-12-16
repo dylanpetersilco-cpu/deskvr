@@ -703,3 +703,12 @@ the predicted landmarks. Now (a) the drag reference is reset to the ray's positi
 (b) inside the window only a 15 degree sweep counts as a drag, and (c) press and move measure on a ray through the
 palm built from the un-predicted landmarks, which closing the fingers barely moves. The click spot is unchanged
 (the pre-pinch aim). Test: GestureRegressionTest.rayMovingWhileTheFingersCloseStillClicks.
+
+## 119. VR starts with the PC's screens only; Claude opens in the Claude app, pages on the PC (16 Dec)
+Dylan: on start Claude and YouTube were already open, signed out; he wants the blank PC screens to fill himself, Claude
+in its app and YouTube signed in. Those two screens were phone web pages saved from an earlier session (the menu
+opened pages on the phone while the PC screens were still connecting). Now in PC mode (a) saved phone web pages are
+not restored at start and every PC display is opened; (b) the menu opens pages on the PC (his signed-in Chrome)
+unless the PC can't be reached; (c) Claude opens in the Claude desktop app when it is installed on the PC
+(%LOCALAPPDATA%\AnthropicClaude\claude.exe), moved onto the chosen headset display. Phone web pages keep their
+cookies between runs (GeckoView non-private profile), but Google sign-in may refuse an embedded browser.

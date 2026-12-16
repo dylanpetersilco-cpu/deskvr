@@ -322,7 +322,10 @@ class VrScene(
         // (Re)create screen contents for the new GL context.
         if (!restored) {
             restored = true
+            // PC mode starts with the PC's own screens only (16 Dec, Dylan: "I just want the four blank screens so I
+            // can put whatever I want on them"): web pages left open on the phone last time are not brought back.
             val saved = LayoutCodec.decode(host.loadLayout(), nextId).filter { fitsMode(it) }
+                .filter { dexMode || it.kind == ScreenKind.PC_MONITOR }
             if (!saved.isEmpty()) {
                 for (s in saved) addEntity(s.copy(id = nextId++), animate = false)
                 focusedId = screens.firstOrNull()?.id
@@ -343,9 +346,13 @@ class VrScene(
                     showMessage("Can't reach your PC. Start DeskVR on the laptop and keep the cable plugged in.", SystemClock.uptimeMillis(), icon = "alert")
                     Log.w(TAG, "PC not reachable at VR start")
                 }
-                if (!firstStart || screens.isNotEmpty()) return@refreshPcInfo
                 val now = SystemClock.uptimeMillis()
-                if (info != null && info.monitors.isNotEmpty()) addAllMonitors(now)
+                // Every PC display on screen at start, even when an older layout saved fewer of them.
+                if (info != null && info.monitors.isNotEmpty()) {
+                    if (screens.count { it.state.kind == ScreenKind.PC_MONITOR } < info.monitors.size) addAllMonitors(now)
+                    return@refreshPcInfo
+                }
+                if (!firstStart || screens.isNotEmpty()) return@refreshPcInfo
                 else spawnScreen(ScreenKind.BROWSER, MenuConfig.DEFAULT_ITEMS[0].url, announce = false)
             }
         } else {
@@ -1204,13 +1211,8 @@ class VrScene(
     private fun openWebOnPc(label: String, url: String, nowMs: Long) {
         // If PC screens are open but none is showing a picture yet (stream still connecting or the PC app
         // stopped), opening the page on the PC would look like nothing happened. Open it here instead.
-        val pcScreens = screens.filter { it.content is PcScreenContent }
-        if (pcScreens.isNotEmpty() && pcScreens.none { it.content.texture != 0 }) {
-            Log.i(TAG, "Menu: $label opens on the phone (no PC screen is showing a picture)")
-            showMessage("Your PC screens aren't showing yet, so $label opens here on the phone.", nowMs)
-            spawnScreen(ScreenKind.BROWSER, url)
-            return
-        }
+        // (It used to open on the phone while the PC screens were still connecting: those phone pages are
+        // signed out, so 16 Dec Dylan saw Claude and YouTube signed out. Only an unreachable PC opens it here now.)
         Log.i(TAG, "Menu: opening $label on the PC")
         showMessage("Opening $label on the PC…", nowMs, icon = "pcLink")
         refreshPcInfo { info, err ->

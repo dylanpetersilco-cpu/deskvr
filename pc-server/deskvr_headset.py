@@ -175,7 +175,13 @@ def open_on_display(url: str, mon: dict, windows_mod, wait_s: float = 6.0, log=p
     maximised there. Returns a short result for the headset."""
     before = windows_mod.foreground_window() if hasattr(windows_mod, "foreground_window") else None
     log(f"Open from headset: {url} -> display at x={mon.get('left')}, y={mon.get('top')}")
-    if sys.platform == "win32":
+    allowed = BROWSER_EXES
+    app = claude_app_exe() if is_claude_url(url) else None
+    if app:
+        # Claude opens in the Claude desktop app, where Dylan is already signed in (16 Dec ask), not a browser tab.
+        allowed = BROWSER_EXES | {"claude.exe"}
+        subprocess.Popen([app])  # noqa: S603  (fixed program path, no arguments from the headset)
+    elif sys.platform == "win32":
         # A NEW browser window, so a browser you already have open (with your own tabs) stays where it is
         # (Dylan's Chrome window with his other tabs was moved onto the headset screen).
         cmd = new_window_command(default_browser_exe(), url)
@@ -194,7 +200,7 @@ def open_on_display(url: str, mon: dict, windows_mod, wait_s: float = 6.0, log=p
             # Only a browser window: a chat app or notification that takes the front meanwhile is not
             # moved and maximised in its place. (When the exe can't be read, trust the new window.)
             fg_exe = windows_mod.window_exe(fg) if hasattr(windows_mod, "window_exe") else ""
-            if fg_exe and fg_exe not in BROWSER_EXES:
+            if fg_exe and fg_exe not in allowed:
                 continue
             time.sleep(0.4)  # let the browser finish creating its window
             if windows_mod.move_to_display(fg, mon):
@@ -203,9 +209,30 @@ def open_on_display(url: str, mon: dict, windows_mod, wait_s: float = 6.0, log=p
     # A browser that was already in front opens the page as a new tab in its own window, so the front
     # window never changes: move that window too, so the page never stays on the laptop's own screen.
     exe = windows_mod.window_exe(fg) if fg and hasattr(windows_mod, "window_exe") else ""
-    if fg and fg == before and exe in BROWSER_EXES and windows_mod.move_to_display(fg, mon):
+    if fg and fg == before and exe in allowed and windows_mod.move_to_display(fg, mon):
         return "Opened on the PC"
     return "Opened on the PC (move the browser window onto this screen if it opened elsewhere)"
+
+
+def is_claude_url(url: str) -> bool:
+    from urllib.parse import urlparse
+    host = (urlparse(url).hostname or "").lower()
+    return host == "claude.ai" or host.endswith(".claude.ai")
+
+
+def claude_app_exe(env=None, isfile=os.path.isfile) -> str | None:
+    """The Claude desktop app's program on this PC (Windows), or None when it isn't installed."""
+    env = os.environ if env is None else env
+    local = env.get("LOCALAPPDATA", "")
+    progs = env.get("ProgramFiles", "")
+    for path in (
+        os.path.join(local, "AnthropicClaude", "claude.exe") if local else "",
+        os.path.join(local, "Programs", "Claude", "Claude.exe") if local else "",
+        os.path.join(progs, "Claude", "Claude.exe") if progs else "",
+    ):
+        if path and isfile(path):
+            return path
+    return None
 
 
 def default_browser_exe() -> str | None:
