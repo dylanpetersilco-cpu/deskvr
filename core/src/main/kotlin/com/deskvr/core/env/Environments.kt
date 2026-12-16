@@ -10,10 +10,15 @@ import kotlin.math.min
  * only the Earth picture (NASA, public domain) ships inside the app.
  */
 enum class Environment(val label: String, val icon: String, val blurb: String) {
-    ROOM("Your room", "room", "The real room through the camera"),
-    MOUNTAIN("Mountaintop", "mountain", "A summit above a sea of clouds at sunrise"),
-    SPACE("Space", "earth", "In orbit, with the Earth below"),
-    CINEMA("Cinema", "cinema", "A dark cinema, lights down");
+    ROOM("Your room", "room", "Real room, camera"),
+    MOUNTAIN("Mountaintop", "mountain", "Above a sea of clouds"),
+    SPACE("Space", "earth", "In orbit, Earth below"),
+    CINEMA("Cinema", "cinema", "Dark, lights down"),
+    AURORA("Northern Lights", "aurora", "Frozen lake, aurora sky"),
+    OCEAN("Deep Ocean", "ocean", "Underwater, jellyfish"),
+    NEON("Neon Grid", "neon", "Glowing grid, neon sun"),
+    BLACK_HOLE("Black Hole", "blackHole", "Gravity bends the light"),
+    ALIEN("Alien World", "alien", "Two suns, ringed planet");
 
     val isVirtual: Boolean get() = this != ROOM
 

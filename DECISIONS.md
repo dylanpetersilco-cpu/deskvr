@@ -665,6 +665,18 @@ E5. **Hands stay in front.** Hands are drawn after the place and the screens exa
 camera picture, so in a place you see your real hands over everything (a headset's "passthrough
 hands"). Nothing in the pinch/touch/click path changed.
 E6. Recording follows what you see: in a place the video is 90 deg wide like passthrough-off.
+E7. **Five more places (16 Dec, Dylan: "add five more... make some of them really crazy")**: Northern
+Lights (frozen mirror-ice lake under green/violet aurora curtains), Deep Ocean (Snell's window overhead,
+light shafts, caustics on sand, glowing jellyfish), Neon Grid (synthwave grid floor, striped sun, neon
+wireframe mountains), Black Hole (rays bent step by step around a Schwarzschild hole: lensed accretion disk
+with Doppler brightening, star field smeared into arcs) and Alien World (violet plain with glowing veins,
+crystal spires, two suns, a ringed gas giant). Same method as E2: each is one GLSL file baked once into the
+cube map, no downloads, all DeskVR's own code (noise is still webgl-noise, MIT). Icons are Lucide (ISC):
+sparkles, fish, sunset, aperture, orbit. The Black Hole and Northern Lights bakes are the heaviest per strip
+(about as heavy as Cinema); a bake stalls one frame per strip at most, then costs nothing.
+E8. **Picker with nine places**: two rows of five cards (1000 dp wide, cards 124 dp tall), the short last
+row centred, blurbs shortened to fit. Still a popover from the dock's Environment button; nothing else on
+the dock changed.
 
 P1. **Pin a screen to the room**: a pin button on every screen's top bar. A pinned screen hangs on an
 ARCore anchor, so walking across the room leaves it where it is. The walking limit was raised from 1.5 m

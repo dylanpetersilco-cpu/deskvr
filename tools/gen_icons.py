@@ -41,6 +41,7 @@ ICONS = {
     "tv": "tv-minimal-play", "camera": "camera", "record": "circle-dot", "stop": "square",
     "environment": "mountain-snow", "mountain": "mountain-snow", "earth": "earth", "cinema": "clapperboard", "room": "sofa",
     "pin": "pin", "pinOff": "pin-off",
+    "aurora": "sparkles", "ocean": "fish", "neon": "sunset", "blackHole": "aperture", "alien": "orbit",
 }
 
 def fmt(v):

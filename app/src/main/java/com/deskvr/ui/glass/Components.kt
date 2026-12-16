@@ -259,33 +259,46 @@ class LayoutsPanel : GlassPanel(860f, 300f) {
 // =====================================================================================================
 
 /** Pick where you are: your real room (camera) or a virtual place. One row of four cards. */
-class EnvironmentsPanel : GlassPanel(860f, 230f) {
+class EnvironmentsPanel : GlassPanel(1000f, 230f) {
     /** core.env.Environment name of the chosen place. */
     var chosen: String = "ROOM"
     /** A place is being prepared (about a second the first time). */
     var preparing: String? = null
     var doubleTapOn = true
 
+    private val pad = S.md
+    private val hintH = 34f
+    private val cardH = 124f
+    /** Cards per row: 5, so the nine places sit in two rows and every card stays big enough to pinch. */
+    private val perRow = 5
+
+    init {
+        val rows = (com.deskvr.core.env.Environment.entries.size + perRow - 1) / perRow
+        heightDp = 2 * pad + rows * cardH + (rows - 1) * S.xs + hintH
+    }
+
     override fun content(ctx: UiCtx, f: Frame) {
         glassBackground(ctx, f)
-        val pad = S.md
         val items = com.deskvr.core.env.Environment.entries
-        val hintH = 34f
-        val rowH = heightDp - 2 * pad - hintH
-        val w = (widthDp - 2 * pad - (items.size - 1) * S.xs) / items.size
+        val w = (widthDp - 2 * pad - (perRow - 1) * S.xs) / perRow
         items.forEachIndexed { i, env ->
             val id = "env.${env.name}"
-            val r = Rect2(pad + i * (w + S.xs), pad, w, rowH)
+            val row = i / perRow
+            val col = i % perRow
+            // Centre a short last row.
+            val inRow = minOf(perRow, items.size - row * perRow)
+            val x0 = (widthDp - (inRow * w + (inRow - 1) * S.xs)) / 2f
+            val r = Rect2(x0 + col * (w + S.xs), pad + row * (cardH + S.xs), w, cardH)
             button(id, r, env.label)
             val s = Controls.state(ctx, this, id)
             val selected = env.name == chosen
             Controls.button(ctx, f, r, s, if (selected) ControlStyle.SELECTED else ControlStyle.GHOST, radius = GlassTokens.Radius.card)
             val lift = com.deskvr.core.ui.ControlVisual.of(s.hover, s.press, ctx.reduceMotion).liftMm
             val fg = if (selected) C.onSelected else C.textPrimary
-            ctx.batch.icon(f, env.icon, r.cx, r.cy - 30f, GlassTokens.Size.iconLg, fg, z = lift + 0.5f)
-            ctx.batch.text(f, env.label, r.cx, r.cy + 10f, TextStyle.LABEL, fg, Align.CENTER, maxW = r.w - 12f, z = lift + 0.5f)
+            ctx.batch.icon(f, env.icon, r.cx, r.cy - 28f, GlassTokens.Size.iconLg, fg, z = lift + 0.5f)
+            ctx.batch.text(f, env.label, r.cx, r.cy + 8f, TextStyle.LABEL, fg, Align.CENTER, maxW = r.w - 12f, z = lift + 0.5f)
             val sub = if (preparing == env.name) "Getting ready..." else env.blurb
-            ctx.batch.text(f, sub, r.cx, r.cy + 38f, TextStyle.CAPTION, if (selected) C.onSelected else ctx.textSecondary, Align.CENTER,
+            ctx.batch.text(f, sub, r.cx, r.cy + 34f, TextStyle.CAPTION, if (selected) C.onSelected else ctx.textSecondary, Align.CENTER,
                 maxW = r.w - 12f, z = lift + 0.5f)
         }
         val hint = if (doubleTapOn) "Double-tap the side of your goggles to see your real room, and again to go back"

@@ -74,7 +74,24 @@ class EnvironmentsAndRoomTest {
         assertEquals(Environment.CINEMA, Environment.parse("CINEMA"))
         assertEquals(Environment.ROOM, Environment.parse("nonsense"))
         assertEquals(Environment.ROOM, Environment.parse(null))
-        assertEquals(listOf(Environment.MOUNTAIN, Environment.SPACE, Environment.CINEMA), Environment.virtual)
+        assertEquals(Environment.BLACK_HOLE, Environment.parse("BLACK_HOLE"))
+        assertEquals(
+            listOf(Environment.MOUNTAIN, Environment.SPACE, Environment.CINEMA, Environment.AURORA, Environment.OCEAN,
+                Environment.NEON, Environment.BLACK_HOLE, Environment.ALIEN),
+            Environment.virtual,
+        )
+    }
+
+    @Test fun everyPlaceHasAnIconAndAShader() {
+        // The app bakes assets/env/env_<name lowercase>.glsl; a missing file would only show up on the phone.
+        val envDir = listOf("../app/src/main/assets/env", "app/src/main/assets/env").map { java.io.File(it) }.first { it.isDirectory }
+        for (env in Environment.entries) {
+            assertTrue("icon ${env.icon}", com.deskvr.core.ui.GlassIconData.paths.containsKey(env.icon))
+            if (!env.isVirtual) continue
+            val shader = java.io.File(envDir, "env_${env.name.lowercase()}.glsl")
+            assertTrue("missing $shader", shader.isFile)
+            assertTrue("$shader has no environment()", shader.readText().contains("vec3 environment(vec3 d)"))
+        }
     }
 
     // ---------------------------------------------------------------- double tap
