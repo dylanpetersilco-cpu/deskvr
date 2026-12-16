@@ -586,7 +586,7 @@ class VrScene(
         val look = settings.handLook
         val aspect = passthrough.uprightAspect
         for (h in hands.values) {
-            if (!h.present) { h.touchRay = null; h.palmRay = null; h.mask = null; h.frontMask = null; h.world = null; h.shown = null; continue }
+            if (!h.present) { h.touchRay = null; h.palmRay = null; h.steadyRay = null; h.mask = null; h.frontMask = null; h.world = null; h.shown = null; continue }
             val shown = h.predictedAt(shownMs) ?: continue
             h.shown = shown
             val aim = h.predictedAt(shownMs + settings.gestures.predictionMs.toLong()) ?: shown
@@ -595,6 +595,8 @@ class VrScene(
             h.touchRay = TouchRay.build(tx, ty, geom, cal, headQ, headPos)
             val (px, py) = HandRuntime.palmPoint(aim)
             h.palmRay = TouchRay.build(px, py, geom, cal, headQ, headPos)
+            val (sx, sy) = HandRuntime.palmPoint(shown)
+            h.steadyRay = TouchRay.build(sx, sy, geom, cal, headQ, headPos)
             h.world = projector?.landmarksInWorld(shown, headQ, headPos)
             h.mask = when {
                 debugMask || look == HandLook.REAL || look == HandLook.BOTH ->
@@ -843,7 +845,7 @@ class VrScene(
             val uv = touchUv(touching.target, ray) ?: return
             touching.u = uv.first; touching.v = uv.second
             crossMonitorDrag(touching, ray, nowMs)
-            val ev = h.touch.move(TouchPoint(uv.first, uv.second), headRelative(ray.direction), nowMs) ?: return
+            val ev = h.touch.move(TouchPoint(uv.first, uv.second), headRelative((h.steadyRay ?: ray).direction), nowMs) ?: return
             dispatchTouch(h, touching, ev, nowMs)
         }
     }
@@ -944,7 +946,7 @@ class VrScene(
         val touching = Touching(t, u.coerceIn(0f, 1f), v.coerceIn(0f, 1f), point)
         h.touching = touching
         ripples += Ripple(point, normalOf(t, point), nowMs, strong = false)
-        val ev = h.touch.press(TouchPoint(touching.u, touching.v), headRelative(ray.direction), nowMs)
+        val ev = h.touch.press(TouchPoint(touching.u, touching.v), headRelative((h.steadyRay ?: ray).direction), nowMs)
         dispatchTouch(h, touching, ev, nowMs)
     }
 

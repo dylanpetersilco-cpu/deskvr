@@ -600,3 +600,12 @@ stay one arc), no wider than the old five-button arc.
 40. **No user-agent spoofing**, per the brief.
 41. **No analytics, crash reporting or frame saving.** Frames stay in memory and are dropped after use;
     the only exception is a recording you start yourself with Record (R1), saved on the phone only.
+
+## 118. A pinch's drag is measured from where the ray came to rest, on a steady palm ray (16 Dec)
+The 12 Dec goggles log (build aa05e68) had 23 pinches on screens and 0 clicks: 19 turned into drags 170-220 ms after
+the press, exactly when the 200 ms settle window ended and the slop fell from 12 to 6 degrees, because the touch ray
+had already moved more than 6 degrees while the fingers closed; a few jumped more than 12 degrees in one frame from
+the predicted landmarks. Now (a) the drag reference is reset to the ray's position when the settle window ends,
+(b) inside the window only a 15 degree sweep counts as a drag, and (c) press and move measure on a ray through the
+palm built from the un-predicted landmarks, which closing the fingers barely moves. The click spot is unchanged
+(the pre-pinch aim). Test: GestureRegressionTest.rayMovingWhileTheFingersCloseStillClicks.

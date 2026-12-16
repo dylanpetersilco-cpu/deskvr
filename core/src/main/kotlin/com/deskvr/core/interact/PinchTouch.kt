@@ -37,6 +37,8 @@ sealed class TouchEvent {
 class PinchTouch(var config: GestureConfig = GestureConfig()) {
     private companion object {
         const val SETTLE_MS = 200L
+        /** Inside the settle window only a big sweep (a deliberate fast scroll) counts as a drag. */
+        const val SETTLE_SLOP_FACTOR = 2.5f
         /** While pressed, the drag reference slowly follows the hand (seconds), so a slow drift over a long hold isn't a scroll. */
         const val DRIFT_FOLLOW_S = 0.8f
     }
@@ -50,14 +52,22 @@ class PinchTouch(var config: GestureConfig = GestureConfig()) {
     var startPoint = TouchPoint(0f, 0f)
         private set
     private var afterLong = false
+    private var settled = false
 
     fun press(at: TouchPoint, dir: Vec3, nowMs: Long): TouchEvent {
-        state = State.PRESSED; startMs = nowMs; lastMoveMs = nowMs; startDir = dir.normalized(); startPoint = at; afterLong = false
+        state = State.PRESSED; startMs = nowMs; lastMoveMs = nowMs; startDir = dir.normalized(); startPoint = at; afterLong = false; settled = false
         return TouchEvent.Down(at)
     }
 
     /** Per frame while pinched. Returns at most one event. */
     fun move(at: TouchPoint, dir: Vec3, nowMs: Long): TouchEvent? {
+        // While the fingers close (the settle window) the ray itself moves: on 12 Dec 19 of 23 pinches became
+        // drags 170-220 ms after the press, the moment the settle window ended (laptop log). So the drag is
+        // measured from where the ray came to rest when the settle window ends, not from where it was at the press.
+        if (!settled && (state == State.PRESSED || state == State.LONG) && nowMs - startMs >= SETTLE_MS) {
+            settled = true
+            startDir = dir.normalized(); lastMoveMs = nowMs
+        }
         val movedDeg = Math.toDegrees(GrabMotion.angleBetween(dir, startDir).toDouble()).toFloat()
         // Dylan holds a pinch for 1-8 s (12 Dec goggles log); over that time the hand drifts past any slop and
         // the click became a scroll. A drag is a deliberate, quick move: the reference follows slow drift.
@@ -72,7 +82,7 @@ class PinchTouch(var config: GestureConfig = GestureConfig()) {
             State.PRESSED, State.LONG -> when {
                 // Closing a pinch moves the fingertip itself: in its first moments a pinch needs twice the
                 // slop to become a drag, so a click on a video or a text box stays a click.
-                movedDeg > (if (nowMs - startMs < SETTLE_MS) config.dragSlopDeg * 2f else config.dragSlopDeg) -> {
+                movedDeg > (if (!settled) config.dragSlopDeg * SETTLE_SLOP_FACTOR else config.dragSlopDeg) -> {
                     afterLong = state == State.LONG
                     state = State.DRAGGING
                     TouchEvent.DragStart(startPoint, afterLong)

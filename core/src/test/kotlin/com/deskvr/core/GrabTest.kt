@@ -534,9 +534,9 @@ class GrabTest {
     @Test fun pinchAndMoveScrolls() {
         val p = PinchTouch(cfg)
         p.press(TouchPoint(0.5f, 0.5f), dirYaw(0f), 0)
-        val start = p.move(TouchPoint(0.5f, 0.45f), dirYaw(0f, 14f), 50)
+        val start = p.move(TouchPoint(0.5f, 0.45f), dirYaw(0f, 20f), 50)
         assertTrue(start is TouchEvent.DragStart && !start.afterLongPress)
-        assertTrue(p.move(TouchPoint(0.5f, 0.4f), dirYaw(0f, 16f), 80) is TouchEvent.DragMove)
+        assertTrue(p.move(TouchPoint(0.5f, 0.4f), dirYaw(0f, 22f), 80) is TouchEvent.DragMove)
         assertTrue(p.release(TouchPoint(0.5f, 0.4f), 120) is TouchEvent.DragEnd)
         // Fist or tracking loss mid-pinch: cancelled, never a click.
         p.press(TouchPoint(0.5f, 0.5f), dirYaw(0f), 0)

@@ -112,9 +112,22 @@ class GestureRegressionTest {
         val far = ScreenPose(Math.toRadians(6.0).toFloat(), 0f, 1f).direction
         // In the pinch's first 200 ms the fingertip settling (6 degrees) is not a drag, so a click stays a click ...
         assertTrue(touch.move(TouchPoint(0.6f, 0.5f), far, 100) == null)
-        // ... after that a deliberate move past the 6 degree slop scrolls.
-        val further = ScreenPose(Math.toRadians(10.0).toFloat(), 0f, 1f).direction
-        assertTrue(touch.move(TouchPoint(0.6f, 0.5f), further, 250) is TouchEvent.DragStart)
+        // ... the drag is then measured from where the ray settled, and a deliberate move past the 6 degree slop scrolls.
+        assertTrue(touch.move(TouchPoint(0.6f, 0.5f), far, 210) == null)
+        val further = ScreenPose(Math.toRadians(14.0).toFloat(), 0f, 1f).direction
+        assertTrue(touch.move(TouchPoint(0.6f, 0.5f), further, 260) is TouchEvent.DragStart)
+    }
+
+    /** 12 Dec goggles log: the ray moved 6-12 degrees while the fingers closed, so 19 of 23 pinches became drags
+     *  the moment the 200 ms settle window ended, and none clicked. */
+    @Test fun rayMovingWhileTheFingersCloseStillClicks() {
+        val touch = PinchTouch(GestureConfig())
+        touch.press(TouchPoint(0.5f, 0.5f), ScreenPose(0f, 0f, 1f).direction, 0)
+        for ((t, deg) in listOf(30L to 3.0, 60L to 6.0, 100L to 9.0, 150L to 11.0, 190L to 11.5, 230L to 11.8, 400L to 12.5, 1500L to 13.5, 4000L to 15.0)) {
+            val ev = touch.move(TouchPoint(0.5f, 0.5f), ScreenPose(Math.toRadians(deg).toFloat(), 0f, 1f).direction, t)
+            assertTrue("no drag at $t ms ($deg deg): $ev", ev !is TouchEvent.DragStart)
+        }
+        assertTrue(touch.release(TouchPoint(0.5f, 0.5f), 4100) is TouchEvent.Click)
     }
 
     @Test fun aWobblyPinchStillClicks() {

@@ -96,6 +96,8 @@ class HandRuntime(val hand: Hand, cfg: GestureConfig) {
     val aim = PrePinchAim<Target>()
     /** Touch ray through the palm centre (window grabbing). */
     var palmRay: Ray? = null
+    /** Ray through the palm from the un-predicted landmarks: closing the fingers barely moves it, so pinch drags are measured on it. */
+    var steadyRay: Ray? = null
     /** 0 = hand near the body, 1 = arm stretched. */
     var reach = 0f
     /** Uncalibrated pinch point in the image (for the reach calibration). */
@@ -131,7 +133,7 @@ class HandRuntime(val hand: Hand, cfg: GestureConfig) {
     }
 
     fun clearTracking() {
-        landmarks = null; shown = null; world = null; touchRay = null; palmRay = null; mask = null; frontMask = null
+        landmarks = null; shown = null; world = null; touchRay = null; palmRay = null; steadyRay = null; mask = null; frontMask = null
         hoverTarget = null; shape = null; aim.clear()
         predictor.reset(); depth.reset(); classifier.reset(); hover.reset(); grabHover.reset()
         gesture = HandGesture.NONE; wasPinching = false; pinchLife.reset(); reach = 0f
