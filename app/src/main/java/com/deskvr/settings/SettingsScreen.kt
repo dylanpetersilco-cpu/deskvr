@@ -123,7 +123,8 @@ fun SettingsScreen(
                 SliderRow("Field of view per eye", cur.fovDeg, 60f..120f, "%.0f°") { update(cur.copy(fovDeg = it)) }
                 SliderRow("Lens distortion k1", cur.k1, -0.5f..1.5f, "%.3f") { update(cur.copy(k1 = it)) }
                 SliderRow("Lens distortion k2", cur.k2, -0.5f..1.5f, "%.3f") { update(cur.copy(k2 = it)) }
-                SliderRow("Render scale", cur.renderScale, 0.6f..1.0f, "%.2f") { update(cur.copy(renderScale = it)) }
+                SliderRow("Render scale (above 1 = sharper, auto-lowered if the phone slows or heats up)", cur.renderScale, 0.6f..2.0f, "%.2f") { update(cur.copy(renderScale = it)) }
+                SwitchRow("Sharp camera view (1920 x 1440 instead of 1280 x 960)", cur.passthroughHighRes) { update(cur.copy(passthroughHighRes = it)) }
                 ChoiceRow("Refresh rate", listOf("120 Hz" to 120, "60 Hz" to 60), cur.refreshHz) { update(cur.copy(refreshHz = it)) }
             }
             GlassSection("Passthrough camera") {

@@ -37,7 +37,15 @@ data class DeskVrSettings(
     val fovDeg: Float = 90f,
     val k1: Float = 0.34f,
     val k2: Float = 0.55f,
-    val renderScale: Float = 1.0f,
+    /**
+     * Eye-buffer resolution relative to half the phone screen. Above 1 is supersampling: the lens
+     * pre-distortion stretches the middle of each eye picture (about 1.9x with the default k1/k2), so a
+     * 1.0 buffer is upscaled exactly where you read. 1.5 is the most the phone is asked for; the
+     * dynamic resolution controller lowers it (never below 1.0) when frames slow or the phone heats up.
+     */
+    val renderScale: Float = DEFAULT_RENDER_SCALE,
+    /** Camera passthrough at 1920 x 1440 (true) or the older 1280 x 960 (false). */
+    val passthroughHighRes: Boolean = true,
     val refreshHz: Int = 120,
     /** How much of each eye's half of the screen the picture fills (1 = as large as the lens allows). */
     val viewSize: Float = 1.0f,
@@ -124,7 +132,8 @@ data class DeskVrSettings(
     val dexRecents: List<String> = emptyList(),
     // Extra monitors / streaming
     /** Total decode budget across all PC streams, in megapixels per second. */
-    val streamBudgetMpps: Float = 110f,
+    /** 0 = automatic: read from what the phone's own H.264 decoder reports it can sustain. */
+    val streamBudgetMpps: Float = 0f,
     /** "Desk layout" preset used by "Add all monitors": ARC or GRID_2X3. */
     val desktopLayoutPreset: String = "ARC",
 ) {
@@ -133,7 +142,7 @@ data class DeskVrSettings(
         fovDeg = fovDeg.coerceIn(60f, 120f),
         k1 = k1.coerceIn(-1f, 2f),
         k2 = k2.coerceIn(-1f, 2f),
-        renderScale = renderScale.coerceIn(0.6f, 1.0f),
+        renderScale = renderScale.coerceIn(MIN_RENDER_SCALE, MAX_RENDER_SCALE),
         refreshHz = if (refreshHz >= 90) 120 else 60,
         viewSize = viewSize.coerceIn(0.5f, 1.0f),
         cameraTurnDeg = ((cameraTurnDeg / 90) * 90 % 360 + 360) % 360,
@@ -156,7 +165,7 @@ data class DeskVrSettings(
         touchCalOffsetX = touchCalOffsetX.coerceIn(-0.2f, 0.2f),
         touchCalOffsetY = touchCalOffsetY.coerceIn(-0.2f, 0.2f),
         touchCalScale = touchCalScale.coerceIn(0.7f, 1.4f),
-        streamBudgetMpps = streamBudgetMpps.coerceIn(20f, 400f),
+        streamBudgetMpps = if (streamBudgetMpps <= 0f) 0f else streamBudgetMpps.coerceIn(20f, 1500f),
         gestures = gestures.clamped(),
     )
 
@@ -179,4 +188,10 @@ data class DeskVrSettings(
 
     /** Content resolution multiplier under low power. */
     val contentResolutionScale: Float get() = if (lowPowerMode) 0.75f else 1.0f
+
+    companion object {
+        const val DEFAULT_RENDER_SCALE = 1.5f
+        const val MIN_RENDER_SCALE = 0.6f
+        const val MAX_RENDER_SCALE = 2.0f
+    }
 }

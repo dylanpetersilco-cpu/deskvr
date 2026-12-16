@@ -40,6 +40,7 @@ import com.deskvr.core.interact.TouchRay
 import com.deskvr.core.interact.WindowAccess
 import com.deskvr.core.interact.WindowGrabController
 import com.deskvr.core.perf.PerfLog
+import com.deskvr.perf.DecoderCapability
 import com.deskvr.perf.PhoneLoad
 import com.deskvr.core.interact.WindowPart
 import com.deskvr.core.render.RenderLayer
@@ -58,6 +59,7 @@ import com.deskvr.core.perf.FpsCounter
 import com.deskvr.core.perf.ThermalAction
 import com.deskvr.core.perf.ThermalPolicy
 import com.deskvr.core.perf.ThermalStatus
+import com.deskvr.core.render.DynamicResolution
 import com.deskvr.core.render.EyeGeometry
 import com.deskvr.core.render.Optics
 import com.deskvr.core.screens.ContentSizing
@@ -139,6 +141,8 @@ interface SceneHost {
     fun setRefreshRate(hz: Int)
     fun thermalStatus(): Int
     fun thermalHeadroom(): Float
+    /** Refresh rate the screen is running at right now (Hz), or 0 when unknown. */
+    fun displayRefreshHz(): Float = 0f
     val displayWidthMeters: Float
     /** Battery percent (or -1) and whether it is charging. */
     fun battery(): Pair<Int, Boolean>
@@ -201,6 +205,11 @@ class VrScene(
     /** DeX mode: the phone's apps in Apps-panel order (loaded off the GL thread when the panel opens). */
     @Volatile private var dexAppList: List<DexApp> = emptyList()
     private val streamPlanner = StreamPlanner()
+    /** Supersampling that steps down when frames slow or the phone heats up (see DynamicResolution). */
+    private val dynRes = DynamicResolution(DeskVrSettings.DEFAULT_RENDER_SCALE)
+    /** The phone's hardware H.264 decoder limits, read once (off the GL thread). */
+    @Volatile private var decoder: DecoderCapability.Result? = null
+    @Volatile private var decoderProbed = false
     private val lowPowerAdvisor = LowPowerAdvisor()
     /** When each PC screen last left the view (for slow-then-pause). */
     private val outOfViewSince = HashMap<Int, Long>()
@@ -328,11 +337,18 @@ class VrScene(
 
     private fun createEyeTargets() {
         leftEye?.release(); rightEye?.release()
-        val scale = settings.effective().renderScale
+        val scale = currentRenderScale()
         val ew = ((viewW / 2) * scale).toInt().coerceAtLeast(16)
         val eh = (viewH * scale).toInt().coerceAtLeast(16)
         leftEye = RenderTarget(ew, eh, depth = true)
         rightEye = RenderTarget(ew, eh, depth = true)
+    }
+
+    /** Low power keeps its fixed 0.7; otherwise the user's scale, lowered by [dynRes] when needed. */
+    private fun currentRenderScale(): Float {
+        if (settings.lowPowerMode) return settings.effective().renderScale
+        dynRes.setRange(settings.renderScale)
+        return dynRes.scale
     }
 
     fun onCameraReady(desc: CameraDescription) {
@@ -1393,8 +1409,17 @@ class VrScene(
         val pcs = screens.filter { it.state.kind == ScreenKind.PC_MONITOR }
         if (pcs.isEmpty()) return
         val eff = settings.effective()
-        streamPlanner.budgetPixelsPerSec = if (settings.lowPowerMode) StreamPlanner.LOW_POWER_BUDGET
-            else (settings.streamBudgetMpps * 1_000_000).toLong()
+        if (!decoderProbed) {
+            decoderProbed = true
+            Thread({ decoder = DecoderCapability.avc() }, "deskvr-decoder-probe").start()
+        }
+        streamPlanner.budgetPixelsPerSec = when {
+            settings.lowPowerMode -> StreamPlanner.LOW_POWER_BUDGET
+            settings.streamBudgetMpps > 0f -> (settings.streamBudgetMpps * 1_000_000).toLong()
+            else -> StreamPlanner.budgetFromDecoder(decoder?.pixelsPerSec ?: 0L)
+        }
+        // A decoder without 4K support never gets asked for it.
+        streamPlanner.maxHeight = if (decoder?.supports4k == false) 1440 else 2160
         streamPlanner.activeFps = if (settings.lowPowerMode) 20 else 30
         val eyeH = leftEye?.height ?: 1080
         val fovY = Math.toRadians(settings.fovDeg.toDouble()).toFloat()
@@ -1851,6 +1876,17 @@ class VrScene(
         perf.tick(nowMs, perfBattery.first, perfBattery.second)
         perf.add("frame rate (fps)", fps.fps)
         perf.add("CPU time per frame (ms)", frameMsAvg)
+        val gpuBusy = phoneLoad.gpuPercent()
+        val shownHz = host.displayRefreshHz().let { if (it > 1f) minOf(it, settings.effective().refreshHz.toFloat()) else settings.effective().refreshHz.toFloat() }
+        if (!settings.lowPowerMode && dynRes.onSample(nowMs, fps.fps, shownHz.toInt(), gpuBusy, host.thermalStatus())) {
+            Log.i(TAG, "Render scale -> ${dynRes.scale} (fps ${fps.fps}, gpu $gpuBusy%, thermal ${host.thermalStatus()})")
+            createEyeTargets()
+        }
+        leftEye?.let { perf.add("eye picture per eye, width (px)", it.width.toFloat()); perf.add("eye picture per eye, height (px)", it.height.toFloat()) }
+        perf.add("render scale (%)", currentRenderScale() * 100f)
+        if (passthrough.hasFrame) perf.add("camera picture width (px)", passthrough.bufferWidth.toFloat())
+        if (screens.any { it.content is PcScreen }) perf.add("PC screens decode budget (Mpix/s)", streamPlanner.budgetPixelsPerSec / 1e6f)
+        decoder?.let { perf.add("H.264 decoder capacity reported by the phone (Mpix/s)", it.pixelsPerSec / 1e6f) }
         if (passthrough.hasFrame) perf.add("camera picture age on screen (ms)",
             (SystemClock.elapsedRealtimeNanos() - passthrough.frameTimestampNs) / 1e6f)
         if (handLatencyCount > 0) {

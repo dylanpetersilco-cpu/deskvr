@@ -27,7 +27,9 @@ class SettingsRepository(private val context: Context) {
         val fov = floatPreferencesKey("fov_deg")
         val k1 = floatPreferencesKey("k1")
         val k2 = floatPreferencesKey("k2")
-        val renderScale = floatPreferencesKey("render_scale")
+        // v2: supersampling (default 1.5). The old key held 1.0 on every phone that ever saved settings.
+        val renderScale = floatPreferencesKey("render_scale_v2")
+        val passthroughHighRes = booleanPreferencesKey("passthrough_high_res")
         val refresh = intPreferencesKey("refresh_hz")
         val passOn = booleanPreferencesKey("pass_on")
         val passZoom = floatPreferencesKey("pass_zoom")
@@ -96,7 +98,8 @@ class SettingsRepository(private val context: Context) {
         val reachCal = booleanPreferencesKey("reach_calibrated")
         val debugPointer = booleanPreferencesKey("debug_show_pointer")
         val firstRun = booleanPreferencesKey("first_run_done")
-        val streamBudget = floatPreferencesKey("stream_budget_mpps")
+        // v2: 0 = automatic from the phone's decoder. The old key held a fixed 110 that shrank 3 monitors below 1080p.
+        val streamBudget = floatPreferencesKey("stream_budget_mpps_v2")
         val deskLayout = stringPreferencesKey("desk_layout")
         val startMode = stringPreferencesKey("start_mode")
         val dexDesktop = stringPreferencesKey("dex_desktop")
@@ -119,7 +122,7 @@ class SettingsRepository(private val context: Context) {
         val c = s.clamped()
         context.dataStore.edit { p ->
             p[K.ipd] = c.ipdMm; p[K.fov] = c.fovDeg; p[K.k1] = c.k1; p[K.k2] = c.k2
-            p[K.renderScale] = c.renderScale; p[K.refresh] = c.refreshHz
+            p[K.renderScale] = c.renderScale; p[K.passthroughHighRes] = c.passthroughHighRes; p[K.refresh] = c.refreshHz
             p[K.passOn] = c.passthroughEnabled; p[K.passZoom] = c.passthroughZoom
             p[K.viewSize] = c.viewSize; p[K.buttonsDown] = c.buttonsDown; p[K.camTurn] = c.cameraTurnDeg; p[K.camMirror] = c.cameraMirror
             p[K.passX] = c.passthroughOffsetX; p[K.passY] = c.passthroughOffsetY
@@ -178,6 +181,7 @@ class SettingsRepository(private val context: Context) {
             k1 = this[K.k1] ?: d.k1,
             k2 = this[K.k2] ?: d.k2,
             renderScale = this[K.renderScale] ?: d.renderScale,
+            passthroughHighRes = this[K.passthroughHighRes] ?: d.passthroughHighRes,
             refreshHz = this[K.refresh] ?: d.refreshHz,
             passthroughEnabled = this[K.passOn] ?: d.passthroughEnabled,
             passthroughZoom = this[K.passZoom] ?: d.passthroughZoom,

@@ -161,7 +161,7 @@ class VrActivity : ComponentActivity(), SceneHost {
     private fun startCamera() {
         if (camera != null) return
         if (settings.positionTracking && !arFailed) {
-            val a = ar ?: ArCoreCamera(this, hands, passthrough) { displayRotation }.also { created ->
+            val a = ar ?: ArCoreCamera(this, hands, passthrough, { displayRotation }, settings.passthroughHighRes).also { created ->
                 created.onCameraDescribed = { desc -> scene.onCameraReady(desc) }
                 ar = created
             }
@@ -176,7 +176,7 @@ class VrActivity : ComponentActivity(), SceneHost {
                 }
             }
         }
-        val c = CameraController(this, this, settings.cameraLens, displayRotation)
+        val c = CameraController(this, this, settings.cameraLens, displayRotation, settings.passthroughHighRes)
         camera = c
         c.start(
             passthrough.surfaceProvider(this), hands,
@@ -291,6 +291,10 @@ class VrActivity : ComponentActivity(), SceneHost {
     }
 
     override fun thermalStatus(): Int = thermal.status
+
+    override fun displayRefreshHz(): Float = try {
+        @Suppress("DEPRECATION") windowManager.defaultDisplay.refreshRate
+    } catch (_: Exception) { 0f }
 
     override fun thermalHeadroom(): Float {
         val now = System.currentTimeMillis()

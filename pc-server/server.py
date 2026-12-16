@@ -436,6 +436,11 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     order = [n for n in video.ENCODER_ORDER if n not in _STALLED_ENCODERS] or ["libx264"]
                     enc = video.H264Encoder(tw, th, fps, kbps, order=order)
+                    if not enc.info.hardware and tw * th > common.SOFTWARE_MAX_SIZE[0] * common.SOFTWARE_MAX_SIZE[1]:
+                        # No GPU encoder: 4K in software would drop frames, so send 1440p instead.
+                        enc.close()
+                        tw, th = video.even_size(*common.fit_size(tw, th, *common.SOFTWARE_MAX_SIZE))
+                        enc = video.H264Encoder(tw, th, fps, kbps, order=["libx264"])
                 except Exception as e:
                     return self._deny(503, f"no H.264 encoder: {e}")
                 _keep_awake(True)

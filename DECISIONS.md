@@ -477,6 +477,38 @@ collide with the hardware-testing thread's numbers.
     added to the size button's steps; the smallest size (phone, 5 in diagonal) is unchanged. This replaces the
     brief's ~45 in top end at his request. The Maximize button still makes a 45 in screen in front of you.
 
+113. **Picture quality raised toward the phone's real limit (Dylan, 16 Dec: "my phone can do 4K, so it should
+    be possible for everything to be 4K").** The S23 records 4K, but its *screen* is 2340 x 1080, so in a
+    headset each eye gets 1170 x 1080 pixels. Nothing shown in the headset can be sharper than that; 4K
+    *recording* and 4K *display* are different things. What was actually losing detail, and what changed:
+    - **Eye pictures are now supersampled (default 1.5x, up to 2x).** The lens pre-distortion stretches the
+      middle of each eye picture by about 1.9x with the default lens values (Optics.fill = 0.53), so a 1:1
+      eye buffer was upscaled exactly where you read: ~620 real pixels across the centre. At 1.5x the centre
+      is drawn from ~930. Standalone headsets do the same (render above panel resolution, scale down when
+      busy). `DynamicResolution` steps it down 0.1 at a time (never below 1.0) when the frame rate falls
+      under 90 % of the screen's refresh or the GPU is over 90 % busy for 2 s, and caps it when Android
+      reports the phone getting hot (MODERATE: one step down, SEVERE: 1.0). New settings key
+      `render_scale_v2`, because every phone that ever saved settings held 1.0 under the old key.
+    - **Camera passthrough 1920 x 1440 (was 1280 x 960); ARCore takes its largest texture (was capped at
+      1920 wide).** The camera picture spans ~70 of the eye's 90 degrees, ~1370 px of a 1.5x eye buffer,
+      so 1280 was being stretched. Not 4000 x 3000: an external camera texture can't have mipmaps, so a
+      3x shrink shimmers, and the extra detail can't reach a 1080-pixel-tall screen; it would only add heat.
+      Setting "Sharp camera view" goes back to 1280 x 960. The single camera's focus and its distance from
+      the eyes limit sharpness too; pixel count does not fix those.
+    - **PC screens can stream at 1440p and 4K.** Steps now go to 2160; the headset asks for 4K only when a
+      screen is so big in view that 1440p would be stretched (taller than about the whole eye picture),
+      and the PC never upscales, so 4K needs the Windows display itself set to 4K (Display settings or the
+      headset's resolution button). Companion cap 3840 x 2160 (old config.json files with the old
+      2560 x 1440 cap are lifted once); with no GPU encoder it stays at 1440p because libx264 can't do 4K30
+      on a laptop CPU. Bitrate stays 0.16 bit/pixel: 4K30 is ~40 Mbit/s, fine over the USB cable.
+    - **Decode budget comes from the phone's decoder, not a fixed number.** The old fixed 110 Mpix/s shrank
+      three 1080p monitors to 900p. Now it is three quarters of what the hardware H.264 decoder reports
+      (maker-measured achievable frame rates, else certified performance points; `DecoderCapability`),
+      falling back to 4 x 1080p30. Logged in the session performance report with the eye-buffer size,
+      render scale and camera width, so the first headset session gives the real numbers.
+    Nothing was pulled in from other projects for this: it uses Android's own MediaCodec, CameraX and
+    ARCore APIs, and the dynamic-resolution rule is a few lines. **None of it is tried on the S23 yet.**
+
 DX1. **Samsung's own DeX can't be the picture; DeskVR builds the same thing.** DeX (One UI 8 rebuilt
      it on Android 16's desktop mode) starts only on a physical HDMI/USB-C or Miracast display; no app
      can host it in its own view (see 88). So DeX mode makes its own phone desktop: a virtual display

@@ -39,7 +39,9 @@ class StreamPlanner(
     var slowFps: Int = 5,
     // 30 s, not 8: a hand-held phone glances away often, and every resume reopened the stream (a blink).
     var pauseAfterSec: Float = 30f,
-    var maxHeight: Int = 1440,
+    // 2160 = 4K. Only asked for when a screen is big enough in view to show it (and only delivered when
+    // the Windows display itself is that large: the PC never upscales).
+    var maxHeight: Int = 2160,
     var minHeight: Int = 360,
     /**
      * Screens that are streaming ask for at least this height (a 1920 x 1080 virtual monitor is then sent
@@ -99,12 +101,25 @@ class StreamPlanner(
     }
 
     companion object {
-        val STEPS = listOf(360, 480, 540, 720, 900, 1080, 1440)
+        val STEPS = listOf(360, 480, 540, 720, 900, 1080, 1440, 2160)
         /** A little extra resolution so text stays crisp after lens distortion and mip filtering. */
         const val OVERSAMPLE = 1.25f
         /** ~4 x 1080p30 decoded per second: within what Exynos/Snapdragon S21-S23 decoders sustain. */
         const val DEFAULT_BUDGET = 4L * 1920 * 1080 * 30
         const val LOW_POWER_BUDGET = 2L * 1280 * 720 * 30
+
+        /**
+         * Decode budget from what the phone's hardware H.264 decoder reports it sustains ([measuredPixelsPerSec],
+         * from MediaCodec's maker-measured achievable frame rates or performance points). Three quarters of
+         * it, because several streams decoding at once are less efficient than one, and the camera and
+         * GPU share the same memory bus. Falls back to [DEFAULT_BUDGET] when nothing was reported.
+         */
+        fun budgetFromDecoder(measuredPixelsPerSec: Long): Long =
+            if (measuredPixelsPerSec <= 0) DEFAULT_BUDGET
+            else (measuredPixelsPerSec * 3 / 4).coerceIn(LOW_POWER_BUDGET, MAX_BUDGET)
+
+        /** Upper bound whatever a decoder claims: 3 x 4K30 + headroom. */
+        const val MAX_BUDGET = 1_000_000_000L
 
         /** Apparent height in eye pixels of a screen [heightM] tall at [distanceM], for an eye [fovYRad] high. */
         fun apparentHeightPx(heightM: Float, distanceM: Float, eyeHeightPx: Int, fovYRad: Float): Float {

@@ -54,12 +54,17 @@ class CameraController(
     private val lifecycleOwner: LifecycleOwner,
     private val lens: CameraLens,
     private val targetRotation: Int,
+    /** Passthrough picture size: 1920 x 1440 (true) or 1280 x 960. */
+    private val highRes: Boolean = true,
 ) {
     private val analysisExecutor: Executor = Executors.newSingleThreadExecutor { Thread(it, "deskvr-analysis") }
     private var provider: ProcessCameraProvider? = null
     var camera: Camera? = null
         private set
     var description: CameraDescription? = null
+        private set
+    /** Passthrough picture size CameraX actually chose (for the performance report). */
+    var previewSize: Size? = null
         private set
 
     fun start(
@@ -104,7 +109,16 @@ class CameraController(
             .setResolutionSelector(
                 ResolutionSelector.Builder()
                     .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
-                    .setResolutionStrategy(ResolutionStrategy(Size(1280, 960), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER))
+                    // 1920 x 1440: in the headset the camera picture spans ~70 of the eye's 90 degrees, i.e.
+                    // ~1370 px of a 1.5x supersampled eye buffer, so 1280 wide was being stretched and
+                    // 1920 is shrunk a little (sharp, no shimmer). Larger 4:3 sizes (4000 x 3000) would be
+                    // shrunk 3x by a texture that can't have mipmaps: more heat and shimmer, no extra
+                    // detail the 2340 x 1080 screen can show. CLOSEST_LOWER keeps 30 fps on phones whose
+                    // next size up only runs slower.
+                    .setResolutionStrategy(
+                        if (highRes) ResolutionStrategy(Size(1920, 1440), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER)
+                        else ResolutionStrategy(Size(1280, 960), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER),
+                    )
                     .build(),
             )
         val analysisBuilder = ImageAnalysis.Builder()
@@ -134,9 +148,10 @@ class CameraController(
         val cam = p.bindToLifecycle(lifecycleOwner, selector, preview, analysis)
         camera = cam
         val res = analysis.resolutionInfo?.resolution ?: Size(640, 480)
+        previewSize = preview.resolutionInfo?.resolution
         val desc = describe(chosen, physicalId, res.width, res.height)
         description = desc
-        Log.i(TAG, "Camera ${desc.cameraId} physical=${desc.physicalId} analysis=${res.width}x${res.height} " +
+        Log.i(TAG, "Camera ${desc.cameraId} physical=${desc.physicalId} preview=$previewSize analysis=${res.width}x${res.height} " +
             "intrinsics=${desc.rawIntrinsics} (${desc.intrinsicsSource}) hfov=${desc.rawIntrinsics.horizontalFovDeg}")
         return desc
     }

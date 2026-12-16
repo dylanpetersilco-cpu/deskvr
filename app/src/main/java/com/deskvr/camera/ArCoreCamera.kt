@@ -41,6 +41,8 @@ class ArCoreCamera(
     private val passthrough: Passthrough,
     /** Surface.ROTATION_* of the VR activity. */
     private val displayRotation: () -> Int,
+    /** Prefer the largest camera texture ARCore offers (true) or one near 1280 wide. */
+    private val highRes: Boolean = true,
 ) {
     enum class Start { RUNNING, INSTALLING, FAILED }
 
@@ -95,7 +97,8 @@ class ArCoreCamera(
 
     private fun configure(s: Session) {
         // 30 fps, back camera; a CPU picture near 640 x 480 for hands, and a GPU picture of the same shape
-        // (so hands drawn over the passthrough line up), as sharp as offered up to 1920 wide.
+        // (so hands drawn over the passthrough line up), the sharpest offered (was capped at 1920 wide;
+        // the passthrough wants ~1400+ px across a supersampled eye, so take whatever ARCore lists).
         val filter = CameraConfigFilter(s)
             .setTargetFps(EnumSet.of(CameraConfig.TargetFps.TARGET_FPS_30))
             .setFacingDirection(CameraConfig.FacingDirection.BACK)
@@ -106,7 +109,7 @@ class ArCoreCamera(
         }.ifEmpty { configs }
         val best = sameShape.minWithOrNull(
             compareBy<CameraConfig> { abs(it.imageSize.width - 640) }
-                .thenBy { if (it.textureSize.width <= 1920) -it.textureSize.width else it.textureSize.width },
+                .thenBy { if (highRes) -it.textureSize.width else abs(it.textureSize.width - 1280) },
         )
         if (best != null) s.cameraConfig = best
         val cc = s.cameraConfig

@@ -137,7 +137,7 @@ class QuickSettingsPanel(private val status: SystemStatus) : GlassPanel(760f, 40
         SliderDef("ipd", "Eye distance", "ipd", 55f, 75f) { String.format(Locale.US, "%.1f mm", it) },
         SliderDef("k1", "Lens k1", "lens", -0.2f, 1.2f) { String.format(Locale.US, "%.2f", it) },
         SliderDef("k2", "Lens k2", "lens", -0.2f, 1.2f) { String.format(Locale.US, "%.2f", it) },
-        SliderDef("renderScale", "Sharpness", "renderScale", 0.6f, 1.0f) { "${(it * 100).toInt()}%" },
+        SliderDef("renderScale", "Sharpness", "renderScale", 0.6f, 2.0f) { "${(it * 100).toInt()}%" },
     )
 
     fun set(id: String, v: Float) { values[id] = v }
