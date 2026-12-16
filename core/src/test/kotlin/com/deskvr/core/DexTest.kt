@@ -153,7 +153,7 @@ class DexTest {
         assertEquals(Dex.appSource("a.b/a.b.Main"), back[1].source)
     }
 
-    @Test fun dexMenuKeepsFiveSlotsWithApps() {
+    @Test fun dexMenuKeepsSameSlotsWithApps() {
         assertEquals(MenuConfig.DEFAULT_ITEMS.size, MenuConfig.DEX_ITEMS.size)
         assertTrue(MenuConfig.DEX_ITEMS.size <= MenuConfig.MAX_SLOTS)
         assertTrue(MenuConfig.DEX_ITEMS.any { it.kind == ScreenKind.DEX_DESKTOP })

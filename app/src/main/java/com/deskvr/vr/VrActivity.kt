@@ -119,7 +119,8 @@ class VrActivity : ComponentActivity(), SceneHost {
 
         glView = GLSurfaceView(this).apply {
             setEGLContextClientVersion(3)
-            setEGLConfigChooser(8, 8, 8, 8, 16, 0)
+            // RGBA8888 + depth, recordable when the phone allows: "Record" draws the same GL context into the video encoder.
+            setEGLConfigChooser(com.deskvr.record.RecordableConfigChooser())
             preserveEGLContextOnPause = true
             setRenderer(object : GLSurfaceView.Renderer {
                 override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
@@ -196,6 +197,8 @@ class VrActivity : ComponentActivity(), SceneHost {
     }
 
     override fun onPause() {
+        // Leaving VR (home button, phone call, screen off) ends a recording and saves what was recorded.
+        scene.stopRecording("VR paused")
         glView.onPause()
         // The GL thread is paused now, so the scene's numbers can be read safely.
         val report = scene.perfReport()

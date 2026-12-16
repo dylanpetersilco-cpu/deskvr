@@ -44,6 +44,8 @@ class Dock(private val status: SystemStatus) : GlassPanel(800f, 76f) {
     var keyboardOpen = false
     var layoutsOpen = false
     var quickSettingsOpen = false
+    /** A first-person recording is running: the Record button shows Stop, highlighted. */
+    var recording = false
     /** DeX mode (phone only): "Apps" (the phone's apps and desktop) instead of "PC Screen". */
     var dexMode = false
 
@@ -60,6 +62,7 @@ class Dock(private val status: SystemStatus) : GlassPanel(800f, 76f) {
             DockSlot.Button("keyboard", "Keyboard", "keyboard", tool = true),
             DockSlot.Button("passthrough", if (passthroughOn) "Passthrough on" else "Passthrough off", if (passthroughOn) "passthrough" else "passthroughOff", tool = true),
             DockSlot.Button("recenter", "Recenter", "recenter", tool = true),
+            DockSlot.Button("record", if (recording) "Stop recording" else "Record what you see", if (recording) "stop" else "record", tool = true),
             DockSlot.Divider("d2"),
             DockSlot.Status("status", sw),
         )
@@ -89,7 +92,7 @@ class Dock(private val status: SystemStatus) : GlassPanel(800f, 76f) {
                     button(slot.id, r, slot.label)
                     val st = Controls.state(ctx, this, slot.id)
                     val selected = when (slot.id) {
-                        "passthrough" -> passthroughOn; "keyboard" -> keyboardOpen; "layouts" -> layoutsOpen; else -> false
+                        "passthrough" -> passthroughOn; "keyboard" -> keyboardOpen; "layouts" -> layoutsOpen; "record" -> recording; else -> false
                     }
                     Controls.button(ctx, f, r, st, if (selected) ControlStyle.SELECTED else ControlStyle.GHOST, icon = slot.icon, iconSize = GlassTokens.Size.dockGlyph)
                     if (slot.id.removePrefix("app.") in running) ctx.batch.circle(f, r.cx, r.bottom + 5f, GlassTokens.Size.dockDot / 2f, C.textPrimary)

@@ -556,8 +556,34 @@ DX9. **Without Shizuku DeX mode still starts**, with DeskVR's web screens only, 
      **Not tried on a phone:** the trusted display, app launching, injection and the keyboard
      placement all depend on Samsung's Android build, and only the S23 can prove them.
 
+## Recording what you see, and two more apps (16 December 2026)
+
+R1. **Record = one first-person view, not the two lens views.** Dylan (13 Dec) wants videos of what he
+sees for YouTube. The headset draws the scene a third time, from between the eyes (no eye offset, no lens
+distortion), at 1920x1080 16:9, 30 fps, straight into the H.264 encoder's input surface on the same GL
+context (the GLSurfaceView now asks for an EGL_RECORDABLE_ANDROID config). Same textures, same hands in
+front, same passthrough: the video shows exactly the room, screens and hands he sees. H.264 ~16 Mbit/s +
+AAC mono in an MP4, saved to the gallery (Movies/DeskVR) through MediaStore, so no storage permission.
+A phone whose encoder refuses 1080p records 720p.
+R2. **Sound = the microphone** (Dylan chose it on 16 Dec over silent or clean PC sound): his narration
+plus whatever the phone speaker plays. Without the microphone permission it records silently and says so.
+Clean PC/app audio would need the PC app to send its sound; not built.
+R3. **Field of view follows the camera picture.** With passthrough on, the video is as wide as the camera
+picture still fills (about the camera's own ~70 deg on the S23), so the dark void beyond the camera never
+shows at the edges. With passthrough off, 90 deg.
+R4. **Started and stopped from the dock** ("Record what you see" / "Stop recording"), like a headset's
+camera button in its quick menu. A small pulsing red dot sits top-left in your view while recording; it is
+not in the video. Leaving VR (home, call, screen off) stops and saves the recording. Toasts say when it
+starts and where it was saved.
+R5. **Disney+ and Instagram in the Spider-Man menu** (Dylan, 13 Dec). Browser-screen pages: on the PC's
+own browser when paired (so Disney+'s copy protection works), on a phone browser screen otherwise. In DeX
+mode the phone's own Disney+ / Instagram app opens on the phone desktop when installed. Original glyphs
+(Lucide "tv-minimal-play" and "camera"), no logos. With seven buttons the menu is two rows (5 or fewer
+stay one arc), no wider than the old five-button arc.
+
 ## Things deliberately left out
 
 39. **Position tracking (6DoF) is off by default**: seated, rotation only, unless turned on in Settings (see 78).
 40. **No user-agent spoofing**, per the brief.
-41. **No analytics, crash reporting or frame saving.** Frames stay in memory and are dropped after use.
+41. **No analytics, crash reporting or frame saving.** Frames stay in memory and are dropped after use;
+    the only exception is a recording you start yourself with Record (R1), saved on the phone only.
