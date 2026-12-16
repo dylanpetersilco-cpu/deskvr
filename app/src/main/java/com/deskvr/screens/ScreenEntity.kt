@@ -23,7 +23,7 @@ sealed class ChromeHit {
 /**
  * A live screen: pure state + content + window-chrome state (DeskVR Glass).
  * Chrome: a slim grab-bar pill under the centre with a round close button beside it, corner handles
- * and a top pill (back/reload/address or title, rotate, size, curve) that appear on hover.
+ * and a top pill (back/reload/address or title, size, curve, pin to the room) that appear on hover.
  */
 class ScreenEntity(var state: ScreenState, val content: ScreenContent, val createdMs: Long) {
     var lastHoverMs = 0L
@@ -49,12 +49,12 @@ class ScreenEntity(var state: ScreenState, val content: ScreenContent, val creat
     /** Spawn animation 0..1 (eased by the renderer). */
     fun spawnProgress(nowMs: Long) = if (createdMs == 0L) 1f else ((nowMs - createdMs) / GlassTokens.Motion.slowMs).coerceIn(0f, 1f)
 
-    fun topIds(): List<String> = if (state.isWeb) listOf("back", "reload", "address", "size", "lock", "curve", "min", "max")
+    fun topIds(): List<String> = if (state.isWeb) listOf("back", "reload", "address", "size", "lock", "curve", "pin", "min", "max")
     else if (state.kind == com.deskvr.core.screens.ScreenKind.PC_MONITOR && state.source.removePrefix("monitor:").all { it.isDigit() })
-        listOf("title", "size", "lock", "res", "curve", "min", "max")
+        listOf("title", "size", "lock", "res", "curve", "pin", "min", "max")
     // Phone (DeX mode) screens: Android's Back first, like a phone's back button. The picture has a fixed shape.
-    else if (state.isDex) listOf("back", "title", "size", "lock", "curve", "min", "max")
-    else listOf("title", "size", "lock", "curve", "min", "max")
+    else if (state.isDex) listOf("back", "title", "size", "lock", "curve", "pin", "min", "max")
+    else listOf("title", "size", "lock", "curve", "pin", "min", "max")
 
     fun chrome(): ChromeGeometry {
         val r = rect

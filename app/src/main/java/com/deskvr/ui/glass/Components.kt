@@ -43,6 +43,7 @@ class Dock(private val status: SystemStatus) : GlassPanel(800f, 76f) {
     var passthroughOn = true
     var keyboardOpen = false
     var layoutsOpen = false
+    var environmentsOpen = false
     var quickSettingsOpen = false
     /** A first-person recording is running: the Record button shows Stop, highlighted. */
     var recording = false
@@ -61,6 +62,7 @@ class Dock(private val status: SystemStatus) : GlassPanel(800f, 76f) {
             DockSlot.Button("layouts", "Layouts", "layouts", tool = true),
             DockSlot.Button("keyboard", "Keyboard", "keyboard", tool = true),
             DockSlot.Button("passthrough", if (passthroughOn) "Passthrough on" else "Passthrough off", if (passthroughOn) "passthrough" else "passthroughOff", tool = true),
+            DockSlot.Button("environment", "Environment", "environment", tool = true),
             DockSlot.Button("recenter", "Recenter", "recenter", tool = true),
             DockSlot.Button("record", if (recording) "Stop recording" else "Record what you see", if (recording) "stop" else "record", tool = true),
             DockSlot.Divider("d2"),
@@ -92,7 +94,7 @@ class Dock(private val status: SystemStatus) : GlassPanel(800f, 76f) {
                     button(slot.id, r, slot.label)
                     val st = Controls.state(ctx, this, slot.id)
                     val selected = when (slot.id) {
-                        "passthrough" -> passthroughOn; "keyboard" -> keyboardOpen; "layouts" -> layoutsOpen; "record" -> recording; else -> false
+                        "passthrough" -> passthroughOn; "keyboard" -> keyboardOpen; "layouts" -> layoutsOpen; "record" -> recording; "environment" -> environmentsOpen; else -> false
                     }
                     Controls.button(ctx, f, r, st, if (selected) ControlStyle.SELECTED else ControlStyle.GHOST, icon = slot.icon, iconSize = GlassTokens.Size.dockGlyph)
                     if (slot.id.removePrefix("app.") in running) ctx.batch.circle(f, r.cx, r.bottom + 5f, GlassTokens.Size.dockDot / 2f, C.textPrimary)
@@ -246,6 +248,46 @@ class LayoutsPanel : GlassPanel(860f, 300f) {
             ctx.batch.icon(f, icon, r.cx, r.cy - 14f, GlassTokens.Size.iconLg, C.textPrimary, z = lift + 0.5f)
             ctx.batch.text(f, label, r.cx, r.cy + 26f, TextStyle.CAPTION, C.textPrimary, Align.CENTER, maxW = r.w - 8f, z = lift + 0.5f)
         }
+    }
+}
+
+// =====================================================================================================
+// Environments popover
+// =====================================================================================================
+
+/** Pick where you are: your real room (camera) or a virtual place. One row of four cards. */
+class EnvironmentsPanel : GlassPanel(860f, 230f) {
+    /** core.env.Environment name of the chosen place. */
+    var chosen: String = "ROOM"
+    /** A place is being prepared (about a second the first time). */
+    var preparing: String? = null
+    var doubleTapOn = true
+
+    override fun content(ctx: UiCtx, f: Frame) {
+        glassBackground(ctx, f)
+        val pad = S.md
+        val items = com.deskvr.core.env.Environment.entries
+        val hintH = 34f
+        val rowH = heightDp - 2 * pad - hintH
+        val w = (widthDp - 2 * pad - (items.size - 1) * S.xs) / items.size
+        items.forEachIndexed { i, env ->
+            val id = "env.${env.name}"
+            val r = Rect2(pad + i * (w + S.xs), pad, w, rowH)
+            button(id, r, env.label)
+            val s = Controls.state(ctx, this, id)
+            val selected = env.name == chosen
+            Controls.button(ctx, f, r, s, if (selected) ControlStyle.SELECTED else ControlStyle.GHOST, radius = GlassTokens.Radius.card)
+            val lift = com.deskvr.core.ui.ControlVisual.of(s.hover, s.press, ctx.reduceMotion).liftMm
+            val fg = if (selected) C.onSelected else C.textPrimary
+            ctx.batch.icon(f, env.icon, r.cx, r.cy - 30f, GlassTokens.Size.iconLg, fg, z = lift + 0.5f)
+            ctx.batch.text(f, env.label, r.cx, r.cy + 10f, TextStyle.LABEL, fg, Align.CENTER, maxW = r.w - 12f, z = lift + 0.5f)
+            val sub = if (preparing == env.name) "Getting ready..." else env.blurb
+            ctx.batch.text(f, sub, r.cx, r.cy + 38f, TextStyle.CAPTION, if (selected) C.onSelected else ctx.textSecondary, Align.CENTER,
+                maxW = r.w - 12f, z = lift + 0.5f)
+        }
+        val hint = if (doubleTapOn) "Double-tap the side of your goggles to see your real room, and again to go back"
+            else "Double-tap to see your room is off (Settings)"
+        ctx.batch.text(f, hint, widthDp / 2f, heightDp - pad - hintH / 2f + 4f, TextStyle.CAPTION, ctx.textSecondary, Align.CENTER, maxW = widthDp - 2 * pad)
     }
 }
 

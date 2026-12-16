@@ -57,8 +57,11 @@ class PositionTrackingTest {
     @Test fun recenterMakesHereZeroAndRadiusIsClamped() {
         val f = noEase()
         f.update(Vec3.ZERO, 0f, 0f, 1f)
+        // Walking across a room (3 m) is followed; only past 8 m is it clamped.
         for (i in 1..10) f.update(Vec3(0.3f * i, 0f, 0f), 0f, 0f, 1f)
-        assertEquals(1.5f, f.position.length(), 1e-3f)
+        assertEquals(3f, f.position.length(), 1e-3f)
+        for (i in 11..40) f.update(Vec3(0.3f * i, 0f, 0f), 0f, 0f, 1f)
+        assertEquals(8f, f.position.length(), 1e-3f)
         f.recenter()
         near(Vec3.ZERO, f.update(Vec3(3f, 0f, 0f), 0f, 0f, 1f))
     }

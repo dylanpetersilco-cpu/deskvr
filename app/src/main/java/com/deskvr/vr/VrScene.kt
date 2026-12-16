@@ -202,6 +202,12 @@ class VrScene(
     private val dock = Dock(sysStatus)
     private val quick = QuickSettingsPanel(sysStatus)
     private val layoutsPanel = LayoutsPanel()
+    private val environmentsPanel = com.deskvr.ui.glass.EnvironmentsPanel()
+    /** How much of your real room shows over a virtual environment (smooth fade, double-tap peek). */
+    private val roomFade = com.deskvr.core.env.RoomFade()
+    private var envRenderer: com.deskvr.env.EnvironmentRenderer? = null
+    /** Screens pinned to real places in the room (ARCore anchors + saved landmarks). */
+    private val roomPins = com.deskvr.room.RoomPinning(context.filesDir) { text, icon -> showMessage(text, SystemClock.uptimeMillis(), icon = icon) }
     /** State before Maximize, per screen id, so the button can put it back. Not saved. */
     private val maximizedFrom = HashMap<Int, ScreenState>()
     private val workspaceSummaries = Array(Workspaces.SLOTS) { "Empty" }
@@ -225,7 +231,7 @@ class VrScene(
     private val toasts = ToastStack()
     private val hud = HudCard()
     /** Front-most first (hit-testing order). */
-    private val panels: List<Panel> get() = listOf(dialog, keyboardPanel, quick, layoutsPanel, pcPicker, dexApps, dock)
+    private val panels: List<Panel> get() = listOf(dialog, keyboardPanel, quick, layoutsPanel, environmentsPanel, pcPicker, dexApps, dock)
     private var glass: GlassRenderer? = null
     private var ui: UiCtx? = null
     private var worldEnd = 0
@@ -303,6 +309,12 @@ class VrScene(
         passthrough.initGl()
         glass?.release()
         glass = GlassRenderer(context).also { ui = UiCtx(it.batch) }
+        // A new GL context: the old cube map is gone. Bake the chosen place again (fades in once ready).
+        envRenderer?.onContextLost()
+        envRenderer = com.deskvr.env.EnvironmentRenderer(context).also { r ->
+            roomFade.choose(com.deskvr.core.env.Environment.parse(settings.environment))
+            r.prepare(roomFade.environment)
+        }
         placeDock(0f)
         dock.dexMode = dexMode
         dock.visible = true
@@ -424,6 +436,8 @@ class VrScene(
             headPos = Vec3.ZERO
             passthrough.update()
         }
+        // Pinned screens follow their room anchors (they hold still if tracking is lost).
+        if (roomPins.update(arCamera, positionFusion, screens, { grabs.isHeld(it) }, dt, nowMs)) layoutDirty = true
         processHandFrame(nowMs)
         updateHandsForDisplay()
         // Menu follows the hand holding the pose.
@@ -450,6 +464,10 @@ class VrScene(
             s.refreshChrome()
         }
         if (nowMs - lastPlanMs > PLAN_INTERVAL_MS) { lastPlanMs = nowMs; planStreams(nowMs) }
+
+        // Environment: bake a strip of the cube map if one is being made; fade only once it can be drawn.
+        envRenderer?.let { r -> if (r.bakeStep()) environmentsPanel.preparing = null }
+        if (!roomFade.environment.isVirtual || envRenderer?.ready == true) roomFade.step(dt * 1000f)
 
         composeUi(nowMs, dt)
         render(nowMs)
@@ -655,8 +673,9 @@ class VrScene(
     private fun positionLine(): String {
         val ar = arCamera ?: return "3DoF"
         if (!ar.running) return "3DoF"
-        return if (ar.trackingState == "tracking") String.format(Locale.US, "6DoF %.0f cm", headPos.length() * 100f)
-            else "6DoF ${ar.trackingState}"
+        val room = if (roomPins.state == com.deskvr.core.room.RoomLockState.NONE) "" else "  room ${roomPins.state.name.lowercase()}"
+        return (if (ar.trackingState == "tracking") String.format(Locale.US, "6DoF %.0f cm", headPos.length() * 100f)
+            else "6DoF ${ar.trackingState}") + room
     }
 
     /** Any thread: a short notice in the headset. */
@@ -674,9 +693,21 @@ class VrScene(
 
     private var tidyAtMs = 0L
 
+    /** Runs a layout change but leaves screens pinned to the room where they are (they belong to the room, not the layout). */
+    private inline fun keepPinned(block: () -> Unit) {
+        val kept = screens.filter { it.state.pinned }.associate { it.id to it.state.pose }
+        block()
+        if (kept.isEmpty()) return
+        for (e in screens) kept[e.id]?.let { e.state = e.state.copy(pose = it) }
+    }
+
     private fun tidyIfDue(nowMs: Long) {
         if (tidyAtMs == 0L || nowMs < tidyAtMs) return
         tidyAtMs = 0L
+        keepPinned { tidyNow() }
+    }
+
+    private fun tidyNow() {
         for (e in screens) {
             e.state = e.state.copy(tilt = 0f, turn = 0f)
             if (e.state.minimized) e.state = e.state.copy(minimized = false)
@@ -797,7 +828,11 @@ class VrScene(
                 is GrabEvent.Ended -> {
                     Log.i(TAG, "Grab ended: ${hand.name} ${ev.windowId} (${ev.reason})")
                     feedback.release()
-                    screens.firstOrNull { it.id == ev.windowId }?.let { applyResolutionAfterResize(it) }
+                    screens.firstOrNull { it.id == ev.windowId }?.let {
+                        applyResolutionAfterResize(it)
+                        // A pinned screen you moved is pinned again where you left it.
+                        if (it.state.pinned) { roomPins.moved(arCamera, positionFusion, it); layoutDirty = true }
+                    }
                 }
             }
         }
@@ -1434,7 +1469,9 @@ class VrScene(
     }
 
     /** Arranges PC screens with the remembered desk preset (monitor order first, then windows). */
-    private fun applyDeskLayout() {
+    private fun applyDeskLayout() = keepPinned { applyDeskLayoutAll() }
+
+    private fun applyDeskLayoutAll() {
         val preset = SnapLayout.entries.firstOrNull { it.name == settings.desktopLayoutPreset } ?: SnapLayout.DESK_ARC
         val pcStates = screens.filter { it.state.kind == ScreenKind.PC_MONITOR }.map { it.state }
             .sortedWith(compareBy<ScreenState>({ !PcInfo.normalizeSource(it.source).startsWith("monitor:") },
@@ -1526,6 +1563,7 @@ class VrScene(
         }
         if (grabs.isHeld(e.id)) for (hand in Hand.entries) if (grabs.held(hand) == e.id) grabs.machine(hand).cancel()
         (e.content as? DexDisplayContent)?.close()
+        roomPins.forget(e.id)
         e.content.releaseGl(); e.releaseChrome()
         screens.remove(e)
         if (focusedId == e.id) focusedId = screens.lastOrNull()?.id
@@ -1567,6 +1605,11 @@ class VrScene(
                     val wh = if (match) pcApi.setDisplayMode(mon, aspect = pa) else pcApi.setDisplayMode(mon, next = true)
                     "Display $mon is now $wh"
                 }
+            }
+            "pin" -> {
+                val (msg, icon) = roomPins.toggle(arCamera, positionFusion, e, screens)
+                showMessage(msg, nowMs, icon = icon)
+                layoutDirty = true
             }
             "lock" -> {
                 e.state = e.state.copy(aspectLocked = !e.state.aspectLocked)
@@ -1617,7 +1660,15 @@ class VrScene(
                 id == "passthrough" -> setPassthrough(!settings.passthroughEnabled, nowMs)
                 id == "recenter" -> recenter(nowMs)
                 id == "record" -> toggleRecording(nowMs)
+                id == "environment" -> {
+                    environmentsPanel.chosen = roomFade.environment.name
+                    environmentsPanel.doubleTapOn = settings.doubleTapRoom
+                    togglePopover(environmentsPanel)
+                }
                 id == "status" -> { syncSliders(); togglePopover(quick) }
+            }
+            environmentsPanel -> {
+                if (id.startsWith("env.")) chooseEnvironment(com.deskvr.core.env.Environment.parse(id.removePrefix("env.")), nowMs)
             }
             layoutsPanel -> when {
                 id.startsWith("ws.save.") -> {
@@ -1718,6 +1769,40 @@ class VrScene(
         feedback.panelOpened()
     }
 
+    /** Environments popover: go to a virtual place (or back to your room). Fades smoothly once it is ready. */
+    private fun chooseEnvironment(env: com.deskvr.core.env.Environment, nowMs: Long) {
+        environmentsPanel.chosen = env.name
+        if (env == roomFade.environment && !roomFade.peek) return
+        roomFade.choose(env)
+        val r = envRenderer
+        r?.prepare(env)
+        if (env.isVirtual && r?.baked != env) {
+            // The phone's graphics refused the place (logged as DeskVR-Env): stay in the room and say so.
+            roomFade.choose(com.deskvr.core.env.Environment.ROOM)
+            environmentsPanel.chosen = com.deskvr.core.env.Environment.ROOM.name
+            showMessage("Couldn't prepare ${env.label} on this phone", nowMs, icon = "alert")
+            return
+        }
+        environmentsPanel.preparing = if (env.isVirtual && r?.ready != true) env.name else null
+        updateSettings(settings.copy(environment = env.name), persist = true)
+        Log.i(TAG, "Environment: $env")
+        showMessage(if (env.isVirtual) "${env.label}. Double-tap your goggles to see your room." else "Back in your room",
+            nowMs, icon = env.icon)
+    }
+
+    /** Double-tap on the goggles (sensor thread -> GL thread): fade your real room in, or back out to the place. */
+    fun onHeadsetDoubleTap() {
+        val nowMs = SystemClock.uptimeMillis()
+        if (!settings.doubleTapRoom) return
+        if (!roomFade.togglePeek()) {
+            Log.i(TAG, "Double tap: no environment chosen, nothing to do")
+            return
+        }
+        feedback.click()
+        showMessage(if (roomFade.peek) "Your room" else roomFade.environment.label, nowMs,
+            icon = if (roomFade.peek) "passthrough" else roomFade.environment.icon)
+    }
+
     private fun setPassthrough(on: Boolean, nowMs: Long) {
         updateSettings(settings.copy(passthroughEnabled = on), persist = true)
         showMessage(if (on) "Passthrough on" else "Passthrough off", nowMs, icon = if (on) "passthrough" else "passthroughOff")
@@ -1728,7 +1813,12 @@ class VrScene(
         layoutDirty = true
     }
 
-    private fun applyLayout(id: String) {
+    private fun applyLayout(id: String) = keepPinned {
+        applyLayoutAll(id)
+        if (screens.any { it.state.pinned }) showMessage("Pinned screens stay where you pinned them", SystemClock.uptimeMillis(), icon = "pin")
+    }
+
+    private fun applyLayoutAll(id: String) {
         if (id == "gather") showAllScreens()
         val states = screens.map { it.state }
         val laid: List<ScreenState>? = when (id) {
@@ -1755,7 +1845,7 @@ class VrScene(
     /** Popovers open just above the dock, facing the user. */
     private fun togglePopover(p: Panel) {
         if (p.visible) { p.visible = false; feedback.panelClosed(); return }
-        for (o in listOf(quick, layoutsPanel, pcPicker, dexApps)) if (o !== p) o.visible = false
+        for (o in listOf(quick, layoutsPanel, environmentsPanel, pcPicker, dexApps)) if (o !== p) o.visible = false
         val pitch = dock.placement.pitch + Math.toRadians(14.0).toFloat()
         p.placeAt(dock.placement.yaw, pitch, GlassTokens.Layout.panelDistanceM)
         p.visible = true
@@ -2055,7 +2145,7 @@ class VrScene(
         dock.running = screens.map { it.state.kind.name }.toSet()
         dock.passthroughOn = settings.passthroughEnabled
         dock.recording = recorder?.isStopping == false
-        dock.keyboardOpen = keyboardPanel.visible; dock.layoutsOpen = layoutsPanel.visible; dock.quickSettingsOpen = quick.visible
+        dock.keyboardOpen = keyboardPanel.visible; dock.layoutsOpen = layoutsPanel.visible; dock.environmentsOpen = environmentsPanel.visible; dock.quickSettingsOpen = quick.visible
         quick.passthroughOn = settings.passthroughEnabled; quick.lowPower = settings.lowPowerMode; quick.refreshHz = eff.refreshHz
         keyboardPanel.listening = listening
 
@@ -2112,7 +2202,7 @@ class VrScene(
         g.passOpacity = settings.passthroughOpacity
         computePassRect(g.passRect)
         g.updateBlur(passthrough.oesTexture, passthrough.texMatrix, passthrough.frameSerial, passthrough.uprightAspect,
-            settings.passthroughEnabled && passthrough.hasFrame)
+            roomShown())
         // Floor shadows under screens and the dock in the void.
         g.setFloorShadows(screens.take(7).map { floatArrayOf(it.state.pose.center.x, it.state.pose.center.z, it.state.size.widthM * 0.6f, 0.35f) } +
             listOf(floatArrayOf(dock.placement.center.x, dock.placement.center.z, dock.widthM * 0.6f, 0.2f)))
@@ -2167,12 +2257,17 @@ class VrScene(
         GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
         GLES30.glDisable(GLES30.GL_DEPTH_TEST)
         val showPass = settings.passthroughEnabled && passthrough.hasFrame
-        // The void shows when passthrough is off, and behind a partly transparent passthrough.
-        if (g != null && (!showPass || settings.passthroughOpacity < 0.99f)) {
+        val env = envShown()
+        if (env) {
+            // A virtual place instead of your room (behind everything; screens and hands draw over it).
+            Matrix.invertM(invVP, 0, draw.viewProj, 0)
+            envRenderer?.draw(invVP)
+        } else if (g != null && (!showPass || settings.passthroughOpacity < 0.99f)) {
+            // The void shows when passthrough is off, and behind a partly transparent passthrough.
             Matrix.invertM(invVP, 0, draw.viewProj, 0)
             g.drawBackground(invVP)
         }
-        drawPassthrough()
+        drawPassthrough(env)
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
         GLES30.glDepthFunc(GLES30.GL_LEQUAL)
 
@@ -2306,7 +2401,7 @@ class VrScene(
         synchronized(recordLock) {
             val surf = encoderSurface ?: return
             if (rec.isStopping) return
-            val showPass = settings.passthroughEnabled && passthrough.hasFrame
+            val showPass = roomShown()
             computePassRect(recPassRect)
             val hfov = RecordingSpec.horizontalFovDeg(showPass, recPassRect[2], recPassRect[3], recPassRect[0], recPassRect[1], 20f)
             EyeGeometry.perspective(RecordingSpec.verticalFovDeg(hfov), rec.width.toFloat() / rec.height, 0.05f, 100f, recProj)
@@ -2349,12 +2444,24 @@ class VrScene(
         out[0] = s.passthroughOffsetX * w; out[1] = s.passthroughOffsetY * h; out[2] = w; out[3] = h
     }
 
-    private fun drawPassthrough() {
+    /** The environment is drawn this frame (chosen, baked, and not completely faded out). */
+    private fun envShown() = roomFade.environmentVisible && envRenderer?.ready == true
+
+    /** Your real room is what you mainly see (for glass blur and the recording's field of view). */
+    private fun roomShown() = settings.passthroughEnabled && passthrough.hasFrame && (!envShown() || roomFade.roomVisibility > 0.5f)
+
+    /**
+     * Camera picture of your room. Over an environment it cross-fades with [RoomFade] and is fully solid when
+     * shown (a double-tap "peek" must show the room plainly, as a headset does), even if passthrough is off.
+     */
+    private fun drawPassthrough(overEnvironment: Boolean = false) {
         val s = settings
-        if (!s.passthroughEnabled || !passthrough.hasFrame) return
+        if (!passthrough.hasFrame) return
+        val alpha = if (overEnvironment) roomFade.roomVisibility else if (s.passthroughEnabled) s.passthroughOpacity else 0f
+        if (alpha <= 0.003f) return
         val pr = FloatArray(4).also { computePassRect(it) }
         val rect = WorldRect(Vec3(pr[0], pr[1], -20f), Vec3.RIGHT, Vec3.UP, pr[2] / 2f, pr[3] / 2f)
-        draw.texturedRect(rect, passthrough.oesTexture, oes = true, alpha = s.passthroughOpacity,
+        draw.texturedRect(rect, passthrough.oesTexture, oes = true, alpha = alpha,
             texMatrix = passthrough.texMatrix, vFlip = false, mvp = headLockedVP)
     }
 

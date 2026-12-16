@@ -53,6 +53,8 @@ class VrActivity : ComponentActivity(), SceneHost {
     private var ar: ArCoreCamera? = null
     private var arFailed = false
     private var surfaceReady = false
+    /** Double-tap on the goggles: fades your real room in and out over a virtual environment. */
+    private lateinit var taps: com.deskvr.env.TapSensor
     @Volatile private var settings = DeskVrSettings()
     /** Phone-only DeX mode, chosen on the start screen (no PC is contacted at all). */
     private var dexMode = false
@@ -106,6 +108,7 @@ class VrActivity : ComponentActivity(), SceneHost {
             lifecycleScope.launch(Dispatchers.IO) { repo.savePcCertPin(fp) }
         }
         val feedback = Feedback(this)
+        taps = com.deskvr.env.TapSensor(this) { glView.queueEvent { scene.onHeadsetDoubleTap() } }
         scene = VrScene(this, settings, head, hands, passthrough, feedback, pcApi, this, dexMode)
         // Thin client: the hand model runs on the PC when paired; the phone's own model loads only if the PC can't.
         // DeX mode has no PC: hands are always found on the phone.
@@ -189,6 +192,7 @@ class VrActivity : ComponentActivity(), SceneHost {
     override fun onResume() {
         super.onResume()
         head.start()
+        taps.start()
         thermal.start()
         glView.onResume()
         // ARCore is resumed by hand (CameraX follows the activity's lifecycle by itself).
@@ -206,6 +210,7 @@ class VrActivity : ComponentActivity(), SceneHost {
         ar?.pause()
         scene.stopEventPolling()
         head.stop()
+        taps.stop()
         thermal.stop()
         dictation.stop()
         super.onPause()

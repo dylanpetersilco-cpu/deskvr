@@ -18,8 +18,11 @@ import kotlin.math.min
  * comes back the position continues from where it was instead of jumping.
  */
 class PositionFusion(
-    /** Movement further than this from the recenter point is clamped (seated use; also limits a bad ARCore jump). */
-    val maxRadiusM: Float = 1.5f,
+    /**
+     * Movement further than this from the recenter point is clamped. Was 1.5 m (seated use); raised so you
+     * can walk across a room and screens pinned to it stay put (16 Dec). Bad ARCore jumps are caught by [jumpM].
+     */
+    val maxRadiusM: Float = 8f,
     /** How fast the heading difference follows a new measurement (per second). */
     val yawFollowPerS: Float = 3f,
     /** Seconds of stillness over which the heading difference settles before it is locked. */
@@ -95,6 +98,24 @@ class PositionFusion(
         if (len > maxRadiusM) t = t * (maxRadiusM / len)
         target = t
         return ease(dtS)
+    }
+
+    /**
+     * DeskVR's world -> ARCore's world, or null before the first tracked frame. DeskVR's world is ARCore's
+     * turned by [headingOffset] about the recenter point, so a point fixed in ARCore's world (an anchor on
+     * your wall) can be shown in DeskVR's world and back.
+     */
+    fun worldToAr(w: Vec3): Vec3? {
+        val o = origin ?: return null
+        if (yawOffset.isNaN()) return null
+        return o + Quat.fromYaw(-yawOffset).rotate(w)
+    }
+
+    /** ARCore's world -> DeskVR's world (the inverse of [worldToAr]), or null before the first tracked frame. */
+    fun arToWorld(a: Vec3): Vec3? {
+        val o = origin ?: return null
+        if (yawOffset.isNaN()) return null
+        return Quat.fromYaw(yawOffset).rotate(a - o)
     }
 
     private fun ease(dtS: Float): Vec3 {

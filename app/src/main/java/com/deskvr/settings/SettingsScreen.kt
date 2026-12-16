@@ -145,6 +145,10 @@ fun SettingsScreen(
                 SwitchRow("Position tracking (lean and move, uses ARCore; main camera only)", cur.positionTracking) {
                     update(cur.copy(positionTracking = it))
                 }
+                // Environments (dock > Environment): a double-tap on the goggles fades your real room in and out.
+                SwitchRow("Double-tap the goggles to see your room (in an environment)", cur.doubleTapRoom) {
+                    update(cur.copy(doubleTapRoom = it))
+                }
             }
             GlassSection("Screens") {
                 SliderRow("Default size (diagonal)", cur.defaultDiagonalIn, 5f..55f, "%.0f in") { update(cur.copy(defaultDiagonalIn = it)) }
