@@ -1760,6 +1760,13 @@ class VrScene(
         roomFade.choose(env)
         val r = envRenderer
         r?.prepare(env)
+        if (env.isVirtual && r?.baked != env) {
+            // The phone's graphics refused the place (logged as DeskVR-Env): stay in the room and say so.
+            roomFade.choose(com.deskvr.core.env.Environment.ROOM)
+            environmentsPanel.chosen = com.deskvr.core.env.Environment.ROOM.name
+            showMessage("Couldn't prepare ${env.label} on this phone", nowMs, icon = "alert")
+            return
+        }
         environmentsPanel.preparing = if (env.isVirtual && r?.ready != true) env.name else null
         updateSettings(settings.copy(environment = env.name), persist = true)
         Log.i(TAG, "Environment: $env")
