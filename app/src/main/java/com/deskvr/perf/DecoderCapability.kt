@@ -63,10 +63,15 @@ object DecoderCapability {
             val r = (w.toLong() * h * ach.lower).toLong()
             if (r > px) { px = r; source = "maker-measured ${w}x$h at ${ach.lower.toInt()}-${ach.upper.toInt()} fps" }
         }
-        if (px == 0L && Build.VERSION.SDK_INT >= 31) {
-            for (pp in vc.supportedPerformancePoints.orEmpty()) {
-                val r = pp.maxMacroBlockRate * 256L
-                if (r > px) { px = r; source = "certified performance point ${pp}" }
+        if (px == 0L && Build.VERSION.SDK_INT >= 29) {
+            // PerformancePoint has no public getters; ask which standard rates the certified points cover.
+            val points = vc.supportedPerformancePoints.orEmpty()
+            for ((w, h, fps) in STANDARD_POINTS) {
+                val want = MediaCodecInfo.VideoCapabilities.PerformancePoint(w, h, fps)
+                if (points.any { it.covers(want) }) {
+                    val r = w.toLong() * h * fps
+                    if (r > px) { px = r; source = "certified performance point ${w}x$h at $fps fps" }
+                }
             }
         }
         if (px == 0L && vc.isSizeSupported(1920, 1080)) {
@@ -78,5 +83,10 @@ object DecoderCapability {
         return Result(info.name, px, source, supports4k, caps.maxSupportedInstances)
     }
 
+    private val STANDARD_POINTS = listOf(
+        Triple(3840, 2160, 120), Triple(3840, 2160, 60), Triple(3840, 2160, 30),
+        Triple(2560, 1440, 120), Triple(2560, 1440, 60),
+        Triple(1920, 1080, 240), Triple(1920, 1080, 120), Triple(1920, 1080, 60), Triple(1920, 1080, 30),
+    )
     private const val TAG = "DeskVR-Decoder"
 }
