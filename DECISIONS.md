@@ -509,6 +509,11 @@ collide with the hardware-testing thread's numbers.
     Nothing was pulled in from other projects for this: it uses Android's own MediaCodec, CameraX and
     ARCore APIs, and the dynamic-resolution rule is a few lines. **None of it is tried on the S23 yet.**
 
+113. **Web taps look like a real finger.** A pinch-click on a web screen now holds the finger down for about
+    60 ms (DOWN and UP used to be sent back to back with no gap) and marks the touch as a finger with
+    pressure, as a phone's touchscreen does; each web DOWN/UP is logged (DeskVR-Web) so a test shows whether
+    taps reach the page. Idea from how Wolvic (MPL-2.0) feeds GeckoView touches; no code copied.
+
 DX1. **Samsung's own DeX can't be the picture; DeskVR builds the same thing.** DeX (One UI 8 rebuilt
      it on Android 16's desktop mode) starts only on a physical HDMI/USB-C or Miracast display; no app
      can host it in its own view (see 88). So DeX mode makes its own phone desktop: a virtual display

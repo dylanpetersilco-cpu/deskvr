@@ -53,6 +53,8 @@ class GeckoContent(
     private val throttle = UpdateThrottle(100)
     private val texMatrix = FloatArray(16)
     private var downTime = 0L
+    /** When pointer(DOWN) was called (GL thread), to time the matching UP. */
+    private var downCallMs = 0L
     private var hasFrame = false
 
     @Volatile override var currentUrl: String = startUrl
@@ -135,10 +137,10 @@ class GeckoContent(
     }
 
     override fun pointer(action: PointerAction, u: Float, v: Float) {
-        val x = u.coerceIn(0f, 1f) * res.width
-        val y = v.coerceIn(0f, 1f) * res.height
-        main.post {
-            val pzc = session?.panZoomController ?: return@post
+        val px = u.coerceIn(0f, 1f) * res.width
+        val py = v.coerceIn(0f, 1f) * res.height
+        val send = Runnable {
+            val pzc = session?.panZoomController ?: return@Runnable
             val now = SystemClock.uptimeMillis()
             val a = when (action) {
                 PointerAction.DOWN -> { downTime = now; MotionEvent.ACTION_DOWN }
@@ -146,11 +148,22 @@ class GeckoContent(
                 PointerAction.UP -> MotionEvent.ACTION_UP
                 PointerAction.CANCEL -> MotionEvent.ACTION_CANCEL
             }
-            val ev = MotionEvent.obtain(downTime, now, a, x, y, 0)
-            ev.source = InputDevice.SOURCE_TOUCHSCREEN
+            // A finger, like a real touchscreen (the bare obtain() leaves the tool type unknown).
+            val props = arrayOf(MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_FINGER })
+            val coords = arrayOf(MotionEvent.PointerCoords().apply { x = px; y = py; pressure = 1f; size = 0.05f })
+            val ev = MotionEvent.obtain(downTime, now, a, 1, props, coords, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
             pzc.onTouchEvent(ev)
+            if (a != MotionEvent.ACTION_MOVE) android.util.Log.i("DeskVR-Web", "touch ${MotionEvent.actionToString(a)} at %.0f,%.0f of %dx%d".format(px, py, res.width, res.height))
             ev.recycle()
         }
+        // A pinch-click sends DOWN and UP back to back. A tap that lasts no time at all can be dropped by the
+        // page's own tap handling, so the finger stays down for a real tap's length (about 60 ms).
+        val callMs = SystemClock.uptimeMillis()
+        if (action == PointerAction.DOWN) downCallMs = callMs
+        if (action == PointerAction.UP && downCallMs > 0L) {
+            val held = callMs - downCallMs
+            main.postDelayed(send, (TAP_MIN_MS - held).coerceIn(0L, TAP_MIN_MS))
+        } else main.post(send)
     }
 
     override fun key(event: KeyEvent) {
@@ -198,6 +211,7 @@ class GeckoContent(
     }
 
     companion object {
+        private const val TAP_MIN_MS = 60L
         private const val TAG = "DeskVR-Gecko"
 
     }
