@@ -42,12 +42,15 @@ interface ScreenContent {
      * cancels so nothing is clicked by accident.
      */
     fun touch(ev: TouchEvent) {
+        // The finger goes down only when the pinch is released (a tap) or starts to drag. Pressing it on
+        // pinch-down made every held pinch an Android long press, and Dylan holds pinches for seconds, so
+        // nothing ever clicked on web or DeX screens (12 Dec goggles log).
         when (ev) {
-            is TouchEvent.Down -> pointer(PointerAction.DOWN, ev.at.u, ev.at.v)
-            is TouchEvent.DragStart -> pointer(PointerAction.MOVE, ev.from.u, ev.from.v)
+            is TouchEvent.Down -> Unit
+            is TouchEvent.DragStart -> { pointer(PointerAction.DOWN, ev.from.u, ev.from.v); pointer(PointerAction.MOVE, ev.from.u, ev.from.v) }
             is TouchEvent.DragMove -> pointer(PointerAction.MOVE, ev.at.u, ev.at.v)
             is TouchEvent.DragEnd -> pointer(PointerAction.UP, ev.at.u, ev.at.v)
-            is TouchEvent.Click -> pointer(PointerAction.UP, ev.at.u, ev.at.v)
+            is TouchEvent.Click -> { pointer(PointerAction.DOWN, ev.at.u, ev.at.v); pointer(PointerAction.UP, ev.at.u, ev.at.v) }
             is TouchEvent.LongPressEnd -> pointer(PointerAction.UP, ev.at.u, ev.at.v)
             is TouchEvent.LongPress -> Unit
             TouchEvent.Cancel -> pointer(PointerAction.CANCEL, 0.5f, 0.5f)

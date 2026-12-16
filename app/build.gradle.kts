@@ -26,6 +26,16 @@ android {
     // environment variables (GitHub secrets); locally put it at keystore/deskvr-release.jks and set
     // DESKVR_KEYSTORE_PASSWORD. Without it, release builds fall back to the debug key (logged).
     signingConfigs {
+        // Debug builds: one fixed, public debug key in the repo (password "android", like Android's own
+        // debug key), so every CI build can be installed over the last one. Before this each CI runner made
+        // a new debug key and every update needed an uninstall, which wiped the pairing and settings.
+        // Not secret and not for release.
+        getByName("debug") {
+            storeFile = file("debug-signing/deskvr-debug.jks")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
         create("release") {
             val ks = System.getenv("DESKVR_KEYSTORE")?.takeIf { it.isNotBlank() && File(it).exists() }
                 ?: rootProject.file("keystore/deskvr-release.jks").takeIf { it.exists() }?.path
@@ -66,6 +76,8 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+        // DeX mode's helper (runs with shell rights through Shizuku) is reached over an AIDL interface.
+        aidl = true
     }
 
     androidResources {
@@ -104,6 +116,9 @@ dependencies {
     implementation(libs.geckoview)
     implementation(libs.okhttp)
     implementation(libs.zxing.core)
+    implementation(libs.arcore)
+    implementation(libs.shizuku.api)
+    implementation(libs.shizuku.provider)
 
     testImplementation(libs.junit)
 }

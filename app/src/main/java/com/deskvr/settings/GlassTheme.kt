@@ -9,12 +9,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Text
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -36,6 +38,7 @@ object GlassCompose {
     val raised = Color(C.surfaceRaised)
     val textPrimary = Color(C.textPrimary)
     val textSecondary = Color(C.textSecondary)
+    val textAccent = Color(C.textAccent)
     val accent = Color(C.accent)
     val accentStrong = Color(C.accentStrong)
     val danger = Color(C.danger)
@@ -79,8 +82,13 @@ object GlassCompose {
 }
 
 @Composable
+/** Text with no colour of its own was drawn in Compose's default BLACK on the dark background (the
+ *  "DeskVR" title, "Phone: ..." and every setting label were nearly invisible on a Galaxy S23).
+ *  Default text is now the token's primary white. */
 fun GlassTheme(content: @Composable () -> Unit) =
-    MaterialTheme(colorScheme = GlassCompose.colors, typography = GlassCompose.typography, shapes = GlassCompose.shapes, content = content)
+    MaterialTheme(colorScheme = GlassCompose.colors, typography = GlassCompose.typography, shapes = GlassCompose.shapes) {
+        CompositionLocalProvider(LocalContentColor provides GlassCompose.textPrimary, content = content)
+    }
 
 /** The "void" background: the same gradient VR shows when passthrough is off. */
 @Composable

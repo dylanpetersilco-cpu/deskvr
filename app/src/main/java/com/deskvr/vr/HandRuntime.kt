@@ -16,6 +16,7 @@ import com.deskvr.core.hand.WebPoseTracker
 import com.deskvr.core.interact.GrabTarget
 import com.deskvr.core.interact.HoverResolver
 import com.deskvr.core.interact.PinchTouch
+import com.deskvr.core.interact.PrePinchAim
 import com.deskvr.core.math.Ray
 import com.deskvr.core.math.Vec3
 import com.deskvr.screens.ChromeHit
@@ -80,6 +81,10 @@ class HandRuntime(val hand: Hand, cfg: GestureConfig) {
     var shape: HandShape? = null
     var gesture = HandGesture.NONE
     var wasPinching = false
+    /** When the current pinch began (render clock, ms). */
+    var pinchStartMs = 0L
+    /** Pinch start/end rules (fist forming, curl-no-grab); see [com.deskvr.core.interact.PinchLifecycle]. */
+    val pinchLife = com.deskvr.core.interact.PinchLifecycle()
 
     /** Landmarks predicted to the passthrough frame on screen (drives the hand mask). */
     var shown: HandLandmarks? = null
@@ -87,17 +92,25 @@ class HandRuntime(val hand: Hand, cfg: GestureConfig) {
     var world: Array<Vec3>? = null
     /** Touch ray through the pinch point (between index tip and thumb tip). */
     var touchRay: Ray? = null
+    /** Recent hover aims, so a pinch clicks where you pointed just before the fingers closed. */
+    val aim = PrePinchAim<Target>()
     /** Touch ray through the palm centre (window grabbing). */
     var palmRay: Ray? = null
+    /** Ray through the palm from the un-predicted landmarks: closing the fingers barely moves it, so pinch drags are measured on it. */
+    var steadyRay: Ray? = null
     /** 0 = hand near the body, 1 = arm stretched. */
     var reach = 0f
     /** Uncalibrated pinch point in the image (for the reach calibration). */
     var rawPinch: Pair<Float, Float>? = null
     var mask: HandMaskShape? = null
+    /** Roomier shape that carries the camera picture of the hand over the screens. */
+    var frontMask: HandMaskShape? = null
 
     var hoverTarget: Target? = null
     var touching: Touching? = null
     var palmProgress = 0f
+    /** This hand reads as an open palm toward you, free (not pinching or holding): one half of the two-palm recenter. */
+    var palmOpen = false
 
     fun configure(cfg: GestureConfig) {
         classifier.config = cfg; depth.config = cfg; touch.config = cfg; web.config = cfg
@@ -122,10 +135,10 @@ class HandRuntime(val hand: Hand, cfg: GestureConfig) {
     }
 
     fun clearTracking() {
-        landmarks = null; shown = null; world = null; touchRay = null; palmRay = null; mask = null
-        hoverTarget = null; shape = null
+        landmarks = null; shown = null; world = null; touchRay = null; palmRay = null; steadyRay = null; mask = null; frontMask = null
+        hoverTarget = null; shape = null; aim.clear()
         predictor.reset(); depth.reset(); classifier.reset(); hover.reset(); grabHover.reset()
-        gesture = HandGesture.NONE; wasPinching = false; reach = 0f
+        gesture = HandGesture.NONE; wasPinching = false; pinchLife.reset(); reach = 0f; palmOpen = false
     }
 
     private fun palmOf(w: Array<Vec3>): Vec3 =

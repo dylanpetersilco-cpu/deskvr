@@ -123,18 +123,19 @@ passthrough, so reach toward a screen as if it were in front of you.
 | Do this | Result |
 |---|---|
 | Open hand near a screen | The screen glows softly and lifts a little: it is the one you'll act on |
-| Pinch thumb + index on something and let go quickly (under 0.3 s) | Click / tap there |
-| Pinch and hold still about half a second | Long press (right-click on a PC screen) |
+| Pinch thumb + index on something and let go (however long you held it) | Click / tap there |
 | Pinch and drag | Scroll (drag up to scroll down, like a phone) |
+| Pinch-drag to scroll and let go while still moving | The page keeps gliding and slows down (PC screens; web and phone apps already did); pinch again to stop it |
 | Long press, then drag | Drag with the button held (select text, move a window on the PC) |
 | Make a **fist** over a screen and move | Move the screen; push your hand forward or pull it back to change its distance |
 | Fist on a **corner** and pull | Resize, shape kept |
 | One fist on each side of a screen, spread or close your hands | Scale it |
 | "Web" pose: thumb, index and little finger out, middle and ring curled, held ¼ s | Opens the quick menu beside that hand; pick with your other hand |
 | Open palm facing the camera, held until the ring fills | Recenter (or press volume-down) |
+| **Both** open palms facing you for half a second | Quick recenter |
 | Bluetooth keyboard | Types into the focused screen |
 
-A pinch released "hesitantly" (between 0.3 and 0.55 s) does nothing, so you don't click by accident.
+Holding a pinch still is still a click when you let go (there is no right-click by holding).
 Hands are drawn as your **real hands** cut out from the camera (Settings > Hands > Hand look:
 Real, Virtual, Both or Off). Settings > Hands > **Calibrate reach** (15 s) tunes touch to your arm.
 
@@ -188,6 +189,45 @@ The cable carries data, not video, so any USB-C cable that transfers data works.
 4. Video: Settings > **Windows PC** > Video (Auto / H.264 / MJPEG), frame rate and bitrate. App
    windows always use MJPEG.
 5. Something wrong? Settings > **Check my setup**, then **Copy debug report**.
+6. **Record a video of what you see** (for YouTube): pinch **Record what you see** on the dock (the
+   circle button next to Recenter). A red dot shows top-left while it runs; pinch the same button
+   (now a square, "Stop recording") to finish. The video is a normal 1080p 16:9 MP4 with your
+   microphone, one view (not the two lens views), in the phone's Gallery under **Movies/DeskVR**.
+7. The hand-pose app menu has **Browser, Claude, YouTube, Disney+, Instagram, PC Screen** and
+   **Recenter** (two rows).
+
+## 5e. Samsung DeX mode (phone only, no PC)
+
+The start screen asks **Start with: My laptop / PC** or **Samsung DeX mode (phone only)**. DeX mode
+drops the PC entirely: your phone's own Android apps run on a desktop in the headset, plus up to three
+apps in floating windows of their own. It works on the phone alone (no PC, no dock, no cable).
+
+What it is, honestly: Samsung's own DeX desktop only starts on a real HDMI/USB-C or Miracast screen,
+which a phone in a headset doesn't have. So DeskVR makes the same thing itself: a phone desktop
+(a virtual display) with Android apps in resizable windows, drawn straight into the headset. One
+desktop plus floating app windows, not several independent monitors (the PC mode is for that).
+
+**One-time setup (about 5 minutes):** DeX mode needs **Shizuku**, a free, open-source app that lets
+DeskVR's helper use the phone's own "shell" rights (no PC, no root).
+
+1. On the start screen, under **Samsung DeX mode**, tap **Get Shizuku** and install it.
+2. Connect to any Wi-Fi (nothing leaves the phone; it talks to itself), tap **Open Shizuku** and
+   choose **Start via Wireless debugging**. The first time it asks you to pair once through a
+   notification; Shizuku shows each step.
+3. Back in DeskVR tap **Allow DeskVR** and choose **Allow**. The card says **Status: ready**.
+4. After every phone restart, open Shizuku and start it again (step 2, no pairing).
+
+Without Shizuku, DeX mode still starts, with DeskVR's built-in web screens (Browser, Claude,
+YouTube) instead of Android apps.
+
+**In VR:** the desktop opens in front of you. **Apps** (menu or dock) shows your phone's apps,
+recent ones first. Pinch an app: **On desktop** opens it in a window on the desktop, **Own window**
+gives it its own floating screen. A pinch is a tap, pinch-and-hold a long press, pinch-and-drag
+scrolls. The arrow on a screen's top bar is Android's **Back**. Type with a Bluetooth keyboard paired
+to the phone, the **Keyboard** button, or the app's own keyboard (it appears inside that screen).
+Browser, Claude and YouTube open in your phone's browser on the desktop. Hands are drawn in front of
+every screen, as in PC mode. **Exit VR closes the apps on these screens.**
+Desktop size: Settings > Samsung DeX mode > Desktop (**Bigger text** or **More space**).
 
 ## 6. Calibration guide (the lenses in your case are unknown, so tune these)
 

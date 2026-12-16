@@ -34,7 +34,19 @@ def test_fit_size_keeps_aspect_and_never_upscales():
 def test_clamp_request():
     cfg = c.Config()
     assert c.clamp_request(cfg, None, None, None) == (1280, 720, 30)
-    assert c.clamp_request(cfg, 99999, 99999, 500) == (2560, 1440, 60)
+    assert c.clamp_request(cfg, 99999, 99999, 500) == (3840, 2160, 60)
+
+
+def test_old_config_cap_is_lifted_to_4k(tmp_path):
+    import json
+    p = tmp_path / "config.json"
+    p.write_text(json.dumps({"token": "abc", "max_width": 2560, "max_height": 1440}))
+    cfg = c.load_config(str(p))
+    assert (cfg.max_width, cfg.max_height) == (3840, 2160)
+    assert json.loads(p.read_text())["max_width"] == 3840
+    # A cap the user chose themselves is kept.
+    p.write_text(json.dumps({"token": "abc", "max_width": 1920, "max_height": 1080}))
+    assert (c.load_config(str(p)).max_width, c.load_config(str(p)).max_height) == (1920, 1080)
 
 
 def test_normalized_to_absolute_multi_monitor():

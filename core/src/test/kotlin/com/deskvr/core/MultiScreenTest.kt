@@ -47,12 +47,43 @@ class StreamPlannerTest {
         assertEquals(0L, plans[2].pixelsPerSecond)
     }
 
+    @Test fun streamingScreensAreSentAtLeastAt1080() {
+        val plan = StreamPlanner().plan(listOf(d(1, true, 200f)))[0]
+        assertEquals(1080, plan.height)
+        assertEquals(1920, plan.width)
+    }
+
     @Test fun resolutionFollowsApparentSizeInSteps() {
-        val p = StreamPlanner()
+        val p = StreamPlanner(activeMinHeight = 0)
         assertEquals(360, p.plan(listOf(d(1, true, 200f)))[0].height)
         assertEquals(1080, p.plan(listOf(d(1, true, 800f)))[0].height) // 800 * 1.25 = 1000 -> 1080
-        assertEquals(1440, p.plan(listOf(d(1, true, 3000f)))[0].height)
+        assertEquals(1440, p.plan(listOf(d(1, true, 1100f)))[0].height) // 1375 -> 1440
+        assertEquals(2160, p.plan(listOf(d(1, true, 3000f)))[0].height) // fills more than the view: 4K
         assertEquals(1920, p.plan(listOf(d(1, true, 800f)))[0].width)
+    }
+
+    @Test fun fourKIsOnlyAskedForWhenTheScreenIsHugeInView() {
+        val p = StreamPlanner(budgetPixelsPerSec = StreamPlanner.budgetFromDecoder(3840L * 2160 * 60))
+        // A screen 1300 eye pixels tall (about the whole supersampled eye picture) gets 1440p, not 4K.
+        assertEquals(1440, p.plan(listOf(d(1, true, 1150f)))[0].height)
+        assertEquals(2160, p.plan(listOf(d(1, true, 1800f)))[0].height)
+        assertEquals(3840, p.plan(listOf(d(1, true, 1800f)))[0].width)
+    }
+
+    @Test fun threeMonitorsStayAt1080WithTheDecoderBudget() {
+        // The old fixed 110 Mpix/s budget shrank three 1080p monitors to 900p. A decoder that reports
+        // 4K60 (what Snapdragon 8 Gen 2 class phones list) leaves all three at full 1080p.
+        val p = StreamPlanner(budgetPixelsPerSec = StreamPlanner.budgetFromDecoder(3840L * 2160 * 60))
+        val plans = p.plan((1..3).map { d(it, true, 600f) })
+        assertTrue(plans.all { it.height == 1080 })
+        val old = StreamPlanner(budgetPixelsPerSec = 110_000_000L).plan((1..3).map { d(it, true, 600f) })
+        assertTrue(old.any { it.height < 1080 })
+    }
+
+    @Test fun decoderBudgetFallsBackAndIsBounded() {
+        assertEquals(StreamPlanner.DEFAULT_BUDGET, StreamPlanner.budgetFromDecoder(0))
+        assertEquals(StreamPlanner.MAX_BUDGET, StreamPlanner.budgetFromDecoder(10_000_000_000L))
+        assertEquals(StreamPlanner.LOW_POWER_BUDGET, StreamPlanner.budgetFromDecoder(1000))
     }
 
     @Test fun eightScreensFitTheDecodeBudgetAndFocusedKeepsQuality() {

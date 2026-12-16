@@ -38,6 +38,10 @@ ICONS = {
     "webPose": "hand-metal", "window": "app-window", "unplug": "unplug",
     "lock": "lock", "unlock": "lock-open", "orient": "rotate-3d", "minimize": "minimize-2", "maximize": "maximize",
     "save": "save", "open": "folder-open",
+    "tv": "tv-minimal-play", "camera": "camera", "record": "circle-dot", "stop": "square",
+    "environment": "mountain-snow", "mountain": "mountain-snow", "earth": "earth", "cinema": "clapperboard", "room": "sofa",
+    "pin": "pin", "pinOff": "pin-off",
+    "aurora": "sparkles", "ocean": "fish", "neon": "sunset", "blackHole": "aperture", "alien": "orbit",
 }
 
 def fmt(v):

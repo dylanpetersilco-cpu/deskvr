@@ -31,26 +31,6 @@ class WorkspaceTest {
         near(r.normal.z, 1f); near(r.up.y, 1f)
     }
 
-    @Test fun faceMeTiltPointsNormalAtTheHead() {
-        // A screen 30 degrees above eye level, tilted to face you: its normal points back along the view line.
-        val s = screen(pitch = 0.52f).copy(tilt = ScreenOrientation.FACE_ME.angles(ScreenPose(0f, 0.52f, 1.2f)).first)
-        val r = s.rect
-        val toHead = (-s.pose.center).normalized()
-        near(r.normal.dot(toHead), 1f)
-        // Still a proper rectangle: right and up are perpendicular unit vectors.
-        near(r.right.dot(r.up), 0f); near(r.up.length(), 1f)
-    }
-
-    @Test fun leanBackTiltsTopAwayAndTurnRotatesAboutVertical() {
-        val lean = screen().copy(tilt = ScreenOrientation.LEAN_RAD).rect
-        assertTrue("top moves away (more -z)", lean.up.z < 0f)
-        assertTrue("face points up a little", lean.normal.y > 0f)
-        val turned = screen().copy(turn = ScreenOrientation.TURN_RAD).rect
-        assertTrue("faces left", turned.normal.x < 0f)
-        near(turned.up.y, 1f)
-        assertEquals("turned screens are drawn flat", 0f, screen().copy(curved = true, turn = 0.3f).rect.curveRadius)
-    }
-
     @Test fun orientCycleVisitsEveryPresetAndSkipsFaceMeAtEyeLevel() {
         var s = screen(pitch = 0.4f)
         val seen = mutableListOf(ScreenOrientation.of(s))

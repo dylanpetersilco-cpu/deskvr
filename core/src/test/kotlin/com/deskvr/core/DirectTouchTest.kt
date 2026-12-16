@@ -96,8 +96,8 @@ class DirectTouchTest {
         var t = 0L
         repeat(4) { c.update(fist, t); t += 40 }
         assertEquals(HandGesture.FIST, c.current)
-        // Fingers relax a little (reach 1.1: above the close threshold, below release): still a fist.
-        val relaxed = fist.copy(reach = floatArrayOf(1.1f, 1.1f, 1.1f, 1.2f))
+        // Fingers relax a little (reach 0.7: above the close threshold, below release): still a fist.
+        val relaxed = fist.copy(reach = floatArrayOf(0.7f, 0.7f, 0.7f, 0.75f))
         repeat(4) { c.update(relaxed, t); t += 40 }
         assertEquals(HandGesture.FIST, c.current)
     }
@@ -153,6 +153,42 @@ class DirectTouchTest {
         assertTrue(m.coverage(gapX, 1f - h.ny(LM.INDEX_TIP)) < 0.6f)
     }
 
+    @Test fun ghostHandIsSeeThroughWithABrightOutline() {
+        val h = HandFixtures.openPalm()
+        val aspect = HandFixtures.W.toFloat() / HandFixtures.H
+        val m = HandMaskBuilder.build(h, aspect, size = HandMaskBuilder.GHOST_SIZE, softness = HandMaskBuilder.GHOST_SOFTNESS)
+        val fill = DeskVrSettings().ghostHandOpacity
+        val (pcx, pcy) = h.palmCenterPx()
+        val px = pcx / HandFixtures.W * aspect; val py = 1f - pcy / HandFixtures.H
+        val inside = m.ghostAlpha(px, py, fill)
+        // Inside: see-through, not solid and not invisible.
+        assertTrue("inside $inside", inside in 0.2f..0.6f)
+        // Walk from the palm centre straight left until we leave the hand: the outline is brighter than the inside.
+        var x = px; var peak = 0f
+        while (x > 0f && m.ghostDistance(x, py) < 0f) { peak = maxOf(peak, m.ghostAlpha(x, py, fill)); x -= 0.0005f }
+        peak = maxOf(peak, m.ghostAlpha(x, py, fill))
+        assertTrue("outline $peak vs inside $inside", peak > inside + 0.3f)
+        // Background: nothing.
+        assertEquals(0f, m.ghostAlpha(0.05f, 0.95f, fill), 1e-6f)
+        // Opacity 0 still leaves a visible outline.
+        assertTrue(m.ghostAlpha(px, py, 0f) < 0.05f)
+        x = px; peak = 0f
+        while (x > 0f && m.ghostDistance(x, py) < m.feather) { peak = maxOf(peak, m.ghostAlpha(x, py, 0f)); x -= 0.0005f }
+        assertTrue(peak > 0.5f)
+    }
+
+    @Test fun ghostHandFadesOutAtTheWrist() {
+        val h = HandFixtures.openPalm()
+        val aspect = HandFixtures.W.toFloat() / HandFixtures.H
+        val m = HandMaskBuilder.build(h, aspect, size = HandMaskBuilder.GHOST_SIZE, softness = HandMaskBuilder.GHOST_SOFTNESS)
+        fun at(i: Int) = h.nx(i) * aspect to 1f - h.ny(i)
+        val (wx, wy) = at(LM.WRIST); val (mx, my) = at(LM.MIDDLE_MCP)
+        // On the forearm, half a palm-length past the wrist: gone. Over the knuckles: fully there.
+        assertEquals(0f, m.ghostAlpha(wx + (wx - mx) * 0.5f, wy + (wy - my) * 0.5f, 0.3f), 1e-4f)
+        assertEquals(1f, m.wristFade(mx, my), 1e-4f)
+        assertTrue(m.wristFade(wx, wy) in 0.2f..0.8f)
+    }
+
     @Test fun handMaskScalesWithPalmAndSettings() {
         val aspect = HandFixtures.W.toFloat() / HandFixtures.H
         val small = HandMaskBuilder.build(HandFixtures.openPalm(), aspect)
@@ -199,7 +235,10 @@ class DirectTouchTest {
     @Test fun defaultRenderPlanHasNoPointerOrCursor() {
         val layers = RenderPlan.layers(DeskVrSettings())
         assertTrue(layers.none { it in RenderPlan.POINTER_LIKE })
-        assertTrue(RenderLayer.REAL_HANDS_CUTOUT in layers)
+        // Default look: ghost hands (white, see-through, outlined), not the camera cut-out.
+        assertTrue(RenderLayer.GHOST_HANDS in layers)
+        assertFalse(RenderLayer.REAL_HANDS_CUTOUT in layers)
+        assertTrue(RenderLayer.REAL_HANDS_CUTOUT in RenderPlan.layers(DeskVrSettings(handLook = HandLook.REAL)))
         assertTrue(RenderLayer.DEBUG_POINTER in RenderPlan.layers(DeskVrSettings(debugShowPointer = true)))
         assertFalse(RenderLayer.VIRTUAL_HANDS in layers)
         assertTrue(RenderLayer.VIRTUAL_HANDS in RenderPlan.layers(DeskVrSettings(handLook = HandLook.VIRTUAL)))

@@ -6,14 +6,17 @@ import android.opengl.Matrix
 import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
+import com.deskvr.content.DexDisplayContent
 import com.deskvr.content.GeckoContent
 import com.deskvr.content.PcScreen
 import com.deskvr.content.PcScreenContent
 import com.deskvr.content.ScreenContent
 import com.deskvr.content.TestPatternContent
+import com.deskvr.camera.ArCoreCamera
 import com.deskvr.camera.CameraDescription
 import com.deskvr.camera.Passthrough
 import com.deskvr.core.config.DeskVrSettings
+import com.deskvr.core.hand.LM
 import com.deskvr.core.hand.Hand
 import com.deskvr.core.hand.HandProjector
 import com.deskvr.core.hand.HandGesture
@@ -22,7 +25,10 @@ import com.deskvr.core.hand.HandShapes
 import com.deskvr.core.config.HandLook
 import com.deskvr.core.interact.CalibrationController
 import com.deskvr.core.interact.GrabEvent
+import com.deskvr.core.interact.GazeFocus
 import com.deskvr.core.interact.GrabMode
+import com.deskvr.core.interact.HeadsetCommand
+import com.deskvr.core.interact.ScreenNudge
 import com.deskvr.core.interact.GrabTarget
 import com.deskvr.core.interact.HandInput
 import com.deskvr.core.interact.PassthroughGeometry
@@ -33,6 +39,9 @@ import com.deskvr.core.interact.TouchPoint
 import com.deskvr.core.interact.TouchRay
 import com.deskvr.core.interact.WindowAccess
 import com.deskvr.core.interact.WindowGrabController
+import com.deskvr.core.perf.PerfLog
+import com.deskvr.perf.DecoderCapability
+import com.deskvr.perf.PhoneLoad
 import com.deskvr.core.interact.WindowPart
 import com.deskvr.core.render.RenderLayer
 import com.deskvr.core.render.RenderPlan
@@ -40,16 +49,20 @@ import com.deskvr.core.hand.WebPoseEvent
 import com.deskvr.core.input.KeyOutput
 import com.deskvr.core.input.KeyType
 import com.deskvr.core.input.KeyboardLayout
+import com.deskvr.core.head.PositionFusion
 import com.deskvr.core.math.Quat
 import com.deskvr.core.math.Ray
 import com.deskvr.core.math.Vec3
 import com.deskvr.core.menu.MenuConfig
+import com.deskvr.core.menu.MenuItem
 import com.deskvr.core.menu.WebMenuController
 import com.deskvr.core.perf.FpsCounter
 import com.deskvr.core.perf.ThermalAction
 import com.deskvr.core.perf.ThermalPolicy
 import com.deskvr.core.perf.ThermalStatus
+import com.deskvr.core.render.DynamicResolution
 import com.deskvr.core.render.EyeGeometry
+import com.deskvr.core.render.Optics
 import com.deskvr.core.screens.ContentSizing
 import com.deskvr.core.screens.LayoutCodec
 import com.deskvr.core.screens.LayoutEngine
@@ -69,10 +82,22 @@ import com.deskvr.core.stream.StreamDemand
 import com.deskvr.core.stream.StreamPlanner
 import com.deskvr.ui.glass.PcPickItem
 import com.deskvr.ui.glass.PcPickerPanel
+import com.deskvr.ui.glass.DexAppTile
+import com.deskvr.ui.glass.DexAppsPanel
+import com.deskvr.core.dex.Dex
+import com.deskvr.core.dex.DexApp
+import com.deskvr.core.dex.DexAppCatalog
+import com.deskvr.core.dex.DexDisplaySpec
+import com.deskvr.dex.DexApps
+import com.deskvr.dex.DexBridge
 import com.deskvr.core.screens.WorldRect
 import com.deskvr.feedback.Feedback
 import com.deskvr.gl.Draw
 import com.deskvr.gl.RenderTarget
+import com.deskvr.record.EncoderSurface
+import com.deskvr.record.ViewRecorder
+import com.deskvr.core.render.FramePacer
+import com.deskvr.core.render.RecordingSpec
 import com.deskvr.gl.Shaders
 import com.deskvr.hand.HandFrame
 import com.deskvr.hand.HandTracker
@@ -121,9 +146,13 @@ interface SceneHost {
     fun setRefreshRate(hz: Int)
     fun thermalStatus(): Int
     fun thermalHeadroom(): Float
+    /** Refresh rate the screen is running at right now (Hz), or 0 when unknown. */
+    fun displayRefreshHz(): Float = 0f
     val displayWidthMeters: Float
     /** Battery percent (or -1) and whether it is charging. */
     fun battery(): Pair<Int, Boolean>
+    /** Battery temperature in °C, or NaN when the phone doesn't say. */
+    fun batteryTempC(): Float = Float.NaN
     /** Media volume 0..1. */
     fun mediaVolume(): Float
     fun setMediaVolume(v: Float)
@@ -146,6 +175,8 @@ class VrScene(
     private val feedback: Feedback,
     private val pcApi: PcApi,
     private val host: SceneHost,
+    /** Phone-only DeX mode (chosen on the start screen): Android apps on phone displays, no PC at all. */
+    val dexMode: Boolean = false,
 ) {
     @Volatile var settings: DeskVrSettings = initialSettings
         private set
@@ -165,16 +196,31 @@ class VrScene(
     private var lastLayoutSaveMs = 0L
     private var restored = false
 
-    private val menu = WebMenuController(MenuConfig.DEFAULT_ITEMS, initialSettings.gestures.menuIdleTimeoutMs, initialSettings.gestures.menuMidlineOffsetMeters)
+    private val menuItems = if (dexMode) MenuConfig.DEX_ITEMS else MenuConfig.DEFAULT_ITEMS
+    private val menu = WebMenuController(menuItems, initialSettings.gestures.menuIdleTimeoutMs, initialSettings.gestures.menuMidlineOffsetMeters)
     private val sysStatus = SystemStatus()
     private val dock = Dock(sysStatus)
     private val quick = QuickSettingsPanel(sysStatus)
     private val layoutsPanel = LayoutsPanel()
+    private val environmentsPanel = com.deskvr.ui.glass.EnvironmentsPanel()
+    /** How much of your real room shows over a virtual environment (smooth fade, double-tap peek). */
+    private val roomFade = com.deskvr.core.env.RoomFade()
+    private var envRenderer: com.deskvr.env.EnvironmentRenderer? = null
+    /** Screens pinned to real places in the room (ARCore anchors + saved landmarks). */
+    private val roomPins = com.deskvr.room.RoomPinning(context.filesDir) { text, icon -> showMessage(text, SystemClock.uptimeMillis(), icon = icon) }
     /** State before Maximize, per screen id, so the button can put it back. Not saved. */
     private val maximizedFrom = HashMap<Int, ScreenState>()
     private val workspaceSummaries = Array(Workspaces.SLOTS) { "Empty" }
     private val pcPicker = PcPickerPanel()
+    private val dexApps = DexAppsPanel()
+    /** DeX mode: the phone's apps in Apps-panel order (loaded off the GL thread when the panel opens). */
+    @Volatile private var dexAppList: List<DexApp> = emptyList()
     private val streamPlanner = StreamPlanner()
+    /** Supersampling that steps down when frames slow or the phone heats up (see DynamicResolution). */
+    private val dynRes = DynamicResolution(DeskVrSettings.DEFAULT_RENDER_SCALE)
+    /** The phone's hardware H.264 decoder limits, read once (off the GL thread). */
+    @Volatile private var decoder: DecoderCapability.Result? = null
+    @Volatile private var decoderProbed = false
     private val lowPowerAdvisor = LowPowerAdvisor()
     /** When each PC screen last left the view (for slow-then-pause). */
     private val outOfViewSince = HashMap<Int, Long>()
@@ -185,7 +231,7 @@ class VrScene(
     private val toasts = ToastStack()
     private val hud = HudCard()
     /** Front-most first (hit-testing order). */
-    private val panels: List<Panel> get() = listOf(dialog, keyboardPanel, quick, layoutsPanel, pcPicker, dock)
+    private val panels: List<Panel> get() = listOf(dialog, keyboardPanel, quick, layoutsPanel, environmentsPanel, pcPicker, dexApps, dock)
     private var glass: GlassRenderer? = null
     private var ui: UiCtx? = null
     private var worldEnd = 0
@@ -208,15 +254,45 @@ class VrScene(
 
     @Volatile private var pcInfo: PcInfo? = null
     private var headQ = Quat.IDENTITY
+    /** The hand look to bring back when the PC's ghost-hands shortcut shows hands again. */
+    private var lookBeforeHiding = HandLook.GHOST
+    /** Head position (metres from the last recenter); stays zero unless ARCore position tracking runs. */
+    private var headPos = Vec3.ZERO
+    private val positionFusion = PositionFusion()
+    /** Set from the UI thread when ARCore owns the camera (position tracking on); null = rotation only. */
+    @Volatile var arCamera: ArCoreCamera? = null
     private var headYaw = 0f
     private var headPitch = 0f
     private var lastFrameMs = 0L
     private val fps = FpsCounter()
     private var frameMsAvg = 0f
     private var lastHudMs = 0L
+    /** Measured numbers of this VR session (one sample per second), saved when VR pauses. */
+    private val perf = PerfLog()
+    private var lastPerfMs = 0L
+    private var lastPerfBatteryMs = 0L
+    private var perfBattery = -1 to false
+    private var perfTempC = Float.NaN
+    private var handLatencySumMs = 0f
+    private var handLatencyCount = 0
+    private val phoneLoad = PhoneLoad()
+    /** The PC's own measured load, fetched off the GL thread every 5 s while VR runs. */
+    @Volatile private var pcLoad: Map<String, Float> = emptyMap()
+    @Volatile private var pcLoadFetching = false
+    private var lastPcLoadMs = 0L
     private var lastThermalCheckMs = 0L
     private var lastThermalOffer = -1
     private var lastThermal = 0
+
+    // "Record": the first-person view as a flat 16:9 video (see RecordingSpec)
+    private var recorder: ViewRecorder? = null
+    private var encoderSurface: EncoderSurface? = null
+    private val recordPacer = FramePacer()
+    private val recordLock = Any()
+    private val recProj = FloatArray(16)
+    private val recPassRect = FloatArray(4)
+    /** True while the recording view is being drawn (animations step only in the eye passes). */
+    private var recordingPass = false
 
     // matrices
     private val proj = FloatArray(16)
@@ -233,20 +309,52 @@ class VrScene(
         passthrough.initGl()
         glass?.release()
         glass = GlassRenderer(context).also { ui = UiCtx(it.batch) }
+        // A new GL context: the old cube map is gone. Bake the chosen place again (fades in once ready).
+        envRenderer?.onContextLost()
+        envRenderer = com.deskvr.env.EnvironmentRenderer(context).also { r ->
+            roomFade.choose(com.deskvr.core.env.Environment.parse(settings.environment))
+            r.prepare(roomFade.environment)
+        }
         placeDock(0f)
+        dock.dexMode = dexMode
         dock.visible = true
         syncSliders()
         // (Re)create screen contents for the new GL context.
         if (!restored) {
             restored = true
-            val saved = LayoutCodec.decode(host.loadLayout(), nextId)
-            if (saved.isEmpty()) {
-                spawnScreen(ScreenKind.BROWSER, MenuConfig.DEFAULT_ITEMS[0].url, announce = false)
-            } else {
+            // PC mode starts with the PC's own screens only (16 Dec, Dylan: "I just want the four blank screens so I
+            // can put whatever I want on them"): web pages left open on the phone last time are not brought back.
+            val saved = LayoutCodec.decode(host.loadLayout(), nextId).filter { fitsMode(it) }
+                .filter { dexMode || it.kind == ScreenKind.PC_MONITOR }
+            if (!saved.isEmpty()) {
                 for (s in saved) addEntity(s.copy(id = nextId++), animate = false)
                 focusedId = screens.firstOrNull()?.id
             }
-            refreshPcInfo(null)
+            // DeX mode: the phone is the computer. Always open the desktop (the Apps panel opens apps on it).
+            if (dexMode) {
+                if (screens.none { it.state.kind == ScreenKind.DEX_DESKTOP }) spawnDexDesktop(announce = false)
+                applyEffectiveSettings()
+                return
+            }
+            // First start (nothing saved): the PC is the computer, so open its monitors, not a phone browser.
+            // Only with no PC reachable does a web page open on the phone instead.
+            val firstStart = saved.isEmpty()
+            refreshPcInfo { info, _ ->
+                // PC screens but no PC: say so plainly instead of leaving blank screens (12 Dec: Dylan tested
+                // with the laptop app not running and read it as "clicking does not work").
+                if (info == null && pcApi.configured && screens.any { it.state.kind == ScreenKind.PC_MONITOR }) {
+                    showMessage("Can't reach your PC. Start DeskVR on the laptop and keep the cable plugged in.", SystemClock.uptimeMillis(), icon = "alert")
+                    Log.w(TAG, "PC not reachable at VR start")
+                }
+                val now = SystemClock.uptimeMillis()
+                // Every PC display on screen at start, even when an older layout saved fewer of them.
+                if (info != null && info.monitors.isNotEmpty()) {
+                    if (screens.count { it.state.kind == ScreenKind.PC_MONITOR } < info.monitors.size) addAllMonitors(now)
+                    return@refreshPcInfo
+                }
+                if (!firstStart || screens.isNotEmpty()) return@refreshPcInfo
+                else spawnScreen(ScreenKind.BROWSER, MenuConfig.DEFAULT_ITEMS[0].url, announce = false)
+            }
         } else {
             val states = screens.map { it.state.copy(source = sourceFor(it)) }
             screens.forEach { it.content.releaseGl(); it.releaseChrome() }
@@ -263,11 +371,18 @@ class VrScene(
 
     private fun createEyeTargets() {
         leftEye?.release(); rightEye?.release()
-        val scale = settings.effective().renderScale
+        val scale = currentRenderScale()
         val ew = ((viewW / 2) * scale).toInt().coerceAtLeast(16)
         val eh = (viewH * scale).toInt().coerceAtLeast(16)
         leftEye = RenderTarget(ew, eh, depth = true)
         rightEye = RenderTarget(ew, eh, depth = true)
+    }
+
+    /** Low power keeps its fixed 0.7; otherwise the user's scale, lowered by [dynRes] when needed. */
+    private fun currentRenderScale(): Float {
+        if (settings.lowPowerMode) return settings.effective().renderScale
+        dynRes.setRange(settings.renderScale)
+        return dynRes.scale
     }
 
     fun onCameraReady(desc: CameraDescription) {
@@ -285,6 +400,8 @@ class VrScene(
     }
 
     fun release() {
+        stopRecording("VR closed")
+        releaseEncoderSurface()
         screens.forEach { it.content.releaseGl(); it.releaseChrome() }
         screens.clear()
         glass?.release(); glass = null
@@ -308,13 +425,33 @@ class VrScene(
         headQ = head.predicted(frameNs)
         headYaw = headQ.yaw(); headPitch = headQ.pitch()
 
-        passthrough.update()
+        val ar = arCamera
+        if (ar != null && ar.running) {
+            val pose = ar.onGlFrame()
+            headPos = positionFusion.update(pose?.first, pose?.second ?: 0f, headYaw, dt)
+            // With position tracking, the view turns with the CAMERA's own orientation for the picture on
+            // screen, not the rotation sensor's (which is ~50-100 ms ahead of the camera picture). Otherwise
+            // the room in the passthrough lags behind while the screens don't, so on Dylan's S23 the screens
+            // looked as if they moved with him. Rotated into DeskVR's world by the measured heading difference.
+            val arRot = ar.lastRotation
+            val off = positionFusion.headingOffset
+            if (pose != null && arRot != null && !off.isNaN()) {
+                headQ = (Quat.fromYaw(off) * arRot).normalized()
+                headYaw = headQ.yaw(); headPitch = headQ.pitch()
+            }
+        } else {
+            headPos = Vec3.ZERO
+            passthrough.update()
+        }
+        // Pinned screens follow their room anchors (they hold still if tracking is lost).
+        if (roomPins.update(arCamera, positionFusion, screens, { grabs.isHeld(it) }, dt, nowMs)) layoutDirty = true
         processHandFrame(nowMs)
         updateHandsForDisplay()
         // Menu follows the hand holding the pose.
         val owner = menu.ownerHand?.let { hands[it] }
-        if (menu.state == WebMenuController.State.FOLLOWING && owner != null) owner.palmCenter()?.let { menu.follow(it, headYaw, dt) }
+        if (menu.state == WebMenuController.State.FOLLOWING && owner != null) owner.palmCenter()?.let { menu.follow(it, headYaw, dt, headPos) }
         updateGrabs(nowMs, dt)
+        if (!settings.handTrackingEnabled) updateGaze(nowMs)
         for (h in hands.values) interact(h, nowMs)
         for (s in screens) {
             if (hands.values.none { (it.hoverTarget as? Target.ScreenPart)?.entity === s }) s.hoveredButton = null
@@ -335,6 +472,10 @@ class VrScene(
         }
         if (nowMs - lastPlanMs > PLAN_INTERVAL_MS) { lastPlanMs = nowMs; planStreams(nowMs) }
 
+        // Environment: bake a strip of the cube map if one is being made; fade only once it can be drawn.
+        envRenderer?.let { r -> if (r.bakeStep()) environmentsPanel.preparing = null }
+        if (!roomFade.environment.isVirtual || envRenderer?.ready == true) roomFade.step(dt * 1000f)
+
         composeUi(nowMs, dt)
         render(nowMs)
 
@@ -345,11 +486,38 @@ class VrScene(
 
     // ------------------------------------------------------------------ hands
 
+    private val twoPalm = com.deskvr.core.hand.TwoPalmRecenter()
+    private var lastResultMs = 0L
+    private var resultGapMs = 33f
+    /** Hands count as lost after this long without a result: 200 ms, longer when results come slowly. */
+    private val handLostMs: Long get() = (resultGapMs * 2.5f).toLong().coerceIn(HAND_LOST_MS, 600L)
+    private var statResults = 0
+    private var statWithHand = 0
+    private var statSinceMs = 0L
+
     private fun processHandFrame(nowMs: Long) {
-        val frame = handTracker.latest.get()
+        // Keyboard-and-mouse mode: no hand results are used (hands time out below and stop acting).
+        val frame = if (settings.handTrackingEnabled) handTracker.latest.get() else null
         if (frame != null && frame !== lastHandFrame) {
             val firstFrame = lastHandFrame == null
             lastHandFrame = frame
+            // Camera capture to result in hand: the whole hand-tracking delay (inference, PC round trip, queues).
+            val handAgeMs = (SystemClock.elapsedRealtimeNanos() - frame.captureNs) / 1e6f
+            if (handAgeMs in 0f..2000f) { handLatencySumMs += handAgeMs; handLatencyCount++ }
+            // Every 5 s: how fast hand results arrive and how many contain a hand (a slow or blind tracker
+            // shows here, not as "gestures don't work").
+            statResults++; if (frame.hands.isNotEmpty()) statWithHand++
+            // A slow tracker (overloaded phone, busy PC) answers every 150-300 ms: with a fixed 200 ms
+            // timeout every hand counted as lost between results, which hid the ghost hand and dropped grabs.
+            if (lastResultMs > 0L) resultGapMs += ((nowMs - lastResultMs).coerceAtMost(1000L) - resultGapMs) * 0.2f
+            lastResultMs = nowMs
+            if (statSinceMs == 0L) statSinceMs = nowMs
+            if (nowMs - statSinceMs >= 5000L) {
+                Log.i(TAG, "Hand tracking: %.1f results/s, %d%% with a hand, source=%s, inference %d ms".format(
+                    statResults * 1000f / (nowMs - statSinceMs), if (statResults > 0) statWithHand * 100 / statResults else 0,
+                    handTracker.source, frame.inferenceMs))
+                statResults = 0; statWithHand = 0; statSinceMs = nowMs
+            }
             if (firstFrame || projector == null || projector!!.intrinsics.width != frame.width) rebuildProjector()
             val proj = projector
             val cfg = settings.gestures
@@ -359,31 +527,52 @@ class VrScene(
             for (lm in frame.hands) {
                 val h = hands.getValue(lm.hand)
                 // Ignore stray far-away "hands" and single-result flickers (CardboardXR's gate).
-                if (!h.gate.onResult(proj?.palmDepth(lm) ?: 0.4f)) continue
+                // The "far stray hand" check is only for a NEW hand. A hand seen in the last second (or holding a
+                // window) is the same hand: a fist looks narrower, so its depth guess reads far, and after one
+                // missed result the gate refused the fist again and again (10 Dec: grabs dropped with a steady fist).
+                val known = grabs.held(h.hand) != null || h.touch.active || (h.lastSeenMs > 0L && nowMs - h.lastSeenMs < 1000L)
+                if (!h.gate.onResult(proj?.palmDepth(lm) ?: 0.4f, known)) continue
                 h.present = true; h.lastSeenMs = nowMs
                 h.pushLandmarks(lm, captureMs)
                 if (proj != null) h.depth.update(proj.palmDepth(lm), frame.captureNs / 1e9)
                 h.reach = h.depth.reach()
                 val shape = HandShapes.measure(lm, cfg)
                 h.shape = shape
+                val rawBefore = h.classifier.raw
                 h.gesture = h.classifier.update(shape, nowMs)
+                // One line per change of the raw pose, so a gesture that never fires can be diagnosed from logcat.
+                if (h.classifier.raw != rawBefore) Log.i(TAG, "Hand ${h.hand.name}: raw=${h.classifier.raw} shown=${h.gesture} " +
+                    "reach i=%.2f m=%.2f r=%.2f p=%.2f pinch=%.2f thumbOut=%b palmToCam=%b".format(
+                        shape.index, shape.middle, shape.ring, shape.pinky, shape.pinchRatio, shape.thumbOut, shape.palmFacesCamera))
                 onGestureChanged(h, nowMs)
                 // Web pose (menu). Never while touching or holding a window.
                 val suppressed = h.touch.active || grabs.held(h.hand) != null
                 when (h.web.update(h.gesture == HandGesture.WEB, suppressed, nowMs)) {
-                    WebPoseEvent.TRIGGERED -> onWebPose(h, nowMs)
+                    WebPoseEvent.TRIGGERED -> { Log.i(TAG, "Web pose: menu ${if (menu.isOpen) "close" else "open"} (${h.hand.name})"); onWebPose(h, nowMs) }
                     WebPoseEvent.RELEASED -> if (menu.ownerHand == h.hand) menu.lock(nowMs)
                     WebPoseEvent.NONE -> Unit
                 }
                 // Open palm toward the camera, held -> recenter.
-                val palmOpen = h.gesture == HandGesture.PALM && grabs.held(h.hand) == null && !h.touch.active
+                val palmOpen = (h.gesture == HandGesture.PALM || (h.gesture == HandGesture.OPEN && shape.palmFacesCamera)) &&
+                    grabs.held(h.hand) == null && !h.touch.active
+                h.palmOpen = palmOpen
                 h.palmProgress = h.palmHold.update(palmOpen, nowMs)
-                if (h.palmHold.consumeFired(h.palmProgress)) recenter(nowMs)
+                if (h.palmHold.consumeFired(h.palmProgress)) { Log.i(TAG, "Palm hold: recenter (${h.hand.name})"); recenter(nowMs) }
             }
+            // Both open palms toward you for half a second: a quicker recenter (new hand control, DECISIONS 116).
+            val l = hands[Hand.LEFT]; val r = hands[Hand.RIGHT]
+            val lOpen = l != null && l.present && l.palmOpen
+            val rOpen = r != null && r.present && r.palmOpen
+            if (twoPalm.update(lOpen, rOpen, nowMs)) {
+                Log.i(TAG, "Two-palm hold: recenter")
+                hands.values.forEach { it.palmHold.suppressUntilRelease() }
+                recenter(nowMs)
+            }
+            if (lOpen && rOpen) for (h in hands.values) h.palmProgress = maxOf(h.palmProgress, twoPalm.progress)
         }
         // Lost hands
         for (h in hands.values) {
-            if (h.present && nowMs - h.lastSeenMs > HAND_LOST_MS) {
+            if (h.present && nowMs - h.lastSeenMs > handLostMs) {
                 h.present = false
                 endTouch(h, nowMs, cancelled = true)
                 h.gate.onLost()
@@ -403,8 +592,13 @@ class VrScene(
     /** Pinch starts/ends follow the debounced gesture. A fist always wins: it cancels a pinch. */
     private fun onGestureChanged(h: HandRuntime, nowMs: Long) {
         val pinching = h.gesture == HandGesture.PINCH
-        if (pinching && !h.wasPinching) beginTouch(h, nowMs)
-        else if (!pinching && h.wasPinching) endTouch(h, nowMs, cancelled = h.gesture == HandGesture.FIST)
+        when (h.pinchLife.onGesture(h.gesture, nowMs, touching = h.touching != null)) {
+            com.deskvr.core.interact.PinchLifecycle.Action.BEGIN -> { beginTouch(h, nowMs); h.pinchStartMs = nowMs }
+            // A fist right after a pinch began is a fist forming: cancel, no click. Any other end is a release.
+            com.deskvr.core.interact.PinchLifecycle.Action.CANCEL -> endTouch(h, nowMs, cancelled = true)
+            com.deskvr.core.interact.PinchLifecycle.Action.END -> endTouch(h, nowMs, cancelled = false)
+            com.deskvr.core.interact.PinchLifecycle.Action.NONE -> Unit
+        }
         h.wasPinching = pinching
     }
 
@@ -429,18 +623,30 @@ class VrScene(
         val look = settings.handLook
         val aspect = passthrough.uprightAspect
         for (h in hands.values) {
-            if (!h.present) { h.touchRay = null; h.palmRay = null; h.mask = null; h.world = null; h.shown = null; continue }
+            if (!h.present) { h.touchRay = null; h.palmRay = null; h.steadyRay = null; h.mask = null; h.frontMask = null; h.world = null; h.shown = null; continue }
             val shown = h.predictedAt(shownMs) ?: continue
             h.shown = shown
             val aim = h.predictedAt(shownMs + settings.gestures.predictionMs.toLong()) ?: shown
             val (tx, ty) = HandRuntime.pinchPoint(aim)
             h.rawPinch = tx to ty
-            h.touchRay = TouchRay.build(tx, ty, geom, cal, headQ)
+            h.touchRay = TouchRay.build(tx, ty, geom, cal, headQ, headPos)
             val (px, py) = HandRuntime.palmPoint(aim)
-            h.palmRay = TouchRay.build(px, py, geom, cal, headQ)
-            h.world = projector?.landmarksInWorld(shown, headQ)
-            h.mask = if (look == HandLook.REAL || look == HandLook.BOTH || debugMask)
-                HandMaskBuilder.build(shown, aspect, settings.handMaskSize, settings.handMaskSoftness) else null
+            h.palmRay = TouchRay.build(px, py, geom, cal, headQ, headPos)
+            val (sx, sy) = HandRuntime.palmPoint(shown)
+            h.steadyRay = TouchRay.build(sx, sy, geom, cal, headQ, headPos)
+            h.world = projector?.landmarksInWorld(shown, headQ, headPos)
+            h.mask = when {
+                debugMask || look == HandLook.REAL || look == HandLook.BOTH ->
+                    HandMaskBuilder.build(shown, aspect, settings.handMaskSize, settings.handMaskSoftness)
+                look == HandLook.GHOST ->
+                    HandMaskBuilder.build(shown, aspect, HandMaskBuilder.GHOST_SIZE * settings.handMaskSize, HandMaskBuilder.GHOST_SOFTNESS)
+                else -> null
+            }
+            // The camera picture of the hand drawn over the screens uses a roomier shape than the outline:
+            // the hand result is a few frames older than the picture, so a tight shape cut fingertips and edges
+            // off a moving hand and let the screen show through them (Dylan: "works kind of, but not really well").
+            // A thin band of real room around the hand is far better than a chopped hand.
+            h.frontMask = if (h.mask != null) HandMaskBuilder.build(shown, aspect, FRONT_MASK_SIZE * settings.handMaskSize, 0.35f) else null
         }
     }
 
@@ -466,14 +672,61 @@ class VrScene(
     private fun onWebPose(h: HandRuntime, nowMs: Long) {
         if (menu.isOpen) { menu.close(); feedback.click(); return }
         val palm = h.palmCenter() ?: return
-        menu.open(h.hand, palm, headYaw, nowMs)
+        menu.open(h.hand, palm, headYaw, nowMs, headPos)
         feedback.menuOpened()
     }
 
+    /** Performance overlay: "3DoF", or ARCore's state and how far the head has moved. */
+    private fun positionLine(): String {
+        val ar = arCamera ?: return "3DoF"
+        if (!ar.running) return "3DoF"
+        val room = if (roomPins.state == com.deskvr.core.room.RoomLockState.NONE) "" else "  room ${roomPins.state.name.lowercase()}"
+        return (if (ar.trackingState == "tracking") String.format(Locale.US, "6DoF %.0f cm", headPos.length() * 100f)
+            else "6DoF ${ar.trackingState}") + room
+    }
+
+    /** Any thread: a short notice in the headset. */
+    fun notice(text: String) { glTasks.add { showMessage(text, SystemClock.uptimeMillis()) } }
+
     private fun recenter(nowMs: Long) {
         head.requestRecenter()
+        positionFusion.recenter()
         feedback.recentered()
-        showMessage("Recentered", nowMs)
+        // Like a headset's recenter: your screens come back in a tidy row in front of you, upright, at their
+        // standard size. Done a few frames later, once the view has turned to where you look now.
+        tidyAtMs = nowMs + 150L
+        showMessage("Recentered: screens in front of you", nowMs)
+    }
+
+    private var tidyAtMs = 0L
+
+    /** Runs a layout change but leaves screens pinned to the room where they are (they belong to the room, not the layout). */
+    private inline fun keepPinned(block: () -> Unit) {
+        val kept = screens.filter { it.state.pinned }.associate { it.id to it.state.pose }
+        block()
+        if (kept.isEmpty()) return
+        for (e in screens) kept[e.id]?.let { e.state = e.state.copy(pose = it) }
+    }
+
+    private fun tidyIfDue(nowMs: Long) {
+        if (tidyAtMs == 0L || nowMs < tidyAtMs) return
+        tidyAtMs = 0L
+        keepPinned { tidyNow() }
+    }
+
+    private fun tidyNow() {
+        for (e in screens) {
+            e.state = e.state.copy(tilt = 0f, turn = 0f)
+            if (e.state.minimized) e.state = e.state.copy(minimized = false)
+        }
+        applyDeskLayout()
+        // Non-PC screens (browser, YouTube) go on a row just below.
+        val others = screens.filter { it.state.kind != ScreenKind.PC_MONITOR }
+        if (others.isNotEmpty()) {
+            val laid = LayoutEngine.gather(others.map { it.state }, headYaw, settings.defaultDistanceM)
+            for (st in laid) screens.firstOrNull { it.id == st.id }?.let { it.state = st.copy(pose = st.pose.copy(pitch = -0.38f), resolution = it.state.resolution) }
+        }
+        layoutDirty = true
     }
 
     /** The hand may pick menu items if it isn't the one currently holding the web pose. */
@@ -519,7 +772,20 @@ class VrScene(
     private fun grabTargetAt(ray: Ray, nowMs: Long): GrabTarget? {
         val hit = findHit(null, ray, nowMs) ?: return null
         val sp = hit.target as? Target.ScreenPart ?: return null
-        val part = when (val p = sp.part) { is ChromeHit.Corner -> WindowPart.Corner(p.index); else -> WindowPart.Body }
+        val part = when (val p = sp.part) {
+            is ChromeHit.Corner -> WindowPart.Corner(p.index)
+            // One-hand resize, made easy to hit: a fist anywhere in a corner region of the picture (the outer
+            // fifth each way) resizes, not just on the small corner handle that only shows after a hover
+            // (Dylan, 11 Dec: "the screen resizing does not work").
+            is ChromeHit.Content -> {
+                val r = sp.entity.rect
+                val fx = p.hit.localX / r.halfWidth; val fy = p.hit.localY / r.halfHeight
+                if (kotlin.math.abs(fx) > 1f - CORNER_ZONE && kotlin.math.abs(fy) > 1f - CORNER_ZONE) {
+                    WindowPart.Corner(when { fx < 0f && fy > 0f -> 0; fx > 0f && fy > 0f -> 1; fx > 0f -> 2; else -> 3 })
+                } else WindowPart.Body
+            }
+            else -> WindowPart.Body
+        }
         return GrabTarget(sp.entity.id, part)
     }
 
@@ -533,19 +799,30 @@ class VrScene(
         override fun setSize(id: Int, size: ScreenSize) {
             screens.firstOrNull { it.id == id }?.let { it.state = it.state.copy(size = size); layoutDirty = true }
         }
+        override fun setTilt(id: Int, tilt: Float) {
+            // A tilted screen is drawn flat (a curve only bends around you when upright).
+            screens.firstOrNull { it.id == id }?.let { it.state = it.state.copy(tilt = tilt); layoutDirty = true }
+        }
     }
 
     /** Window grabbing for both hands (fist = move, fist on a corner = resize, two fists = scale). */
     private fun updateGrabs(nowMs: Long, dt: Float) {
+        tidyIfDue(nowMs)
         val cfg = settings.gestures
         val inputs = HashMap<Hand, HandInput>()
         for (h in hands.values) {
             val ray = h.palmRay
-            val canHover = h.present && ray != null && h.gesture == HandGesture.OPEN && !h.touch.active &&
+            val canHover = h.present && ray != null && (h.gesture == HandGesture.OPEN || h.gesture == HandGesture.NONE) && !h.touch.active &&
                 h.reach >= cfg.hoverMinReach && !(h.web.isActive)
+            // A pinch that tightens into a fist is the click hand curling, not a grab: on 12 Dec two of Dylan's
+            // YouTube pinches turned into fists and dragged the window instead of clicking. No grab starts
+            // while pinching or for a moment after a pinch-click.
+            val pinchCurl = h.pinchLife.blocksGrab(nowMs, h.touch.active, grabs.held(h.hand) != null)
             val over = if (canHover) h.grabHover.update(nowMs) { dx, dy -> grabTargetAt(offsetRay(ray!!, dx, dy), nowMs) }
                 else { h.grabHover.reset(); null }
-            inputs[h.hand] = HandInput(h.present, h.gesture, over, ray?.direction, h.reach)
+            inputs[h.hand] = HandInput(h.present, if (pinchCurl) HandGesture.NONE else h.gesture, if (pinchCurl) null else over, ray?.direction, h.reach, ray?.origin ?: headPos, roll = h.shown?.let { lm ->
+                kotlin.math.atan2(lm.py(LM.PINKY_MCP) - lm.py(LM.INDEX_MCP), lm.px(LM.PINKY_MCP) - lm.px(LM.INDEX_MCP))
+            })
         }
         grabs.update(inputs, windowAccess, dt, nowMs)
         for ((hand, ev) in grabs.events) {
@@ -553,11 +830,16 @@ class VrScene(
                 is GrabEvent.Started -> {
                     screens.firstOrNull { it.id == ev.target.windowId }?.let { focus(it) }
                     feedback.grab()
-                    if (ev.mode == GrabMode.RESIZE) Log.d(TAG, "${hand.name} resizes ${ev.target.windowId}")
+                    Log.i(TAG, "Grab started: ${hand.name} ${grabs.machine(hand).mode} ${ev.target.windowId}")
                 }
                 is GrabEvent.Ended -> {
+                    Log.i(TAG, "Grab ended: ${hand.name} ${ev.windowId} (${ev.reason})")
                     feedback.release()
-                    screens.firstOrNull { it.id == ev.windowId }?.let { applyResolutionAfterResize(it) }
+                    screens.firstOrNull { it.id == ev.windowId }?.let {
+                        applyResolutionAfterResize(it)
+                        // A pinned screen you moved is pinned again where you left it.
+                        if (it.state.pinned) { roomPins.moved(arCamera, positionFusion, it); layoutDirty = true }
+                    }
                 }
             }
         }
@@ -584,6 +866,7 @@ class VrScene(
             else -> h.hover.update(nowMs) { dx, dy -> findHit(h, offsetRay(ray, dx, dy), nowMs)?.target }
         }
         h.hoverTarget = tgt
+        if (tgt != null && touching == null) h.aim.record(nowMs, tgt, ray)
         if (canPickMenu(h)) menu.updateHover(ray, nowMs)
         for (p in panels) {
             val id = when {
@@ -616,7 +899,7 @@ class VrScene(
             val uv = touchUv(touching.target, ray) ?: return
             touching.u = uv.first; touching.v = uv.second
             crossMonitorDrag(touching, ray, nowMs)
-            val ev = h.touch.move(TouchPoint(uv.first, uv.second), ray.direction, nowMs) ?: return
+            val ev = h.touch.move(TouchPoint(uv.first, uv.second), headRelative((h.steadyRay ?: ray).direction), nowMs) ?: return
             dispatchTouch(h, touching, ev, nowMs)
         }
     }
@@ -690,20 +973,43 @@ class VrScene(
             if (calib.onPinch(raw.first, raw.second, nowMs)) { feedback.click(); ripples += Ripple(ray.at(0.6f), -ray.direction, nowMs, strong = true) }
             return
         }
-        val t = h.hoverTarget
+        // Click where the hand pointed just before the fingers closed (no pinch drift), and still click if
+        // the closing hand read as a fist for a frame and lost the hover (Dylan, 11 Dec: "clicking does not
+        // work properly").
+        val pre = h.aim.pick(nowMs)
+        h.aim.clear()
+        var t = pre?.target ?: h.hoverTarget
         if (t == null) {
             // Pinch on empty space closes the menu.
             if (canPickMenu(h)) { menu.close(); feedback.panelClosed() }
             return
         }
-        val (u, v) = touchUv(t, ray) ?: (0.5f to 0.5f)
-        val point = touchPoint(t, ray, nowMs) ?: ray.at(1f)
+        val aimRay = pre?.ray ?: ray
+        val (u, v) = touchUv(t, aimRay) ?: (0.5f to 0.5f)
+        // A pinch on the grab bar or a corner handle just outside the picture is meant for the picture (8 of
+        // Dylan's 21 screen pinches on 12 Dec landed there, mostly on video controls at the bottom edge):
+        // click the nearest point of the picture. Moving and resizing those use a fist, not a pinch.
+        val tp = t
+        if (tp is Target.ScreenPart && (tp.part is ChromeHit.Handle || tp.part is ChromeHit.Corner) &&
+            u in -0.06f..1.06f && v in -0.10f..1.10f) {
+            val hit = when (val pt = tp.part) { is ChromeHit.Handle -> pt.hit; is ChromeHit.Corner -> pt.hit; else -> null }
+            if (hit != null) t = Target.ScreenPart(tp.entity, ChromeHit.Content(hit))
+        }
+        val point = touchPoint(t, aimRay, nowMs) ?: aimRay.at(1f)
+        Log.i(TAG, "Pinch: ${t.javaClass.simpleName} at %.3f,%.3f (aim from %d ms before)".format(u, v, pre?.let { nowMs - it.timeMs } ?: 0L))
         val touching = Touching(t, u.coerceIn(0f, 1f), v.coerceIn(0f, 1f), point)
         h.touching = touching
         ripples += Ripple(point, normalOf(t, point), nowMs, strong = false)
-        val ev = h.touch.press(TouchPoint(touching.u, touching.v), ray.direction, nowMs)
+        val ev = h.touch.press(TouchPoint(touching.u, touching.v), headRelative((h.steadyRay ?: ray).direction), nowMs)
         dispatchTouch(h, touching, ev, nowMs)
     }
+
+    /**
+     * The hand's direction as seen from the head (camera), for telling a click from a drag. With goggles on
+     * the head always moves a little, and in world terms that moved every pinch past the drag slop, so a
+     * click became a scroll. A headset judges a pinch-drag by the hand's own movement, as this does.
+     */
+    private fun headRelative(dir: Vec3): Vec3 = headQ.conjugate().rotate(dir)
 
     private fun endTouch(h: HandRuntime, nowMs: Long, cancelled: Boolean) {
         val touching = h.touching ?: return
@@ -723,10 +1029,18 @@ class VrScene(
      */
     private fun dispatchTouch(h: HandRuntime, t: Touching, ev: TouchEvent, nowMs: Long, released: Boolean = false, uiFires: Boolean = false) {
         when (val tg = t.target) {
-            is Target.MenuButton -> if (released && uiFires) selectMenuItem(tg.index, nowMs)
-            is Target.PanelButtonT -> when {
-                ev is TouchEvent.Down -> { tg.panel.pressed = tg.id; feedback.touch() }
-                released && uiFires -> { feedback.click(); onPanelButton(tg.panel, tg.id, nowMs) }
+            // App menu icons act as soon as the pinch closes. Waiting for the release (like other buttons) lost
+            // Dylan's taps: opening a pinch often reads as a fist for a frame (cancel) or drifts off the icon.
+            is Target.MenuButton -> if (ev is TouchEvent.Down) { Log.i(TAG, "Menu: icon ${tg.index} pinched"); selectMenuItem(tg.index, nowMs) }
+            // Dock and panel buttons act as soon as the pinch closes, like the app menu icons. Acting on release
+            // lost presses (16 Dec, "the Environment button does nothing"): Dylan holds a pinch for a second or
+            // more, the hand drifts and opening the fingers moves the aim off a small dock button, or reads as a
+            // fist for a frame, and the release was then thrown away.
+            is Target.PanelButtonT -> if (ev is TouchEvent.Down) {
+                tg.panel.pressed = tg.id
+                feedback.click()
+                Log.i(TAG, "Panel button: ${tg.panel.javaClass.simpleName} ${tg.id}")
+                onPanelButton(tg.panel, tg.id, nowMs)
             }
             is Target.KeyT -> when {
                 ev is TouchEvent.Down -> { keyboardPanel.pressed = KeyboardPanel.keyId(tg.key.row, tg.key.x); feedback.touch() }
@@ -742,7 +1056,13 @@ class VrScene(
                 when (val part = tg.part) {
                     is ChromeHit.Content -> {
                         focus(e)
+                        if (ev !is TouchEvent.DragMove) Log.i(TAG, "Touch ${e.state.kind} ${e.id}: ${ev.javaClass.simpleName}")
                         e.content.touch(ev)
+                        val pc = e.content as? com.deskvr.content.PcScreenContent
+                        if (ev is TouchEvent.Down && pc != null && pc.controlOff && nowMs - lastControlHintMs > 8000) {
+                            lastControlHintMs = nowMs
+                            showMessage("Clicking is off on the PC: in the DeskVR window there, tick \"Allow mouse and keyboard control\".", nowMs)
+                        }
                         when (ev) {
                             is TouchEvent.Down -> feedback.touch()
                             is TouchEvent.Click -> { feedback.click(); ripples += Ripple(t.point, e.rect.normal, nowMs, strong = true) }
@@ -761,11 +1081,175 @@ class VrScene(
         }
     }
 
+    private var lastControlHintMs = 0L
+
     private fun applyResolutionAfterResize(e: ScreenEntity) {
         val res = ContentSizing.onResize(settings.resizeMode, e.state.size, e.state.resolution, settings.contentResolutionScale)
         e.state = e.state.copy(resolution = res)
         e.content.setResolution(res)
         layoutDirty = true
+    }
+
+    // ------------------------------------------------------------------ keyboard-and-mouse mode
+
+    private val gazeFocus = GazeFocus()
+    /** Where the centre of view meets a screen or panel (keyboard-and-mouse mode), for the gaze ring. */
+    private var gazePoint: Vec3? = null
+
+    private fun gazeRay() = Ray(headPos, headQ.forward())
+
+    /** Hand tracking off: the screen you look at becomes active, and the PC's mouse pointer can follow it. */
+    private fun updateGaze(nowMs: Long) {
+        val hit = findHit(null, gazeRay(), nowMs)
+        gazePoint = hit?.point
+        val sp = hit?.target as? Target.ScreenPart
+        sp?.entity?.lastHoverMs = nowMs // the looked-at screen shows its controls
+        val id = gazeFocus.update(sp?.entity?.id, nowMs) ?: return
+        val e = screens.firstOrNull { it.id == id } ?: return
+        focus(e)
+        val mon = (e.content as? PcScreenContent)?.monitor ?: 0
+        if (settings.mouseFollowsGaze && mon > 0 && pcApi.configured) {
+            Thread { try { pcApi.pointerTo(mon) } catch (ex: Exception) { Log.w(TAG, "pointer to display $mon: ${ex.message}") } }.start()
+        }
+    }
+
+    /** "Select" from the PC keyboard: acts on whatever is at the centre of view. */
+    private fun gazeSelect(nowMs: Long) {
+        val ray = gazeRay()
+        if (menu.isOpen) {
+            val i = menu.hitTest(ray)
+            if (i >= 0) { selectMenuItem(i, nowMs); return }
+        }
+        val hit = findHit(null, ray, nowMs) ?: return
+        when (val t = hit.target) {
+            is Target.PanelButtonT -> { feedback.click(); onPanelButton(t.panel, t.id, nowMs) }
+            is Target.KeyT -> { feedback.click(); onKeyboardKey(t.key, nowMs) }
+            is Target.ScreenPart -> when (val part = t.part) {
+                is ChromeHit.TopButton -> { feedback.click(); onScreenButton(t.entity, part.id, nowMs) }
+                else -> { feedback.click(); focus(t.entity) }
+            }
+            else -> Unit
+        }
+    }
+
+    /** The screen a keyboard shortcut acts on: the one you look at, else the active one. */
+    private fun commandTarget(nowMs: Long): ScreenEntity? =
+        (findHit(null, gazeRay(), nowMs)?.target as? Target.ScreenPart)?.entity ?: screens.firstOrNull { it.id == focusedId }
+
+    /** A shortcut pressed on the PC keyboard (Ctrl+Alt+Shift + key; see deskvr_headset.py). Works with hands on or off. */
+    fun onHeadsetCommand(wire: String) = post {
+        val nowMs = SystemClock.uptimeMillis()
+        val cmd = HeadsetCommand.of(wire) ?: return@post
+        when (cmd) {
+            HeadsetCommand.TOGGLE_HANDS -> {
+                val on = !settings.handTrackingEnabled
+                updateSettings(settings.copy(handTrackingEnabled = on), persist = true)
+                applyEffectiveSettings()
+                showMessage(if (on) "Hand tracking on" else "Hand tracking off: use the PC's keyboard and mouse", nowMs)
+            }
+            HeadsetCommand.TOGGLE_GHOST -> {
+                val show = settings.handLook == HandLook.OFF
+                // Showing again brings back the look you had (Real, Both...), not always Ghost.
+                if (!show) lookBeforeHiding = settings.handLook
+                updateSettings(settings.copy(handLook = if (show) lookBeforeHiding else HandLook.OFF), persist = true)
+                showMessage(if (show) "Ghost hands shown" else "Ghost hands hidden (hands still work)", nowMs)
+            }
+            HeadsetCommand.RECENTER -> recenter(nowMs)
+            HeadsetCommand.MENU -> if (menu.isOpen) { menu.close(); feedback.panelClosed() } else {
+                // Opens in front of you, a little low, and stays there (no hand to follow).
+                menu.open(Hand.RIGHT, headPos + headQ.rotate(Vec3(0.12f, -0.15f, -0.45f)), headYaw, nowMs, headPos)
+                menu.lock(nowMs)
+                feedback.menuOpened()
+            }
+            HeadsetCommand.SELECT -> gazeSelect(nowMs)
+            else -> {
+                val e = commandTarget(nowMs) ?: return@post
+                val next = ScreenNudge.apply(e.state, cmd) ?: return@post
+                val sizeChanged = next.size != e.state.size
+                e.state = next
+                focus(e)
+                if (sizeChanged) applyResolutionAfterResize(e) else layoutDirty = true
+            }
+        }
+    }
+
+    /** Each start gets a new number; a poller whose number is no longer current stops (one may still be inside a 20 s poll). */
+    private val eventsGeneration = java.util.concurrent.atomic.AtomicInteger(0)
+    @Volatile private var eventsRunning = false
+
+    /** Listens for PC keyboard shortcuts while the headset is running (a long poll, so it works over USB too). */
+    fun startEventPolling() {
+        if (eventsRunning || dexMode) return
+        eventsRunning = true
+        val gen = eventsGeneration.incrementAndGet()
+        Thread({
+            var seq = -1L
+            while (eventsRunning && gen == eventsGeneration.get()) {
+                if (!pcApi.configured) { Thread.sleep(3000); continue }
+                try {
+                    val (latest, cmds) = pcApi.pollEvents(seq)
+                    // latest < seq: the PC app restarted and numbers from 0 again. Starting over from its
+                    // number keeps shortcuts working (they used to stop until the headset app restarted).
+                    if (gen != eventsGeneration.get()) break // paused (and maybe resumed) while waiting: the new poller takes over
+                    if (seq >= 0 && latest >= seq) cmds.forEach { onHeadsetCommand(it) }
+                    seq = latest
+                } catch (e: Exception) {
+                    // PC asleep, app closed, cable out: wait and ask again (an older PC app has no /events).
+                    try { Thread.sleep(3000) } catch (_: InterruptedException) { }
+                }
+            }
+        }, "deskvr-pc-events").apply { isDaemon = true }.start()
+    }
+
+    fun stopEventPolling() { eventsRunning = false; eventsGeneration.incrementAndGet() }
+
+    /** Control port of the PC app (hand tracking and input), as the PC reported it. */
+    fun pcControlPort(): Int = pcInfo?.controlPort ?: knownControlPort()
+
+    /** Before /info answers: the port the PC last reported, not a guess (port + 1 was wrong once the PC moved ports). */
+    private fun knownControlPort(): Int = settings.pcControlPort.takeIf { it > 0 } ?: (settings.pcPort + 1)
+
+    /**
+     * Browser, Claude and YouTube open in the PC's own browser, on a PC screen in the headset, so the
+     * PC does the work (and its network is used). The screen you are using is chosen; with none open,
+     * the first shared display is opened.
+     */
+    private fun openWebOnPc(label: String, url: String, nowMs: Long) {
+        // If PC screens are open but none is showing a picture yet (stream still connecting or the PC app
+        // stopped), opening the page on the PC would look like nothing happened. Open it here instead.
+        // (It used to open on the phone while the PC screens were still connecting: those phone pages are
+        // signed out, so 16 Dec Dylan saw Claude and YouTube signed out. Only an unreachable PC opens it here now.)
+        Log.i(TAG, "Menu: opening $label on the PC")
+        showMessage("Opening $label on the PC…", nowMs, icon = "pcLink")
+        refreshPcInfo { info, err ->
+            val now = SystemClock.uptimeMillis()
+            if (info == null) { showMessage("Couldn't reach the PC ($err). Opening $label on the phone instead.", now); spawnScreen(ScreenKind.BROWSER, url); return@refreshPcInfo }
+            // Apps open on a VIRTUAL display (one of the headset's own monitors), never on the laptop's
+            // own screen: the focused screen if it shows one, else the first open one, else the first there is.
+            val virtualMons = info.monitors.filter { it.virtual }.map { it.index }.toSet()
+            fun monOf(e: ScreenEntity) = (e.content as? PcScreenContent)?.monitor ?: 0
+            val current = screens.firstOrNull { it.id == focusedId && monOf(it) in virtualMons }
+                ?: screens.firstOrNull { monOf(it) in virtualMons }
+                ?: if (virtualMons.isEmpty()) screens.firstOrNull { it.id == focusedId && monOf(it) > 0 } ?: screens.firstOrNull { monOf(it) > 0 } else null
+            var mon = current?.let { monOf(it) } ?: 0
+            if (mon <= 0) {
+                val m = info.monitors.firstOrNull { it.virtual } ?: info.monitors.firstOrNull()
+                if (m == null) { showMessage("The PC shares no display. Tick one in the DeskVR window on the PC.", now); return@refreshPcInfo }
+                mon = m.index
+                openPcSource(info, m.sourceId)
+            }
+            val target = screens.firstOrNull { (it.content as? PcScreenContent)?.monitor == mon }
+            target?.let { focus(it) }
+            // Say where it is when that screen isn't in front of you (Dylan's YouTube opened on a screen
+            // out of view, so it looked as if nothing had opened).
+            val where = target?.takeIf { !it.inView || it.state.minimized }?.let { e ->
+                if (e.state.minimized) " (that screen is minimized)" else {
+                    val d = PositionFusion.wrap(e.state.pose.yaw - headYaw)
+                    if (kotlin.math.abs(d) > 2.4f) " (behind you)" else if (d > 0) " (to your left)" else " (to your right)"
+                }
+            } ?: ""
+            pcBackground("Opening $label on PC display $mon$where…", now) { pcApi.openOnPc(url, mon) + where }
+        }
     }
 
     // ------------------------------------------------------------------ actions
@@ -774,6 +1258,7 @@ class VrScene(
         if (focusedId != e.id) {
             screens.firstOrNull { it.id == focusedId }?.let { if (it.addressEditing) { it.addressEditing = false } }
             focusedId = e.id
+            gazeFocus.sync(e.id)
             // Keyboard focus on the PC follows: a keyboard plugged into the PC types into this display.
             (e.content as? PcScreenContent)?.focusOnPc()
         }
@@ -781,9 +1266,19 @@ class VrScene(
 
     private fun selectMenuItem(i: Int, nowMs: Long) {
         val item = menu.items.getOrNull(i) ?: return
+        Log.i(TAG, "Menu: ${item.label} selected")
         feedback.click()
         menu.close()
-        if (item.kind == ScreenKind.PC_MONITOR) spawnPcScreen(nowMs) else spawnScreen(item.kind, item.url)
+        val kind = item.kind
+        when {
+            kind == null -> recenter(nowMs)
+            kind == ScreenKind.DEX_DESKTOP -> openDexApps(nowMs)
+            dexMode && item.androidPackage.isNotEmpty() && openPhoneAppOnDex(item, nowMs) -> Unit
+            dexMode && item.url.isNotEmpty() -> openWebOnDex(item.label, kind, item.url, nowMs)
+            kind == ScreenKind.PC_MONITOR -> spawnPcScreen(nowMs)
+            settings.appsOnPc && pcApi.configured -> openWebOnPc(item.label, item.url, nowMs)
+            else -> spawnScreen(kind, item.url)
+        }
     }
 
     private fun defaultSize(): ScreenSize =
@@ -804,6 +1299,9 @@ class VrScene(
         return e
     }
 
+    /** A saved screen this mode can show: no PC screens in DeX mode, no phone displays in PC mode. */
+    private fun fitsMode(s: ScreenState) = if (dexMode) s.kind != ScreenKind.PC_MONITOR else !s.isDex
+
     private fun addEntity(state: ScreenState, animate: Boolean): ScreenEntity {
         val content = createContent(state)
         val e = ScreenEntity(state, content, if (animate) SystemClock.uptimeMillis() else 0L)
@@ -814,17 +1312,26 @@ class VrScene(
 
     private fun createContent(s: ScreenState): ScreenContent = when (s.kind) {
         ScreenKind.BROWSER, ScreenKind.CLAUDE, ScreenKind.YOUTUBE -> {
-            val item = MenuConfig.DEFAULT_ITEMS.firstOrNull { it.kind == s.kind }
-            GeckoContent(context, s.source.ifBlank { item?.url ?: "https://duckduckgo.com/" }, item?.label ?: "Web")
+            // Disney+ and Instagram are browser screens too: name them by their page, not "Browser".
+            val item = MenuConfig.DEFAULT_ITEMS.firstOrNull { it.kind == s.kind && it.url.isNotEmpty() && it.url == s.source }
+                ?: MenuConfig.DEFAULT_ITEMS.firstOrNull { it.kind == s.kind }
+            GeckoContent(context, s.source.ifBlank { item?.url ?: "https://www.google.com/" }, item?.label ?: "Web")
         }
         ScreenKind.PC_MONITOR -> {
             val info = pcInfo
             val src = PcInfo.normalizeSource(s.source)
             PcScreenContent(pcApi, src, settings.pcFps, settings.pcBitrateKbps, settings.pcVideo,
-                info?.controlEnabled ?: false, info?.controlPort ?: (settings.pcPort + 1),
+                info?.controlEnabled ?: false, info?.controlPort ?: knownControlPort(),
                 info?.titleOf(src) ?: PcInfo(emptyList(), false, 0).titleOf(src))
         }
         ScreenKind.TEST_PATTERN -> TestPatternContent()
+        ScreenKind.DEX_DESKTOP, ScreenKind.DEX_APP -> {
+            val desktop = s.kind == ScreenKind.DEX_DESKTOP
+            val comp = Dex.componentOf(s.source)
+            val spec = if (desktop) DexDisplaySpec.desktop(settings.dexDesktop) else DexDisplaySpec.appWindow(settings.dexDesktop)
+            val label = comp?.let { c -> dexAppList.firstOrNull { it.component == c }?.label ?: c.substringBefore('/').substringAfterLast('.') } ?: "Phone desktop"
+            DexDisplayContent(context, s.id, spec, desktop, comp, label) { msg -> notice(msg) }
+        }
     }
 
     /** Opens the PC picker: Add all monitors, desk layout preset, and one tile per monitor / window. */
@@ -837,6 +1344,97 @@ class VrScene(
             fillPcPicker(info)
             if (!pcPicker.visible) togglePopover(pcPicker)
         }
+    }
+
+    // ------------------------------------------------------------------ DeX mode (phone only)
+
+    private fun dexDesktop(): ScreenEntity? = screens.firstOrNull { it.state.kind == ScreenKind.DEX_DESKTOP }
+
+    /** The phone desktop screen: 16:9, at the default size and distance, straight ahead. */
+    private fun spawnDexDesktop(announce: Boolean = true): ScreenEntity? {
+        dexDesktop()?.let { e -> if (e.state.minimized) e.state = e.state.copy(minimized = false); focus(e); return e }
+        val size = ScreenSize.fromDiagonal(settings.defaultDiagonalIn, DexDisplaySpec.desktop(settings.dexDesktop).aspect)
+        return spawnScreen(ScreenKind.DEX_DESKTOP, "", size, Dex.DESKTOP_SOURCE, announce)
+    }
+
+    /** "Apps" in the menu or dock: makes sure the desktop is there, then shows the phone's apps. */
+    private fun openDexApps(nowMs: Long) {
+        if (!dexMode) return
+        spawnDexDesktop()
+        if (dexApps.visible) { togglePopover(dexApps); return }
+        dexApps.message = "Loading your apps…"
+        togglePopover(dexApps)
+        Thread({
+            val list = try { DexAppCatalog.order(DexApps.load(context), settings.dexRecents, context.packageName) } catch (e: Exception) { emptyList() }
+            post {
+                dexAppList = list
+                if (dexApps.page >= DexAppCatalog.pageCount(list.size)) dexApps.page = 0
+                fillDexApps()
+                // Say plainly when Android apps can't open yet (helper not set up): the web screens still work.
+                val ready = DexBridge.service != null || DexBridge.setupState(context) == com.deskvr.core.dex.DexSetupState.READY
+                dexApps.message = when {
+                    list.isEmpty() -> "No apps found."
+                    !ready -> "Android apps need Shizuku running (see DeX setup on the phone's start screen)."
+                    else -> "Pinch an app. Back: the arrow on its screen. Type with a Bluetooth keyboard or the Keyboard button."
+                }
+            }
+        }, "deskvr-dex-apps").apply { isDaemon = true }.start()
+    }
+
+    private fun fillDexApps() {
+        val list = dexAppList
+        dexApps.pages = DexAppCatalog.pageCount(list.size)
+        val start = dexApps.page.coerceIn(0, dexApps.pages - 1) * DexAppCatalog.PAGE_SIZE
+        dexApps.tiles = DexAppCatalog.page(list, dexApps.page).mapIndexed { i, a -> DexAppTile("dexapp:${start + i}", a.label) }
+    }
+
+    /** Opens a phone app on the desktop, or on a new phone display of its own (a floating window). */
+    private fun openDexApp(app: DexApp, ownWindow: Boolean, nowMs: Long) {
+        updateSettings(settings.copy(dexRecents = DexAppCatalog.touched(settings.dexRecents, app.component)), persist = true)
+        if (ownWindow) {
+            // Already open in its own window: bring that one forward instead of a second copy.
+            screens.firstOrNull { it.state.kind == ScreenKind.DEX_APP && Dex.componentOf(it.state.source) == app.component }?.let {
+                if (it.state.minimized) it.state = it.state.copy(minimized = false); focus(it); return
+            }
+            if (!ScreenLimits.canAdd(screens.map { it.state }, ScreenKind.DEX_APP)) {
+                showMessage("That's the most phone windows at once (${Dex.MAX_DISPLAYS} with the desktop). Close one first.", nowMs, icon = "alert"); return
+            }
+            val size = ScreenSize.fromDiagonal((settings.defaultDiagonalIn * 0.75f).coerceAtLeast(12f), DexDisplaySpec.appWindow(settings.dexDesktop).aspect)
+            spawnScreen(ScreenKind.DEX_APP, "", size, Dex.appSource(app.component))
+            showMessage("Opening ${app.label} in its own window…", nowMs, icon = "window")
+            return
+        }
+        val desk = spawnDexDesktop() ?: return
+        (desk.content as? DexDisplayContent)?.launch(app.component, app.label)
+        showMessage("Opening ${app.label} on the desktop…", nowMs, icon = "pc")
+    }
+
+    /**
+     * DeX mode, Disney+ / Instagram: the phone's own app on the phone desktop, when it is installed and
+     * the helper runs. Returns false (so the web page opens instead) when either is missing.
+     */
+    private fun openPhoneAppOnDex(item: MenuItem, nowMs: Long): Boolean {
+        if (DexBridge.service == null) return false
+        // Only this one app is looked up: loading the whole app list here stalled the headset view.
+        val app = dexAppList.firstOrNull { it.packageName == item.androidPackage }
+            ?: try { DexApps.launcherFor(context, item.androidPackage, item.label) } catch (e: Exception) { null }
+            ?: return false
+        Log.i(TAG, "Menu: ${item.label} opens the phone app ${app.component}")
+        openDexApp(app, ownWindow = false, nowMs)
+        return true
+    }
+
+    /**
+     * Browser, Claude and YouTube in DeX mode: in the phone's own browser on the DeX desktop when the
+     * helper runs (like the PC mode opens them on a PC screen), otherwise as DeskVR web screens.
+     */
+    private fun openWebOnDex(label: String, kind: ScreenKind, url: String, nowMs: Long) {
+        val desk = dexDesktop()?.content as? DexDisplayContent
+        if (desk != null && desk.displayId >= 0 && DexBridge.service != null) {
+            dexDesktop()?.let { focus(it) }
+            desk.openUrl(url, label)
+            showMessage("Opening $label on the phone desktop…", nowMs, icon = "browser")
+        } else spawnScreen(kind, url)
     }
 
     private fun openPcSources(): Set<String> =
@@ -879,7 +1477,9 @@ class VrScene(
     }
 
     /** Arranges PC screens with the remembered desk preset (monitor order first, then windows). */
-    private fun applyDeskLayout() {
+    private fun applyDeskLayout() = keepPinned { applyDeskLayoutAll() }
+
+    private fun applyDeskLayoutAll() {
         val preset = SnapLayout.entries.firstOrNull { it.name == settings.desktopLayoutPreset } ?: SnapLayout.DESK_ARC
         val pcStates = screens.filter { it.state.kind == ScreenKind.PC_MONITOR }.map { it.state }
             .sortedWith(compareBy<ScreenState>({ !PcInfo.normalizeSource(it.source).startsWith("monitor:") },
@@ -902,8 +1502,17 @@ class VrScene(
         val pcs = screens.filter { it.state.kind == ScreenKind.PC_MONITOR }
         if (pcs.isEmpty()) return
         val eff = settings.effective()
-        streamPlanner.budgetPixelsPerSec = if (settings.lowPowerMode) StreamPlanner.LOW_POWER_BUDGET
-            else (settings.streamBudgetMpps * 1_000_000).toLong()
+        if (!decoderProbed) {
+            decoderProbed = true
+            Thread({ decoder = DecoderCapability.avc() }, "deskvr-decoder-probe").start()
+        }
+        streamPlanner.budgetPixelsPerSec = when {
+            settings.lowPowerMode -> StreamPlanner.LOW_POWER_BUDGET
+            settings.streamBudgetMpps > 0f -> (settings.streamBudgetMpps * 1_000_000).toLong()
+            else -> StreamPlanner.budgetFromDecoder(decoder?.pixelsPerSec ?: 0L)
+        }
+        // A decoder without 4K support never gets asked for it.
+        streamPlanner.maxHeight = if (decoder?.supports4k == false) 1440 else 2160
         streamPlanner.activeFps = if (settings.lowPowerMode) 20 else 30
         val eyeH = leftEye?.height ?: 1080
         val fovY = Math.toRadians(settings.fovDeg.toDouble()).toFloat()
@@ -948,6 +1557,7 @@ class VrScene(
             try {
                 val info = pcApi.fetchInfo()
                 pcInfo = info
+                if (info.controlPort != settings.pcControlPort) post { updateSettings(settings.copy(pcControlPort = info.controlPort), persist = true) }
                 if (done != null) post { done(info, null) }
             } catch (e: Exception) {
                 if (done != null) post { done(null, e.message ?: "Couldn't reach the PC") }
@@ -960,6 +1570,8 @@ class VrScene(
             if ((h.touching?.target as? Target.ScreenPart)?.entity === e) { h.touch.cancel(); h.touching = null }
         }
         if (grabs.isHeld(e.id)) for (hand in Hand.entries) if (grabs.held(hand) == e.id) grabs.machine(hand).cancel()
+        (e.content as? DexDisplayContent)?.close()
+        roomPins.forget(e.id)
         e.content.releaseGl(); e.releaseChrome()
         screens.remove(e)
         if (focusedId == e.id) focusedId = screens.lastOrNull()?.id
@@ -1002,6 +1614,11 @@ class VrScene(
                     "Display $mon is now $wh"
                 }
             }
+            "pin" -> {
+                val (msg, icon) = roomPins.toggle(arCamera, positionFusion, e, screens)
+                showMessage(msg, nowMs, icon = icon)
+                layoutDirty = true
+            }
             "lock" -> {
                 e.state = e.state.copy(aspectLocked = !e.state.aspectLocked)
                 showMessage(if (e.state.aspectLocked) "Corners keep the shape" else
@@ -1036,6 +1653,8 @@ class VrScene(
                 id.startsWith("app.") -> {
                     val kind = ScreenKind.entries.firstOrNull { it.name == id.removePrefix("app.") } ?: return
                     if (kind == ScreenKind.PC_MONITOR) spawnPcScreen(nowMs)
+                    else if (kind == ScreenKind.DEX_DESKTOP) openDexApps(nowMs)
+                    else if (dexMode) menuItems.firstOrNull { it.kind == kind }?.let { openWebOnDex(it.label, kind, it.url, nowMs) }
                     else MenuConfig.DEFAULT_ITEMS.firstOrNull { it.kind == kind }?.let { spawnScreen(kind, it.url) }
                 }
                 id == "layouts" -> {
@@ -1048,7 +1667,17 @@ class VrScene(
                 id == "keyboard" -> showKeyboard(!keyboardPanel.visible)
                 id == "passthrough" -> setPassthrough(!settings.passthroughEnabled, nowMs)
                 id == "recenter" -> recenter(nowMs)
+                id == "record" -> toggleRecording(nowMs)
+                id == "roompins" -> toggleAllRoomPins(nowMs)
+                id == "environment" -> {
+                    environmentsPanel.chosen = roomFade.environment.name
+                    environmentsPanel.doubleTapOn = settings.doubleTapRoom
+                    togglePopover(environmentsPanel)
+                }
                 id == "status" -> { syncSliders(); togglePopover(quick) }
+            }
+            environmentsPanel -> {
+                if (id.startsWith("env.")) chooseEnvironment(com.deskvr.core.env.Environment.parse(id.removePrefix("env.")), nowMs)
             }
             layoutsPanel -> when {
                 id.startsWith("ws.save.") -> {
@@ -1060,7 +1689,8 @@ class VrScene(
                 }
                 id.startsWith("ws.load.") -> {
                     val slot = id.removePrefix("ws.load.").toIntOrNull() ?: return
-                    val saved = LayoutCodec.decode(host.loadWorkspace(slot), nextId)
+                    // PC screens only in PC mode, phone (DeX) screens only in DeX mode.
+                    val saved = LayoutCodec.decode(host.loadWorkspace(slot), nextId).filter { fitsMode(it) }
                     if (saved.isEmpty()) showMessage("${Workspaces.slotName(slot)} is empty. Arrange your screens, then Save.", nowMs, icon = "alert")
                     else {
                         for (e in screens.toList()) closeScreen(e)
@@ -1074,6 +1704,17 @@ class VrScene(
                 }
                 id == "showall" -> { showAllScreens(); layoutsPanel.visible = false }
                 else -> { applyLayout(id); layoutsPanel.visible = false }
+            }
+            dexApps -> when {
+                id == "dex.desk" -> dexApps.ownWindow = false
+                id == "dex.own" -> dexApps.ownWindow = true
+                id == "dex.prev" -> { dexApps.page = (dexApps.page - 1).coerceAtLeast(0); fillDexApps() }
+                id == "dex.next" -> { dexApps.page = if (dexApps.page + 1 >= dexApps.pages) 0 else dexApps.page + 1; fillDexApps() }
+                id.startsWith("dexapp:") -> {
+                    val app = dexAppList.getOrNull(id.removePrefix("dexapp:").toIntOrNull() ?: -1) ?: return
+                    openDexApp(app, dexApps.ownWindow, nowMs)
+                    dexApps.visible = false
+                }
             }
             pcPicker -> when {
                 id == "pc.all" -> { addAllMonitors(nowMs); pcPicker.visible = false }
@@ -1137,6 +1778,63 @@ class VrScene(
         feedback.panelOpened()
     }
 
+    /** Environments popover: go to a virtual place (or back to your room). Fades smoothly once it is ready. */
+    /**
+     * The dock's "Pin screens to room" switch (16 Dec, Dylan wants both new features on the bar as easy
+     * on/off): on pins every open screen where it is now; off unpins them all. The per-screen pin stays.
+     */
+    private fun toggleAllRoomPins(nowMs: Long) {
+        val pinned = screens.filter { it.state.pinned }
+        if (pinned.isNotEmpty()) {
+            for (e in pinned) roomPins.toggle(arCamera, positionFusion, e, screens)
+            showMessage("Room pins off: screens move with layouts and recenter again", nowMs, icon = "pinOff")
+        } else {
+            val open = screens.filter { !it.state.minimized }
+            if (open.isEmpty()) { showMessage("Open a screen first, then pin it to your room", nowMs, icon = "alert"); return }
+            var last: Pair<String, String>? = null
+            var ok = 0
+            for (e in open) { val r = roomPins.toggle(arCamera, positionFusion, e, screens); last = r; if (e.state.pinned) ok++ }
+            if (ok == open.size) showMessage("Room pins on: your screens stay where they are when you walk around", nowMs, icon = "pin")
+            else last?.let { (msg, icon) -> showMessage(msg, nowMs, icon = icon) }
+        }
+        dock.roomPinsOn = screens.any { it.state.pinned }
+        Log.i(TAG, "Room pins: ${if (dock.roomPinsOn) "on" else "off"} (${screens.count { it.state.pinned }} pinned)")
+        layoutDirty = true
+    }
+
+    private fun chooseEnvironment(env: com.deskvr.core.env.Environment, nowMs: Long) {
+        environmentsPanel.chosen = env.name
+        if (env == roomFade.environment && !roomFade.peek) return
+        roomFade.choose(env)
+        val r = envRenderer
+        r?.prepare(env)
+        if (env.isVirtual && r?.baked != env) {
+            // The phone's graphics refused the place (logged as DeskVR-Env): stay in the room and say so.
+            roomFade.choose(com.deskvr.core.env.Environment.ROOM)
+            environmentsPanel.chosen = com.deskvr.core.env.Environment.ROOM.name
+            showMessage("Couldn't prepare ${env.label} on this phone", nowMs, icon = "alert")
+            return
+        }
+        environmentsPanel.preparing = if (env.isVirtual && r?.ready != true) env.name else null
+        updateSettings(settings.copy(environment = env.name), persist = true)
+        Log.i(TAG, "Environment: $env")
+        showMessage(if (env.isVirtual) "${env.label}. Double-tap your goggles to see your room." else "Back in your room",
+            nowMs, icon = env.icon)
+    }
+
+    /** Double-tap on the goggles (sensor thread -> GL thread): fade your real room in, or back out to the place. */
+    fun onHeadsetDoubleTap() {
+        val nowMs = SystemClock.uptimeMillis()
+        if (!settings.doubleTapRoom) return
+        if (!roomFade.togglePeek()) {
+            Log.i(TAG, "Double tap: no environment chosen, nothing to do")
+            return
+        }
+        feedback.click()
+        showMessage(if (roomFade.peek) "Your room" else roomFade.environment.label, nowMs,
+            icon = if (roomFade.peek) "passthrough" else roomFade.environment.icon)
+    }
+
     private fun setPassthrough(on: Boolean, nowMs: Long) {
         updateSettings(settings.copy(passthroughEnabled = on), persist = true)
         showMessage(if (on) "Passthrough on" else "Passthrough off", nowMs, icon = if (on) "passthrough" else "passthroughOff")
@@ -1147,7 +1845,12 @@ class VrScene(
         layoutDirty = true
     }
 
-    private fun applyLayout(id: String) {
+    private fun applyLayout(id: String) = keepPinned {
+        applyLayoutAll(id)
+        if (screens.any { it.state.pinned }) showMessage("Pinned screens stay where you pinned them", SystemClock.uptimeMillis(), icon = "pin")
+    }
+
+    private fun applyLayoutAll(id: String) {
         if (id == "gather") showAllScreens()
         val states = screens.map { it.state }
         val laid: List<ScreenState>? = when (id) {
@@ -1174,9 +1877,13 @@ class VrScene(
     /** Popovers open just above the dock, facing the user. */
     private fun togglePopover(p: Panel) {
         if (p.visible) { p.visible = false; feedback.panelClosed(); return }
-        for (o in listOf(quick, layoutsPanel, pcPicker)) if (o !== p) o.visible = false
+        for (o in listOf(quick, layoutsPanel, environmentsPanel, pcPicker, dexApps)) if (o !== p) o.visible = false
         val pitch = dock.placement.pitch + Math.toRadians(14.0).toFloat()
-        p.placeAt(dock.placement.yaw, pitch, GlassTokens.Layout.panelDistanceM)
+        // Never behind a screen: a screen pulled closer than the usual panel distance would hide the popover.
+        val nearest = screens.filter { !it.state.minimized }.minOfOrNull { it.state.pose.distance } ?: Float.MAX_VALUE
+        val dist = minOf(GlassTokens.Layout.panelDistanceM, nearest - 0.15f).coerceAtLeast(0.45f)
+        p.placeAt(dock.placement.yaw, pitch, dist)
+        Log.i(TAG, "Popover ${p.javaClass.simpleName} open at %.2f m".format(dist))
         p.visible = true
         feedback.panelOpened()
     }
@@ -1287,6 +1994,7 @@ class VrScene(
 
     private fun applyEffectiveSettings() {
         val eff = settings.effective()
+        handTracker.enabled = settings.handTrackingEnabled
         handTracker.targetFps = eff.handTrackingFps
         handTracker.filterMinCutoff = settings.gestures.oneEuroMinCutoff
         handTracker.filterBeta = settings.gestures.oneEuroBeta
@@ -1334,7 +2042,82 @@ class VrScene(
         lastLayoutSaveMs = SystemClock.uptimeMillis()
     }
 
+    /** One sample of every measured number; called once a second from the GL thread. */
+    private fun samplePerf(nowMs: Long) {
+        if (nowMs - lastPerfBatteryMs >= 30_000 || lastPerfBatteryMs == 0L) {
+            lastPerfBatteryMs = nowMs
+            perfBattery = host.battery(); perfTempC = host.batteryTempC()
+        }
+        perf.tick(nowMs, perfBattery.first, perfBattery.second)
+        perf.add("frame rate (fps)", fps.fps)
+        perf.add("CPU time per frame (ms)", frameMsAvg)
+        val gpuBusy = phoneLoad.gpuPercent()
+        val shownHz = host.displayRefreshHz().let { if (it > 1f) minOf(it, settings.effective().refreshHz.toFloat()) else settings.effective().refreshHz.toFloat() }
+        if (!settings.lowPowerMode && dynRes.onSample(nowMs, fps.fps, shownHz.toInt(), gpuBusy, host.thermalStatus())) {
+            Log.i(TAG, "Render scale -> ${dynRes.scale} (fps ${fps.fps}, gpu $gpuBusy%, thermal ${host.thermalStatus()})")
+            createEyeTargets()
+        }
+        leftEye?.let { perf.add("eye picture per eye, width (px)", it.width.toFloat()); perf.add("eye picture per eye, height (px)", it.height.toFloat()) }
+        perf.add("render scale (%)", currentRenderScale() * 100f)
+        if (passthrough.hasFrame) perf.add("camera picture width (px)", passthrough.bufferWidth.toFloat())
+        if (screens.any { it.content is PcScreen }) perf.add("PC screens decode budget (Mpix/s)", streamPlanner.budgetPixelsPerSec / 1e6f)
+        decoder?.let { perf.add("H.264 decoder capacity reported by the phone (Mpix/s)", it.pixelsPerSec / 1e6f) }
+        if (passthrough.hasFrame) perf.add("camera picture age on screen (ms)",
+            (SystemClock.elapsedRealtimeNanos() - passthrough.frameTimestampNs) / 1e6f)
+        if (handLatencyCount > 0) {
+            perf.add("hand tracking, capture to result (ms)", handLatencySumMs / handLatencyCount)
+            handLatencySumMs = 0f; handLatencyCount = 0
+        }
+        if (settings.handTrackingEnabled) perf.add("hand results per second", handTracker.resultFps)
+        lastHandFrame?.let { perf.add("hand model inference (ms)", it.inferenceMs.toFloat()) }
+        perf.add("head sensor rate (Hz)", head.sampleRateHz)
+        if (head.lastSampleNs > 0) perf.add("head sample age at sampling (ms)",
+            (SystemClock.elapsedRealtimeNanos() - head.lastSampleNs) / 1e6f)
+        perf.add("phone CPU use by DeskVR (%)", phoneLoad.cpuPercent())
+        perf.add("phone GPU busy (%)", phoneLoad.gpuPercent())
+        if (pcApi.configured) {
+            pcApi.clock.errorUs?.let { perf.add("network round trip, best (ms)", it * 2 / 1000f) }
+            for ((k, v) in pcLoad) perf.add(k, v)
+            if (nowMs - lastPcLoadMs >= 5000 && !pcLoadFetching && screens.any { it.content is PcScreen }) {
+                lastPcLoadMs = nowMs; pcLoadFetching = true
+                Thread {
+                    try { pcLoad = pcApi.fetchLoad() } catch (e: Exception) { Log.d(TAG, "PC load: ${e.message}") }
+                    finally { pcLoadFetching = false }
+                }.start()
+            }
+        }
+        val rt = Runtime.getRuntime()
+        perf.add("app memory, Java + native (MB)",
+            ((rt.totalMemory() - rt.freeMemory()) + android.os.Debug.getNativeHeapAllocatedSize()) / 1_048_576f)
+        perf.add("thermal status (0 none .. 6 shutdown)", lastThermal.toFloat())
+        if (!perfTempC.isNaN()) perf.add("battery temperature (C)", perfTempC)
+        for (sc in screens) {
+            val pc = sc.content as? PcScreen ?: continue
+            perf.add("display ${pc.monitor} PC capture to decoded (ms)", pc.videoLatencyMs)
+            perf.add("display ${pc.monitor} decode (ms)", pc.videoDecodeMs)
+            perf.add("display ${pc.monitor} video fps", pc.videoFps)
+            perf.add("display ${pc.monitor} bandwidth (Mbit/s)", pc.videoMbit)
+        }
+    }
+
+    private fun perfHudLine(): String {
+        val mb = perf.stats("app memory, Java + native (MB)")?.max ?: 0f
+        val t = if (perfTempC.isNaN()) "-" else String.format(Locale.US, "%.0f C", perfTempC)
+        val cam = if (passthrough.hasFrame) String.format(Locale.US, "%.0f",
+            (SystemClock.elapsedRealtimeNanos() - passthrough.frameTimestampNs) / 1e6f) else "-"
+        val hand = perf.stats("hand tracking, capture to result (ms)")?.median
+        return String.format(Locale.US, "camera %s ms  hand e2e %s ms  mem %.0f MB  batt %d%% %s",
+            cam, hand?.let { String.format(Locale.US, "%.0f", it) } ?: "-", mb, perfBattery.first, t)
+    }
+
+    /**
+     * This session's measured performance, as text. Call it only while the GL thread is paused
+     * (after GLSurfaceView.onPause), since the numbers are written on that thread.
+     */
+    fun perfReport(): String = perf.report("DeskVR VR session, ended ${java.util.Date()}")
+
     private fun housekeeping(nowMs: Long) {
+        if (nowMs - lastPerfMs >= 1000) { lastPerfMs = nowMs; samplePerf(nowMs) }
         if (layoutDirty && nowMs - lastLayoutSaveMs > 3000) saveLayoutNow()
         if (nowMs - lastThermalCheckMs > 1000) {
             lastThermalCheckMs = nowMs
@@ -1355,8 +2138,9 @@ class VrScene(
             hud.warning = lastThermal >= ThermalStatus.MODERATE
             hud.lines = listOf(
                 String.format(Locale.US, "%.0f fps  %.1f ms cpu", fps.fps, frameMsAvg),
-                String.format(Locale.US, "hands %.0f/s  %s ms  %s", handTracker.resultFps, f?.inferenceMs ?: "-", handTracker.delegateName),
-                String.format(Locale.US, "head %.0f Hz  thermal %s", head.sampleRateHz, ThermalStatus.name(lastThermal)),
+                perfHudLine(),
+                String.format(Locale.US, "hands %.0f/s  %s ms  %s", handTracker.resultFps, f?.inferenceMs ?: "-", handTracker.source),
+                String.format(Locale.US, "head %.0f Hz  %s  thermal %s", head.sampleRateHz, positionLine(), ThermalStatus.name(lastThermal)),
             ) + screens.mapNotNull { (it.content as? PcScreen)?.diagnostics() }
             hud.visible = true
         } else if (!settings.perfHud) hud.visible = false
@@ -1396,7 +2180,9 @@ class VrScene(
         }
         dock.running = screens.map { it.state.kind.name }.toSet()
         dock.passthroughOn = settings.passthroughEnabled
-        dock.keyboardOpen = keyboardPanel.visible; dock.layoutsOpen = layoutsPanel.visible; dock.quickSettingsOpen = quick.visible
+        dock.recording = recorder?.isStopping == false
+        dock.roomPinsOn = screens.any { it.state.pinned }
+        dock.keyboardOpen = keyboardPanel.visible; dock.layoutsOpen = layoutsPanel.visible; dock.environmentsOpen = environmentsPanel.visible; dock.quickSettingsOpen = quick.visible
         quick.passthroughOn = settings.passthroughEnabled; quick.lowPower = settings.lowPowerMode; quick.refreshHz = eff.refreshHz
         keyboardPanel.listening = listening
 
@@ -1422,13 +2208,25 @@ class VrScene(
         }
         if (RenderLayer.TOUCH_RIPPLES in plan) HandsGlass.composeRipples(ctx, ripples)
         if (calib.active) {
-            val dot = calib.currentDot?.let { (x, y) -> headQ.rotate(passGeometry().directionFor(x, y)) * 0.6f }
+            val dot = calib.currentDot?.let { (x, y) -> headPos + headQ.rotate(passGeometry().directionFor(x, y)) * 0.6f }
             CalibrationGlass.compose(ctx, dot, calib.instruction, calib.progress(nowMs), headQ)
         }
         worldEnd = b.vertexCount
         // Overlay layer (no depth test): toasts and HUD.
         toasts.compose(ctx, headYaw, headPitch, dt)
         hud.compose(ctx, headYaw, headPitch, dt)
+        // Hand cursors (always on while hands are in use): you always see exactly where a pinch will click.
+        if (settings.handsActive && settings.handLook != HandLook.OFF) {
+            HandsGlass.composeCursors(ctx, hands.values.mapNotNull { h ->
+                if (!h.present || h.gesture == HandGesture.FIST || grabs.held(h.hand) != null) return@mapNotNull null
+                val r = h.touchRay ?: return@mapNotNull null
+                val hit = findHit(h, r, nowMs) ?: return@mapNotNull null
+                val closeness = if (h.gesture == HandGesture.PINCH) 1f
+                    else (1f - (((h.shape?.pinchRatio ?: 1f) - 0.15f) / 0.6f).coerceIn(0f, 1f))
+                // A hair in front of the surface, toward you.
+                hit.point - r.direction * 0.004f to closeness
+            })
+        }
         if (RenderLayer.DEBUG_POINTER in plan) {
             HandsGlass.composeDebugAim(ctx, hands.values.mapNotNull { h ->
                 val r = h.touchRay ?: return@mapNotNull null
@@ -1441,7 +2239,7 @@ class VrScene(
         g.passOpacity = settings.passthroughOpacity
         computePassRect(g.passRect)
         g.updateBlur(passthrough.oesTexture, passthrough.texMatrix, passthrough.frameSerial, passthrough.uprightAspect,
-            settings.passthroughEnabled && passthrough.hasFrame)
+            roomShown())
         // Floor shadows under screens and the dock in the void.
         g.setFloorShadows(screens.take(7).map { floatArrayOf(it.state.pose.center.x, it.state.pose.center.z, it.state.size.widthM * 0.6f, 0.35f) } +
             listOf(floatArrayOf(dock.placement.center.x, dock.placement.center.z, dock.widthM * 0.6f, 0.2f)))
@@ -1461,11 +2259,14 @@ class VrScene(
             Matrix.setIdentityM(eyeT, 0)
             Matrix.translateM(eyeT, 0, -eyeX, 0f, 0f)
             Matrix.multiplyMM(view, 0, eyeT, 0, rot, 0)
+            if (headPos != Vec3.ZERO) Matrix.translateM(view, 0, -headPos.x, -headPos.y, -headPos.z)
             Matrix.multiplyMM(draw.viewProj, 0, proj, 0, view, 0)
             Matrix.multiplyMM(headLockedVP, 0, proj, 0, eyeT, 0)
             target.bind()
             renderEye(nowMs)
+            if (recorder != null) drawRecordingDot(nowMs)
         }
+        recordFrameIfDue(nowMs)
         // Distortion pass, side by side.
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
         GLES30.glViewport(0, 0, viewW, viewH)
@@ -1476,9 +2277,13 @@ class VrScene(
         val (lu, ru) = EyeGeometry.lensCentersU(ipd, host.displayWidthMeters)
         val hOverW = viewH.toFloat() / (viewW / 2f)
         GLES30.glViewport(0, 0, viewW / 2, viewH)
-        draw.distortionPass(le.texture, lu, s.k1, s.k2, hOverW)
+        // Without this the barrel pre-distortion pushed most of each eye's picture off the texture and
+        // left a small picture in a thick black border (seen on a Galaxy S23). View size 1 = the eye's
+        // horizontal edge reaches the edge of the rendered picture.
+        val fill = Optics.fill(s.k1, s.k2, s.viewSize)
+        draw.distortionPass(le.texture, lu, s.k1, s.k2, hOverW, fill)
         GLES30.glViewport(viewW / 2, 0, viewW / 2, viewH)
-        draw.distortionPass(re.texture, ru, s.k1, s.k2, hOverW)
+        draw.distortionPass(re.texture, ru, s.k1, s.k2, hOverW, fill)
     }
 
     private fun renderEye(nowMs: Long) {
@@ -1489,12 +2294,17 @@ class VrScene(
         GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
         GLES30.glDisable(GLES30.GL_DEPTH_TEST)
         val showPass = settings.passthroughEnabled && passthrough.hasFrame
-        // The void shows when passthrough is off, and behind a partly transparent passthrough.
-        if (g != null && (!showPass || settings.passthroughOpacity < 0.99f)) {
+        val env = envShown()
+        if (env) {
+            // A virtual place instead of your room (behind everything; screens and hands draw over it).
+            Matrix.invertM(invVP, 0, draw.viewProj, 0)
+            envRenderer?.draw(invVP, draw.viewProj)
+        } else if (g != null && (!showPass || settings.passthroughOpacity < 0.99f)) {
+            // The void shows when passthrough is off, and behind a partly transparent passthrough.
             Matrix.invertM(invVP, 0, draw.viewProj, 0)
             g.drawBackground(invVP)
         }
-        drawPassthrough()
+        drawPassthrough(env)
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
         GLES30.glDepthFunc(GLES30.GL_LEQUAL)
 
@@ -1504,7 +2314,7 @@ class VrScene(
             if (e.state.minimized) continue
             val p = CubicBezier.STANDARD.ease(e.spawnProgress(nowMs))
             e.focusAnim.set(if (e.id == focusedId || screens.size == 1) 1f else 0f)
-            e.focusAnim.step(16f, settings.reduceMotion)
+            if (!recordingPass) e.focusAnim.step(16f, settings.reduceMotion)
             val r = e.rect
             val scale = if (settings.reduceMotion) 1f else GlassTokens.Motion.panelOpenFromScale + (1f - GlassTokens.Motion.panelOpenFromScale) * p
             val rect = r.copy(halfWidth = r.halfWidth * scale, halfHeight = r.halfHeight * scale)
@@ -1517,20 +2327,46 @@ class VrScene(
             if (tex != 0 && ca != null && kotlin.math.abs(ca - rect.halfWidth / rect.halfHeight) > 0.01f) {
                 // Freeform-resized PC screen: keep the picture's shape, bars fill the rest (never stretched).
                 val (sx, sy) = ContentFit.scale(rect.halfWidth / rect.halfHeight, ca)
+                // The bars are drawn without writing depth. On a curved screen the narrower picture's segments
+                // lie a hair in front of or behind the bars' segments, so with depth written the picture lost
+                // the depth test in patches that changed every frame and eye: the "flashing" Dylan saw
+                // (screen recording 10 Dec: parts of the screen near-black, hard edges, ~27 times a second).
+                GLES30.glDepthMask(false)
                 draw.solidRect(rect, LETTERBOX_COLOR)
+                GLES30.glDepthMask(true)
                 draw.texturedRect(rect.copy(halfWidth = rect.halfWidth * sx, halfHeight = rect.halfHeight * sy), tex, alpha = p,
                     vFlip = e.content.topRowFirst, tint = tint)
             } else if (tex != 0) draw.texturedRect(rect, tex, alpha = p, vFlip = e.content.topRowFirst, cornerRadius = corner, tint = tint)
             else draw.solidRect(rect, LOADING_COLOR)
         }
-        // Glass UI: world layer depth-tested without depth writes, overlay always on top.
+        // Hands are drawn AFTER the screens, so your hand is always in front of a screen (Dylan, 10 Dec: "my
+        // hand should always be in front of the monitors"). The ghost hand is see-through, so the screen's
+        // picture still shows through it; nothing cuts a hole in the screen.
+        // Glass UI world layer (menu, panels, window bars): depth-tested without depth writes.
         if (g != null) {
             GLES30.glDepthMask(false)
             g.drawBatch(draw.viewProj, rot, 0, worldEnd)
-            GLES30.glDisable(GLES30.GL_DEPTH_TEST)
-            drawRealHands()
+            GLES30.glDepthMask(true)
+        }
+        // Your hand over the screens AND the menu and panels (10 Dec recording: the app menu was drawn over
+        // his hand). No depth test, so nothing can hide it. Hands in front is a hard rule (Dylan: without it
+        // he can't see where he is clicking).
+        GLES30.glDisable(GLES30.GL_DEPTH_TEST)
+        drawRealHands()
+        // Overlay (hand cursors, toasts, HUD) on top of everything, hands included.
+        if (g != null) {
+            GLES30.glDepthMask(false)
             g.drawBatch(draw.viewProj, rot, worldEnd, g.batch.vertexCount)
             GLES30.glDepthMask(true)
+        }
+        GLES30.glEnable(GLES30.GL_DEPTH_TEST)
+        // Keyboard-and-mouse mode: a small ring where you look ("select" acts there).
+        if (RenderLayer.GAZE_DOT in plan) {
+            GLES30.glDisable(GLES30.GL_DEPTH_TEST)
+            val fwd = headQ.forward()
+            val p = gazePoint ?: (headPos + fwd * 1.5f)
+            val d = (p - headPos).length().coerceAtLeast(0.3f)
+            draw.ring(p - fwd * 0.01f, headQ.rotate(Vec3.RIGHT), headQ.rotate(Vec3.UP), 0.006f * d, 0.0018f * d, 1f, GAZE_COLOR)
         }
         // Recenter progress ring around an open palm.
         for (h in hands.values) {
@@ -1541,6 +2377,97 @@ class VrScene(
             val up = toHead.cross(right)
             draw.ring(pc + toHead * 0.02f, right, up, 0.06f, 0.008f, h.palmProgress, FOCUS_COLOR)
         }
+    }
+
+    // ------------------------------------------------------------------ recording (first-person video)
+
+    /** Dock "Record": starts a recording, or stops the one running. GL thread. */
+    private fun toggleRecording(nowMs: Long) {
+        if (recorder != null) { stopRecording("stopped"); return }
+        releaseEncoderSurface()
+        val withMic = ViewRecorder.micAllowed(context)
+        val rec = try { ViewRecorder.create(context, withMic) } catch (e: Exception) {
+            Log.e(TAG, "Recording didn't start", e)
+            showMessage("Couldn't start recording: ${e.message}", nowMs, icon = "alert"); return
+        }
+        val surf = try { EncoderSurface(rec.inputSurface) } catch (e: Exception) {
+            Log.e(TAG, "Encoder surface refused", e)
+            rec.onFinished = { _, _ -> }
+            rec.stop()
+            showMessage("Couldn't start recording: this phone's graphics refused the video surface.", nowMs, icon = "alert"); return
+        }
+        rec.onFinished = { uri, why ->
+            // Background thread. The EGL surface is released on the GL thread.
+            post {
+                if (recorder === rec) recorder = null
+                releaseEncoderSurface()
+                val now = SystemClock.uptimeMillis()
+                val len = RecordingSpec.elapsedText(now - rec.startedAtMs)
+                if (uri != null) showMessage("Recording saved ($len): Gallery, Movies/DeskVR", now, icon = "check")
+                else showMessage("Recording not saved: $why", now, icon = "alert")
+            }
+        }
+        synchronized(recordLock) { recorder = rec; encoderSurface = surf }
+        recordPacer.reset()
+        Log.i(TAG, "Recording ${rec.width}x${rec.height}, sound=${rec.hasAudio} -> ${rec.fileName}")
+        feedback.click()
+        showMessage(if (rec.hasAudio) "Recording what you see, with the microphone" else "Recording what you see (no sound: microphone not allowed)", nowMs, icon = "record")
+    }
+
+    /** Ends a recording, from any thread (VrActivity calls it when VR pauses). The file finishes in the background. */
+    fun stopRecording(reason: String) {
+        val rec = synchronized(recordLock) { recorder } ?: return
+        if (rec.isStopping) return
+        Log.i(TAG, "Recording ending: $reason")
+        synchronized(recordLock) { rec.stop() }
+    }
+
+    private fun releaseEncoderSurface() {
+        val surf = synchronized(recordLock) { encoderSurface.also { encoderSurface = null } } ?: return
+        try { surf.release() } catch (e: Exception) { Log.w(TAG, "encoder surface release", e) }
+    }
+
+    /**
+     * Draws the recording view, 30 times a second: the same scene from between the eyes (no eye
+     * offset, no lens distortion), 16:9, as wide as the camera picture fills.
+     */
+    private fun recordFrameIfDue(nowMs: Long) {
+        val rec = recorder ?: return
+        val nowNs = System.nanoTime()
+        if (rec.isStopping || !recordPacer.due(nowNs)) return
+        synchronized(recordLock) {
+            val surf = encoderSurface ?: return
+            if (rec.isStopping) return
+            val showPass = roomShown()
+            computePassRect(recPassRect)
+            val hfov = RecordingSpec.horizontalFovDeg(showPass, recPassRect[2], recPassRect[3], recPassRect[0], recPassRect[1], 20f)
+            EyeGeometry.perspective(RecordingSpec.verticalFovDeg(hfov), rec.width.toFloat() / rec.height, 0.05f, 100f, recProj)
+            Matrix.setIdentityM(eyeT, 0)
+            Matrix.multiplyMM(view, 0, eyeT, 0, rot, 0)
+            if (headPos != Vec3.ZERO) Matrix.translateM(view, 0, -headPos.x, -headPos.y, -headPos.z)
+            Matrix.multiplyMM(draw.viewProj, 0, recProj, 0, view, 0)
+            Matrix.multiplyMM(headLockedVP, 0, recProj, 0, eyeT, 0)
+            val ok = surf.frame(nowNs) {
+                GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+                GLES30.glViewport(0, 0, rec.width, rec.height)
+                recordingPass = true
+                try { renderEye(nowMs) } finally { recordingPass = false }
+            }
+            if (!ok) { Log.e(TAG, "Encoder surface stopped taking frames"); rec.stop() }
+        }
+    }
+
+    /** A small red dot near the top left of your view while recording (not in the video itself). */
+    private fun drawRecordingDot(nowMs: Long) {
+        val rec = recorder ?: return
+        if (rec.isStopping) return
+        // Gently pulses, like a camera's tally light.
+        val a = 0.75f + 0.25f * kotlin.math.sin((nowMs - rec.startedAtMs) / 300f)
+        val col = floatArrayOf(RECORD_COLOR[0], RECORD_COLOR[1], RECORD_COLOR[2], a)
+        GLES30.glDisable(GLES30.GL_DEPTH_TEST)
+        val p = headPos + headQ.rotate(Vec3(-0.17f, 0.13f, -1f))
+        draw.disc(p, headQ.rotate(Vec3.RIGHT), headQ.rotate(Vec3.UP), 0.008f, col)
+        GLES30.glEnable(GLES30.GL_DEPTH_TEST)
     }
 
     /** Where the passthrough quad sits in head space (used by glass to sample the blurred camera). */
@@ -1554,19 +2481,68 @@ class VrScene(
         out[0] = s.passthroughOffsetX * w; out[1] = s.passthroughOffsetY * h; out[2] = w; out[3] = h
     }
 
-    private fun drawPassthrough() {
+    /** The environment is drawn this frame (chosen, baked, and not completely faded out). */
+    private fun envShown() = roomFade.environmentVisible && envRenderer?.ready == true
+
+    /** Your real room is what you mainly see (for glass blur and the recording's field of view). */
+    private fun roomShown() = settings.passthroughEnabled && passthrough.hasFrame && (!envShown() || roomFade.roomVisibility > 0.5f)
+
+    /**
+     * Camera picture of your room. Over an environment it cross-fades with [RoomFade] and is fully solid when
+     * shown (a double-tap "peek" must show the room plainly, as a headset does), even if passthrough is off.
+     */
+    private fun drawPassthrough(overEnvironment: Boolean = false) {
         val s = settings
-        if (!s.passthroughEnabled || !passthrough.hasFrame) return
+        if (!passthrough.hasFrame) return
+        val alpha = if (overEnvironment) roomFade.roomVisibility else if (s.passthroughEnabled) s.passthroughOpacity else 0f
+        if (alpha <= 0.003f) return
         val pr = FloatArray(4).also { computePassRect(it) }
         val rect = WorldRect(Vec3(pr[0], pr[1], -20f), Vec3.RIGHT, Vec3.UP, pr[2] / 2f, pr[3] / 2f)
-        draw.texturedRect(rect, passthrough.oesTexture, oes = true, alpha = s.passthroughOpacity,
+        draw.texturedRect(rect, passthrough.oesTexture, oes = true, alpha = alpha,
             texMatrix = passthrough.texMatrix, vFlip = false, mvp = headLockedVP)
     }
 
     private val tint = FloatArray(4)
 
-    /** Real hands: camera pixels inside each hand's soft mask, drawn above every virtual screen and panel. */
+    /** Hands (ghost or camera cut-out), drawn over your room but under every virtual screen and panel. */
+    private var handDrawLogMs = 0L
+    private var handDrawFrames = 0
+    private var handDrawMasks = 0
+
     private fun drawRealHands() {
+        // Evidence, every 5 s: is the hand pass running, and with how many hand shapes?
+        handDrawFrames++
+        handDrawMasks += hands.values.count { it.mask != null }
+        val nowMs = SystemClock.uptimeMillis()
+        if (nowMs - handDrawLogMs >= 5000L) {
+            if (handDrawLogMs > 0L) Log.i(TAG, "Hand drawing: look=${settings.handLook} ghost=${RenderLayer.GHOST_HANDS in plan} " +
+                "cutout=${RenderLayer.REAL_HANDS_CUTOUT in plan} camera=${passthrough.hasFrame} frames=$handDrawFrames handShapes=$handDrawMasks")
+            handDrawLogMs = nowMs; handDrawFrames = 0; handDrawMasks = 0
+        }
+        if (RenderLayer.GHOST_HANDS in plan && !debugMask) {
+            val geom = passGeometry()
+            for (h in hands.values) {
+                val m = h.mask ?: continue
+                val holding = grabs.held(h.hand) != null
+                if (passthrough.hasFrame) {
+                    // Your REAL hand from the camera, drawn over the screens (Dylan, 10 Dec: "I need it to be in
+                    // the front"). The pale 30% ghost alone vanished against a white web page, and the camera
+                    // picture of the hand was behind the screen, so the hand looked behind the monitor.
+                    // 85% solid: clearly in front, the screen still faintly shows through.
+                    draw.handMask(h.frontMask ?: m, geom, passthrough.uprightAspect, passthrough.oesTexture, passthrough.texMatrix,
+                        REAL_HAND_IN_FRONT_ALPHA, headLockedVP)
+                    // A light outline on top so the hand's edge reads against any picture; brighter while holding.
+                    draw.handMask(m, geom, passthrough.uprightAspect, passthrough.oesTexture, passthrough.texMatrix,
+                        1f, headLockedVP, ghostFill = if (holding) 0.15f else 0f)
+                } else {
+                    // No camera picture (passthrough off): the ghost shape only. A held window makes it more solid.
+                    val fill = if (holding) (settings.ghostHandOpacity + 0.15f).coerceAtMost(1f) else settings.ghostHandOpacity
+                    draw.handMask(m, geom, passthrough.uprightAspect, passthrough.oesTexture, passthrough.texMatrix, 1f, headLockedVP,
+                        ghostFill = fill)
+                }
+            }
+            return
+        }
         if (!passthrough.hasFrame) return
         val cutout = RenderLayer.REAL_HANDS_CUTOUT in plan
         if (!cutout && !debugMask) return
@@ -1574,7 +2550,9 @@ class VrScene(
         for (h in hands.values) {
             val m = h.mask ?: continue
             val tintCol = if (debugMask) (if (grabs.held(h.hand) != null) DEBUG_GRAB_TINT else DEBUG_MASK_TINT) else null
-            draw.handMask(m, geom, passthrough.uprightAspect, passthrough.oesTexture, passthrough.texMatrix, 1f, headLockedVP, tintCol)
+            draw.handMask(if (debugMask) m else (h.frontMask ?: m), geom, passthrough.uprightAspect, passthrough.oesTexture, passthrough.texMatrix, 1f, headLockedVP, tintCol)
+            // The same light outline as ghost hands, so the hand reads as in front of a screen.
+            if (!debugMask) draw.handMask(m, geom, passthrough.uprightAspect, passthrough.oesTexture, passthrough.texMatrix, 1f, headLockedVP, ghostFill = 0f)
         }
     }
 
@@ -1583,9 +2561,17 @@ class VrScene(
         private const val PLAN_INTERVAL_MS = 250L
         private const val TAG = "DeskVR-Scene"
         private val FOCUS_COLOR = Draw.rgba(0x409CFFFFL)
+        private val GAZE_COLOR = Draw.rgba(0xF2F6FFD9L)
+        private val RECORD_COLOR = Draw.rgba(0xFF3B30FFL)
         private val LOADING_COLOR = Draw.rgba(0x1C2230FFL)
         private val LETTERBOX_COLOR = Draw.rgba(0x050608FFL)
         private const val HAND_LOST_MS = 200L
+        /** Share of a window's half-width/height, from each edge, that counts as a corner for one-hand resize. */
+        private const val CORNER_ZONE = 0.4f
+        /** Opacity of the camera picture of your hand drawn in front of the screens. */
+        private const val REAL_HAND_IN_FRONT_ALPHA = 1f
+        /** Size of the shape that carries the camera hand over the screens (1 = snug around the fingers). */
+        private const val FRONT_MASK_SIZE = 1.45f
         private val DEBUG_MASK_TINT = floatArrayOf(0.2f, 0.9f, 0.5f, 0.35f)
         private val DEBUG_GRAB_TINT = floatArrayOf(0.4f, 0.6f, 1f, 0.45f)
     }

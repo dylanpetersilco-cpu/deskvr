@@ -43,7 +43,14 @@ class Dock(private val status: SystemStatus) : GlassPanel(800f, 76f) {
     var passthroughOn = true
     var keyboardOpen = false
     var layoutsOpen = false
+    var environmentsOpen = false
+    /** Some screens are pinned to spots in the room: the "Pin to room" button shows on. */
+    var roomPinsOn = false
     var quickSettingsOpen = false
+    /** A first-person recording is running: the Record button shows Stop, highlighted. */
+    var recording = false
+    /** DeX mode (phone only): "Apps" (the phone's apps and desktop) instead of "PC Screen". */
+    var dexMode = false
 
     private fun slots(ctx: UiCtx): List<DockSlot> {
         val sw = statusWidth(ctx)
@@ -52,12 +59,15 @@ class Dock(private val status: SystemStatus) : GlassPanel(800f, 76f) {
             DockSlot.Button("app.BROWSER", "Browser", "browser"),
             DockSlot.Button("app.CLAUDE", "Claude", "assistant"),
             DockSlot.Button("app.YOUTUBE", "YouTube", "video"),
-            DockSlot.Button("app.PC_MONITOR", "PC Screen", "pc"),
+            if (dexMode) DockSlot.Button("app.DEX_DESKTOP", "Apps", "grid2x2") else DockSlot.Button("app.PC_MONITOR", "PC Screen", "pc"),
             DockSlot.Divider("d1"),
             DockSlot.Button("layouts", "Layouts", "layouts", tool = true),
             DockSlot.Button("keyboard", "Keyboard", "keyboard", tool = true),
             DockSlot.Button("passthrough", if (passthroughOn) "Passthrough on" else "Passthrough off", if (passthroughOn) "passthrough" else "passthroughOff", tool = true),
+            DockSlot.Button("environment", "Environment", "environment", tool = true),
+            DockSlot.Button("roompins", if (roomPinsOn) "Screens pinned to room: on" else "Pin screens to room: off", if (roomPinsOn) "pin" else "pinOff", tool = true),
             DockSlot.Button("recenter", "Recenter", "recenter", tool = true),
+            DockSlot.Button("record", if (recording) "Stop recording" else "Record what you see", if (recording) "stop" else "record", tool = true),
             DockSlot.Divider("d2"),
             DockSlot.Status("status", sw),
         )
@@ -87,7 +97,7 @@ class Dock(private val status: SystemStatus) : GlassPanel(800f, 76f) {
                     button(slot.id, r, slot.label)
                     val st = Controls.state(ctx, this, slot.id)
                     val selected = when (slot.id) {
-                        "passthrough" -> passthroughOn; "keyboard" -> keyboardOpen; "layouts" -> layoutsOpen; else -> false
+                        "passthrough" -> passthroughOn; "keyboard" -> keyboardOpen; "layouts" -> layoutsOpen; "record" -> recording; "environment" -> environmentsOpen; "roompins" -> roomPinsOn; else -> false
                     }
                     Controls.button(ctx, f, r, st, if (selected) ControlStyle.SELECTED else ControlStyle.GHOST, icon = slot.icon, iconSize = GlassTokens.Size.dockGlyph)
                     if (slot.id.removePrefix("app.") in running) ctx.batch.circle(f, r.cx, r.bottom + 5f, GlassTokens.Size.dockDot / 2f, C.textPrimary)
@@ -135,7 +145,7 @@ class QuickSettingsPanel(private val status: SystemStatus) : GlassPanel(760f, 40
         SliderDef("ipd", "Eye distance", "ipd", 55f, 75f) { String.format(Locale.US, "%.1f mm", it) },
         SliderDef("k1", "Lens k1", "lens", -0.2f, 1.2f) { String.format(Locale.US, "%.2f", it) },
         SliderDef("k2", "Lens k2", "lens", -0.2f, 1.2f) { String.format(Locale.US, "%.2f", it) },
-        SliderDef("renderScale", "Sharpness", "renderScale", 0.6f, 1.0f) { "${(it * 100).toInt()}%" },
+        SliderDef("renderScale", "Sharpness", "renderScale", 0.6f, 2.0f) { "${(it * 100).toInt()}%" },
     )
 
     fun set(id: String, v: Float) { values[id] = v }
@@ -241,6 +251,59 @@ class LayoutsPanel : GlassPanel(860f, 300f) {
             ctx.batch.icon(f, icon, r.cx, r.cy - 14f, GlassTokens.Size.iconLg, C.textPrimary, z = lift + 0.5f)
             ctx.batch.text(f, label, r.cx, r.cy + 26f, TextStyle.CAPTION, C.textPrimary, Align.CENTER, maxW = r.w - 8f, z = lift + 0.5f)
         }
+    }
+}
+
+// =====================================================================================================
+// Environments popover
+// =====================================================================================================
+
+/** Pick where you are: your real room (camera) or a virtual place. One row of four cards. */
+class EnvironmentsPanel : GlassPanel(1000f, 230f) {
+    /** core.env.Environment name of the chosen place. */
+    var chosen: String = "ROOM"
+    /** A place is being prepared (about a second the first time). */
+    var preparing: String? = null
+    var doubleTapOn = true
+
+    private val pad = S.md
+    private val hintH = 34f
+    private val cardH = 124f
+    /** Cards per row: 5, so the nine places sit in two rows and every card stays big enough to pinch. */
+    private val perRow = 5
+
+    init {
+        val rows = (com.deskvr.core.env.Environment.entries.size + perRow - 1) / perRow
+        heightDp = 2 * pad + rows * cardH + (rows - 1) * S.xs + hintH
+    }
+
+    override fun content(ctx: UiCtx, f: Frame) {
+        glassBackground(ctx, f)
+        val items = com.deskvr.core.env.Environment.entries
+        val w = (widthDp - 2 * pad - (perRow - 1) * S.xs) / perRow
+        items.forEachIndexed { i, env ->
+            val id = "env.${env.name}"
+            val row = i / perRow
+            val col = i % perRow
+            // Centre a short last row.
+            val inRow = minOf(perRow, items.size - row * perRow)
+            val x0 = (widthDp - (inRow * w + (inRow - 1) * S.xs)) / 2f
+            val r = Rect2(x0 + col * (w + S.xs), pad + row * (cardH + S.xs), w, cardH)
+            button(id, r, env.label)
+            val s = Controls.state(ctx, this, id)
+            val selected = env.name == chosen
+            Controls.button(ctx, f, r, s, if (selected) ControlStyle.SELECTED else ControlStyle.GHOST, radius = GlassTokens.Radius.card)
+            val lift = com.deskvr.core.ui.ControlVisual.of(s.hover, s.press, ctx.reduceMotion).liftMm
+            val fg = if (selected) C.onSelected else C.textPrimary
+            ctx.batch.icon(f, env.icon, r.cx, r.cy - 28f, GlassTokens.Size.iconLg, fg, z = lift + 0.5f)
+            ctx.batch.text(f, env.label, r.cx, r.cy + 8f, TextStyle.LABEL, fg, Align.CENTER, maxW = r.w - 12f, z = lift + 0.5f)
+            val sub = if (preparing == env.name) "Getting ready..." else env.blurb
+            ctx.batch.text(f, sub, r.cx, r.cy + 34f, TextStyle.CAPTION, if (selected) C.onSelected else ctx.textSecondary, Align.CENTER,
+                maxW = r.w - 12f, z = lift + 0.5f)
+        }
+        val hint = if (doubleTapOn) "Double-tap the side of your goggles to see your real room, and again to go back"
+            else "Double-tap to see your room is off (Settings)"
+        ctx.batch.text(f, hint, widthDp / 2f, heightDp - pad - hintH / 2f + 4f, TextStyle.CAPTION, ctx.textSecondary, Align.CENTER, maxW = widthDp - 2 * pad)
     }
 }
 
@@ -499,4 +562,61 @@ class PcPickerPanel : GlassPanel(760f, 400f) {
     }
 
     companion object { const val MAX_TILES = 12 }
+}
+
+// =====================================================================================================
+// DeX mode: the phone's apps
+// =====================================================================================================
+
+/** One app tile: [id] is "dexapp:N" (index into the scene's ordered list). */
+data class DexAppTile(val id: String, val label: String)
+
+/**
+ * DeX mode's app library: the phone's apps (recent first, then A-Z) a page at a time. A pinch on a
+ * tile opens the app on the DeX desktop, or in its own floating window when "Own window" is chosen.
+ * Generic icons only: no app logos are drawn (brand marks stay out of DeskVR's UI).
+ */
+class DexAppsPanel : GlassPanel(760f, 400f) {
+    var tiles: List<DexAppTile> = emptyList()
+    var page = 0
+    var pages = 1
+    var ownWindow = false
+    var message: String = ""
+
+    override fun content(ctx: UiCtx, f: Frame) {
+        val pad = S.lg
+        val b = ctx.batch
+        val cols = 3
+        val tileH = 60f
+        val rows = (tiles.size + cols - 1) / cols
+        val top = pad + 30f + S.md
+        heightDp = top + (GlassTokens.Size.targetPrimary + S.md) + rows.coerceAtLeast(1) * (tileH + S.sm) + 28f + pad
+        glassBackground(ctx, f)
+        b.text(f, "Phone apps", pad, pad + 15f, TextStyle.TITLE, C.textPrimary)
+        b.text(f, "Page ${page + 1} of $pages", widthDp - pad - 110f, pad + 15f, TextStyle.CAPTION, ctx.textSecondary)
+        // Top row: where apps open, and paging. Big targets: aimed with one hand while holding the phone.
+        val bw = (widthDp - 2 * pad - 3 * S.sm) / 4f
+        val ids = listOf("dex.desk", "dex.own", "dex.prev", "dex.next")
+        val labels = listOf("On desktop", "Own window", "Back", "More")
+        val icons = listOf("pc", "window", "back", "chevronRight")
+        for (i in 0 until 4) {
+            val r = Rect2(pad + i * (bw + S.sm), top, bw, GlassTokens.Size.targetPrimary)
+            button(ids[i], r, labels[i])
+            val style = when (i) {
+                0 -> if (!ownWindow) ControlStyle.SELECTED else ControlStyle.DEFAULT
+                1 -> if (ownWindow) ControlStyle.SELECTED else ControlStyle.DEFAULT
+                else -> ControlStyle.DEFAULT
+            }
+            Controls.button(ctx, f, r, Controls.state(ctx, this, ids[i]), style, icon = icons[i], label = labels[i])
+        }
+        val y0 = top + GlassTokens.Size.targetPrimary + S.md
+        val tileW = (widthDp - 2 * pad - (cols - 1) * S.sm) / cols
+        tiles.forEachIndexed { i, t ->
+            val r = Rect2(pad + (i % cols) * (tileW + S.sm), y0 + (i / cols) * (tileH + S.sm), tileW, tileH)
+            button(t.id, r, t.label)
+            Controls.tile(ctx, f, r, Controls.state(ctx, this, t.id), false, "window", t.label.take(24),
+                if (ownWindow) "Own window" else "Desktop", null)
+        }
+        if (message.isNotEmpty()) b.text(f, message, pad, heightDp - pad - 6f, TextStyle.CAPTION, ctx.textSecondary, maxW = widthDp - 2 * pad)
+    }
 }
