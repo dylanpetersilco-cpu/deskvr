@@ -34,6 +34,11 @@ object DexBridge {
         private set
     private val binding = AtomicBoolean(false)
     private val listeners = ArrayList<(IDexService?) -> Unit>()
+    /** Told when a running helper goes away (its process died: every display it made is gone too). */
+    private val lostListeners = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
+
+    fun addHelperLostListener(l: () -> Unit) { lostListeners.addIfAbsent(l) }
+    fun removeHelperLostListener(l: () -> Unit) { lostListeners.remove(l) }
     /** Lives as long as DeskVR's process: when it dies the helper removes every display it made. */
     private val clientToken = Binder()
 
@@ -61,10 +66,15 @@ object DexBridge {
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
+            val wasRunning = service != null
             service = null
+            binding.set(false)
             status = "Helper stopped"
             Log.w(TAG, "DeX helper disconnected")
             notifyAll(null)
+            // Screens showing its displays would otherwise stay black for good (they kept the dead
+            // display numbers and "reconnected" to nothing).
+            if (wasRunning) lostListeners.forEach { try { it() } catch (e: Exception) { Log.w(TAG, "helper-lost listener: ${e.message}") } }
         }
     }
 

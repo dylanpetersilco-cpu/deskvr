@@ -61,6 +61,9 @@ class DexDisplayContent(
     @Volatile private var panelAspect = 0f
     @Volatile private var downTime = 0L
     @Volatile private var released = false
+    /** Times in a row the display was made again after the helper died (reset once one works). */
+    @Volatile private var rebuilds = 0
+    private val onHelperLost: () -> Unit = { helperLost() }
 
     /** The phone display this screen shows, or -1 before the helper made it. */
     val displayId: Int get() = live[screenId] ?: -1
@@ -77,7 +80,29 @@ class DexDisplayContent(
         surface = s
         copier = TextureCopier(draw)
         released = false
+        DexBridge.addHelperLostListener(onHelperLost)
         DexBridge.connect(context) { svc -> attach(svc, s) }
+    }
+
+    /**
+     * The helper process died (Shizuku restarted, Android killed it): this screen's display and its apps
+     * went with it. Forget the dead display number and make a new display on the same Surface, a few
+     * times at most, so the screen comes back instead of staying black.
+     */
+    private fun helperLost() {
+        if (released) return
+        live.remove(screenId)
+        hasFrame = false
+        if (rebuilds >= MAX_REBUILDS) {
+            statusText = "The phone helper keeps stopping. Check Shizuku is running, then close this screen and open it again."
+            return
+        }
+        rebuilds++
+        statusText = "The phone helper stopped. Reconnecting…"
+        val s = surface ?: return
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            if (!released && surface === s) DexBridge.connect(context) { svc -> attach(svc, s) }
+        }, REBUILD_DELAY_MS)
     }
 
     /** Helper thread: make (or reconnect) this screen's display and open its app. */
@@ -135,6 +160,7 @@ class DexDisplayContent(
             st.getTransformMatrix(texMatrix)
             copier?.ensure(spec.width, spec.height)
             copier?.copy(oesTex, texMatrix)
+            if (!hasFrame) rebuilds = 0 // the display works again
             hasFrame = true
             if (statusText?.startsWith("Opening") == true || statusText?.startsWith("Starting") == true) statusText = null
         } catch (e: Exception) {
@@ -211,6 +237,7 @@ class DexDisplayContent(
     /** The screen was closed: remove its display (the apps on it close too). */
     fun close() {
         released = true
+        DexBridge.removeHelperLostListener(onHelperLost)
         val svc = DexBridge.service
         DexBridge.worker.execute {
             val id = live.remove(screenId) ?: return@execute
@@ -220,6 +247,7 @@ class DexDisplayContent(
 
     override fun releaseGl() {
         released = true
+        DexBridge.removeHelperLostListener(onHelperLost)
         // GL context going away: stop drawing into the old Surface but keep the display and its apps.
         val svc = DexBridge.service
         DexBridge.worker.execute {
@@ -235,6 +263,8 @@ class DexDisplayContent(
 
     companion object {
         private const val TAG = "DeskVR-Dex"
+        private const val MAX_REBUILDS = 3
+        private const val REBUILD_DELAY_MS = 1500L
         /** Screen id -> phone display id, for every display alive in this DeskVR process. */
         private val live = ConcurrentHashMap<Int, Int>()
 

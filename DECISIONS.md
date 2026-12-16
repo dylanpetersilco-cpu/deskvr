@@ -594,6 +594,47 @@ mode the phone's own Disney+ / Instagram app opens on the phone desktop when ins
 (Lucide "tv-minimal-play" and "camera"), no logos. With seven buttons the menu is two rows (5 or fewer
 stay one arc), no wider than the old five-button arc.
 
+## Review sweep and two new hand controls (16 December 2026)
+
+115. **Sweep of the newest work (recording, two-row menu, picture quality, DeX mode).** Found and fixed,
+with tests where the code is plain Kotlin/Python. None of these touch pinch-to-click.
+- *Recording lost the whole video when the microphone failed early.* The file only started once both the
+  video and the sound tracks existed; if the microphone was taken (voice typing, a call) before the sound
+  encoder produced its first output, the video waited for a sound track that never came and nothing was
+  saved. Now the file starts with video only. A microphone read error mid-recording ends the sound track
+  instead of spinning on empty buffers; the rest of the video is silent.
+- *Disney+/Instagram in DeX mode could freeze the view.* The first press loaded the label of every app on
+  the phone on the render thread (hundreds of ms). It now asks Android about that one app only.
+- *Quick menu placed wrong with position tracking on.* The menu was placed "toward the midline" and turned
+  to face the world origin, not the head; once you had moved, it could open on the wrong side of your hand
+  and face away. It now measures from the head position.
+- *DeX screens stayed black forever after the helper restarted.* When the Shizuku helper process died, its
+  displays died with it, but each screen kept the dead display number and "reconnected" to nothing. Screens
+  now notice, make a new display on the same surface (up to 3 times in a row) and say what is happening.
+- *A stuck `am start` froze every later DeX call.* The 10 s limit never applied (the output was read to the
+  end before waiting). Now it waits first.
+- *A maximised app window on a 4K monitor was encoded at 4K in software.* The 1440p cap for PCs without a
+  GPU encoder applied to displays only; it now covers shared windows too (one shared helper).
+116. **Two new hand controls, picked from what gave trouble in testing, Quest-style, no pinch changes.**
+- *Flick to keep scrolling (PC screens).* Scrolling "works but is still a bit hard": long pages needed many
+  drags. Like a headset browser or a phone, letting go of a pinch-drag while the hand is still moving keeps
+  the page gliding, slowing down on its own (exponential decay, 0.45 s time constant, at most 6 screen
+  heights a second); any new pinch stops it. Release speed is a least-squares fit over the last 120 ms of
+  hand samples (one step is too noisy at ~30 results a second); slower than 0.6 screen heights a second, or
+  a hand that stopped before letting go, doesn't glide. Web screens and DeX apps already fling by
+  themselves because they get real finger timing. Core: `KineticScroll`; wired into `PcScreenContent`'s
+  scroll drag only (after the pinch has already been judged a drag, so clicks are untouched).
+- *Both palms for half a second = quick recenter.* Recentering "didn't work" on 11 Dec and the one-palm
+  hold takes 1.5 s, which tracking flicker often broke. Two open palms toward your face at once almost
+  never happens by accident, so it can be three times quicker. Both palm rings fill together. The one-palm
+  hold and the menu's Recenter button stay. Core: `TwoPalmRecenter` (same 0.4 s flicker grace as the palm
+  hold).
+- Considered and not built now: Quest's palm-up pinch-and-hold recenter (it is a pinch, so it would
+  compete with clicking, and Dylan holds pinches for seconds); thumb-swipe "microgestures" (the relaxed
+  curled hand they need reads as a fist here, which grabs windows); open-hand swipes (too easy to trigger
+  while reaching).
+117. **Not tested on hardware.** Everything in 115-116 is proven by unit tests and the CI build only.
+
 ## Things deliberately left out
 
 39. **Position tracking (6DoF) is off by default**: seated, rotation only, unless turned on in Settings (see 78).

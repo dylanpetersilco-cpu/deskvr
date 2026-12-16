@@ -18,4 +18,17 @@ object DexApps {
             DexApp(ri.loadLabel(pm).toString().trim().ifEmpty { ai.packageName }, "${ai.packageName}/${ai.name}")
         }
     }
+
+    /**
+     * The launcher entry of one installed app, or null. Asks only about [packageName], so it is quick
+     * enough for the GL thread (the full [load] reads every app's label: hundreds of milliseconds).
+     */
+    fun launcherFor(context: Context, packageName: String, label: String): DexApp? {
+        val pm = context.packageManager
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(packageName)
+        val found = if (android.os.Build.VERSION.SDK_INT >= 33) pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0))
+            else @Suppress("DEPRECATION") pm.queryIntentActivities(intent, 0)
+        val ai = found.firstOrNull { it.activityInfo?.let { a -> a.exported && a.enabled } == true }?.activityInfo ?: return null
+        return DexApp(label, "${ai.packageName}/${ai.name}")
+    }
 }

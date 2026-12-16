@@ -123,18 +123,19 @@ passthrough, so reach toward a screen as if it were in front of you.
 | Do this | Result |
 |---|---|
 | Open hand near a screen | The screen glows softly and lifts a little: it is the one you'll act on |
-| Pinch thumb + index on something and let go quickly (under 0.3 s) | Click / tap there |
-| Pinch and hold still about half a second | Long press (right-click on a PC screen) |
+| Pinch thumb + index on something and let go (however long you held it) | Click / tap there |
 | Pinch and drag | Scroll (drag up to scroll down, like a phone) |
+| Pinch-drag to scroll and let go while still moving | The page keeps gliding and slows down (PC screens; web and phone apps already did); pinch again to stop it |
 | Long press, then drag | Drag with the button held (select text, move a window on the PC) |
 | Make a **fist** over a screen and move | Move the screen; push your hand forward or pull it back to change its distance |
 | Fist on a **corner** and pull | Resize, shape kept |
 | One fist on each side of a screen, spread or close your hands | Scale it |
 | "Web" pose: thumb, index and little finger out, middle and ring curled, held ¼ s | Opens the quick menu beside that hand; pick with your other hand |
 | Open palm facing the camera, held until the ring fills | Recenter (or press volume-down) |
+| **Both** open palms facing you for half a second | Quick recenter |
 | Bluetooth keyboard | Types into the focused screen |
 
-A pinch released "hesitantly" (between 0.3 and 0.55 s) does nothing, so you don't click by accident.
+Holding a pinch still is still a click when you let go (there is no right-click by holding).
 Hands are drawn as your **real hands** cut out from the camera (Settings > Hands > Hand look:
 Real, Virtual, Both or Off). Settings > Hands > **Calibrate reach** (15 s) tunes touch to your arm.
 

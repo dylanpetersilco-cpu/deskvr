@@ -92,8 +92,11 @@ class DexUserService(private val given: Context?) : IDexService.Stub() {
     /** Runs `am start …` (argument list, no shell); null when it worked, else the reason. */
     private fun exec(cmd: List<String>): String? {
         val p = ProcessBuilder(cmd).redirectErrorStream(true).start()
+        // Wait first, then read: reading to the end blocked until `am` exited, so the time limit never
+        // applied and a stuck `am` froze every later helper call. Its output is a few lines (far below
+        // the pipe's buffer), so waiting before reading cannot deadlock.
+        if (!p.waitFor(10, TimeUnit.SECONDS)) { p.destroyForcibly(); return "the phone took too long" }
         val out = p.inputStream.bufferedReader().readText()
-        if (!p.waitFor(10, TimeUnit.SECONDS)) { p.destroy(); return "the phone took too long" }
         return if (DexLaunch.failed(p.exitValue(), out)) DexLaunch.reason(out).also { Log.w(TAG, "am: $out") } else null
     }
 

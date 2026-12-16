@@ -428,7 +428,7 @@ class VrScene(
         updateHandsForDisplay()
         // Menu follows the hand holding the pose.
         val owner = menu.ownerHand?.let { hands[it] }
-        if (menu.state == WebMenuController.State.FOLLOWING && owner != null) owner.palmCenter()?.let { menu.follow(it, headYaw, dt) }
+        if (menu.state == WebMenuController.State.FOLLOWING && owner != null) owner.palmCenter()?.let { menu.follow(it, headYaw, dt, headPos) }
         updateGrabs(nowMs, dt)
         if (!settings.handTrackingEnabled) updateGaze(nowMs)
         for (h in hands.values) interact(h, nowMs)
@@ -461,6 +461,7 @@ class VrScene(
 
     // ------------------------------------------------------------------ hands
 
+    private val twoPalm = com.deskvr.core.hand.TwoPalmRecenter()
     private var lastResultMs = 0L
     private var resultGapMs = 33f
     /** Hands count as lost after this long without a result: 200 ms, longer when results come slowly. */
@@ -529,9 +530,20 @@ class VrScene(
                 // Open palm toward the camera, held -> recenter.
                 val palmOpen = (h.gesture == HandGesture.PALM || (h.gesture == HandGesture.OPEN && shape.palmFacesCamera)) &&
                     grabs.held(h.hand) == null && !h.touch.active
+                h.palmOpen = palmOpen
                 h.palmProgress = h.palmHold.update(palmOpen, nowMs)
                 if (h.palmHold.consumeFired(h.palmProgress)) { Log.i(TAG, "Palm hold: recenter (${h.hand.name})"); recenter(nowMs) }
             }
+            // Both open palms toward you for half a second: a quicker recenter (new hand control, DECISIONS 116).
+            val l = hands[Hand.LEFT]; val r = hands[Hand.RIGHT]
+            val lOpen = l != null && l.present && l.palmOpen
+            val rOpen = r != null && r.present && r.palmOpen
+            if (twoPalm.update(lOpen, rOpen, nowMs)) {
+                Log.i(TAG, "Two-palm hold: recenter")
+                hands.values.forEach { it.palmHold.suppressUntilRelease() }
+                recenter(nowMs)
+            }
+            if (lOpen && rOpen) for (h in hands.values) h.palmProgress = maxOf(h.palmProgress, twoPalm.progress)
         }
         // Lost hands
         for (h in hands.values) {
@@ -635,7 +647,7 @@ class VrScene(
     private fun onWebPose(h: HandRuntime, nowMs: Long) {
         if (menu.isOpen) { menu.close(); feedback.click(); return }
         val palm = h.palmCenter() ?: return
-        menu.open(h.hand, palm, headYaw, nowMs)
+        menu.open(h.hand, palm, headYaw, nowMs, headPos)
         feedback.menuOpened()
     }
 
@@ -1097,7 +1109,7 @@ class VrScene(
             HeadsetCommand.RECENTER -> recenter(nowMs)
             HeadsetCommand.MENU -> if (menu.isOpen) { menu.close(); feedback.panelClosed() } else {
                 // Opens in front of you, a little low, and stays there (no hand to follow).
-                menu.open(Hand.RIGHT, headPos + headQ.rotate(Vec3(0.12f, -0.15f, -0.45f)), headYaw, nowMs)
+                menu.open(Hand.RIGHT, headPos + headQ.rotate(Vec3(0.12f, -0.15f, -0.45f)), headYaw, nowMs, headPos)
                 menu.lock(nowMs)
                 feedback.menuOpened()
             }
@@ -1360,8 +1372,10 @@ class VrScene(
      */
     private fun openPhoneAppOnDex(item: MenuItem, nowMs: Long): Boolean {
         if (DexBridge.service == null) return false
-        val app = (dexAppList.takeIf { it.isNotEmpty() } ?: try { DexApps.load(context).also { dexAppList = it } } catch (e: Exception) { emptyList() })
-            .firstOrNull { it.component.substringBefore('/') == item.androidPackage } ?: return false
+        // Only this one app is looked up: loading the whole app list here stalled the headset view.
+        val app = dexAppList.firstOrNull { it.packageName == item.androidPackage }
+            ?: try { DexApps.launcherFor(context, item.androidPackage, item.label) } catch (e: Exception) { null }
+            ?: return false
         Log.i(TAG, "Menu: ${item.label} opens the phone app ${app.component}")
         openDexApp(app, ownWindow = false, nowMs)
         return true
