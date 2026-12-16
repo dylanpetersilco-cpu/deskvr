@@ -514,6 +514,14 @@ collide with the hardware-testing thread's numbers.
     pressure, as a phone's touchscreen does; each web DOWN/UP is logged (DeskVR-Web) so a test shows whether
     taps reach the page. Idea from how Wolvic (MPL-2.0) feeds GeckoView touches; no code copied.
 
+114. **Pinch rules moved into core and tested end to end.** When a pinch starts, ends, is cancelled as a forming
+    fist, or blocks a grab now lives in PinchLifecycle (core), used by the headset. PinchScenariosTest drives
+    Dylan's logged finger measurements through the classifier, PinchLifecycle and PinchTouch at 30 results a
+    second: a quick pinch, an 8 s shaky hold, a pinch that reads loose after its first sample, a pinch curling
+    into a fist (clicks, no grab), a forming fist (no click), a swipe (scroll), two clicks in a row. Not
+    provable without the phone: the camera tracking itself, and what YouTube, Windows or a phone app does
+    with the tap.
+
 DX1. **Samsung's own DeX can't be the picture; DeskVR builds the same thing.** DeX (One UI 8 rebuilt
      it on Android 16's desktop mode) starts only on a physical HDMI/USB-C or Miracast display; no app
      can host it in its own view (see 88). So DeX mode makes its own phone desktop: a virtual display

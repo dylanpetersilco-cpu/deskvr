@@ -83,8 +83,8 @@ class HandRuntime(val hand: Hand, cfg: GestureConfig) {
     var wasPinching = false
     /** When the current pinch began (render clock, ms). */
     var pinchStartMs = 0L
-    /** When a real pinch (longer than a forming fist) last ended; a fist right after it is the pinch curling, not a grab. */
-    var pinchClickEndMs = -1_000_000L
+    /** Pinch start/end rules (fist forming, curl-no-grab); see [com.deskvr.core.interact.PinchLifecycle]. */
+    val pinchLife = com.deskvr.core.interact.PinchLifecycle()
 
     /** Landmarks predicted to the passthrough frame on screen (drives the hand mask). */
     var shown: HandLandmarks? = null
@@ -134,7 +134,7 @@ class HandRuntime(val hand: Hand, cfg: GestureConfig) {
         landmarks = null; shown = null; world = null; touchRay = null; palmRay = null; mask = null; frontMask = null
         hoverTarget = null; shape = null; aim.clear()
         predictor.reset(); depth.reset(); classifier.reset(); hover.reset(); grabHover.reset()
-        gesture = HandGesture.NONE; wasPinching = false; reach = 0f
+        gesture = HandGesture.NONE; wasPinching = false; pinchLife.reset(); reach = 0f
     }
 
     private fun palmOf(w: Array<Vec3>): Vec3 =
