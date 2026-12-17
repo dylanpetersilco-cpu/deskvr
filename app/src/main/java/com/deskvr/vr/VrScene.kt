@@ -385,6 +385,8 @@ class VrScene(
                     return@refreshPcInfo
                 }
                 if (!firstStart || screens.isNotEmpty()) return@refreshPcInfo
+                // CI emulator: a test pattern, not a web page (GeckoView crashes under the emulator's ARM translation).
+                else if (ciMode) spawnScreen(ScreenKind.TEST_PATTERN, "", announce = false)
                 else spawnScreen(ScreenKind.BROWSER, MenuConfig.DEFAULT_ITEMS[0].url, announce = false)
             }
         } else {
@@ -2323,7 +2325,12 @@ class VrScene(
     private var ciFeaturesAtMs = 0L
     private var ciFeatureStep = 0
 
-    fun ciExerciseNewFeatures() = post { ciFeaturesAtMs = SystemClock.uptimeMillis() + 12_000L; Log.i(TAG, "CI: feature run queued") }
+    @Volatile private var ciMode = false
+
+    fun ciExerciseNewFeatures() {
+        ciMode = true
+        post { ciFeaturesAtMs = SystemClock.uptimeMillis() + 12_000L; Log.i(TAG, "CI: feature run queued") }
+    }
 
     private fun ciFeatures(nowMs: Long) {
         if (ciFeaturesAtMs == 0L || nowMs < ciFeaturesAtMs) return
