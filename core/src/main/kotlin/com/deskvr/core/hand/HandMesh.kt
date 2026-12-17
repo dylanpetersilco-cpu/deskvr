@@ -60,7 +60,7 @@ class HandMesh {
             if (i < FINGER_TUBES) {
                 var pb = joints[b]
                 if (b in TIPS) pb = pb + (joints[b - 1] - pb).normalized() * (RADIUS[b] * scale * 0.85f)
-                tube(joints[a], pb, RADIUS[a] * scale, RADIUS[b] * scale)
+                tube(joints[a], pb, RADIUS[a] * scale * TUBE_INSET, RADIUS[b] * scale * TUBE_INSET)
             } else if (a == FOREARM) {
                 // Short forearm stub, faded to nothing by the shader.
                 val back = (joints[LM.WRIST] - joints[LM.MIDDLE_MCP]).normalized()
@@ -154,11 +154,13 @@ class HandMesh {
         /** Average adult palm width (index to pinky knuckle) and wrist-to-middle-knuckle length, metres. */
         const val PALM_WIDTH_M = 0.080f
         const val PALM_LENGTH_M = 0.095f
-        private const val PALM_HALF_THICK = 0.0105f
-        private const val FOREARM_M = 0.07f
+        private const val PALM_HALF_THICK = 0.0118f
+        private const val FOREARM_M = 0.05f
         private const val FOREARM = -1
+        /** Bones a hair thinner than their knuckle spheres, so the two never fight for the same pixels. */
+        private const val TUBE_INSET = 0.96f
 
-        private const val SLICES = 10
+        private const val SLICES = 12
         private const val SPHERE_STACKS = 6
         private const val SPHERE_VERTS = (SPHERE_STACKS + 1) * SLICES
         private const val TUBE_VERTS = SLICES * 2
