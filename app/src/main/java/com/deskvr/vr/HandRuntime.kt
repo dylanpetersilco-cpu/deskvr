@@ -49,6 +49,12 @@ sealed class Target {
 
     /** Background of a panel: absorbs the touch but does nothing. */
     data class PanelBackground(val panel: Panel) : Target()
+
+    /** A little screen on the tabletop model (pinch and drag it to move the real screen). */
+    data class Miniature(val id: Int) : Target()
+
+    /** The floating third-person camera (pinch and drag it to move it). */
+    object CameraBody : Target()
 }
 
 data class Hit(val target: Target, val t: Float, val point: Vec3)
@@ -72,6 +78,9 @@ class HandRuntime(val hand: Hand, cfg: GestureConfig) {
     val grabHover = HoverResolver<GrabTarget>(cfg.hoverSnapDeg, cfg.hoverEnlargeDeg, cfg.hoverSwitchMs)
     val web = WebPoseTracker(cfg)
     val palmHold = HoldTimer(cfg.recenterHoldMs)
+    /** Open palm turned up (the tabletop gesture), held: see core.screens.PalmUp. */
+    val palmUpHold = HoldTimer(com.deskvr.core.screens.PalmUp.HOLD_MS, graceMs = 150L)
+    var palmUp = false
 
     var present = false
     var lastSeenMs = 0L
@@ -138,7 +147,7 @@ class HandRuntime(val hand: Hand, cfg: GestureConfig) {
         landmarks = null; shown = null; world = null; touchRay = null; palmRay = null; steadyRay = null; mask = null; frontMask = null
         hoverTarget = null; shape = null; aim.clear()
         predictor.reset(); depth.reset(); classifier.reset(); hover.reset(); grabHover.reset()
-        gesture = HandGesture.NONE; wasPinching = false; pinchLife.reset(); reach = 0f; palmOpen = false
+        gesture = HandGesture.NONE; wasPinching = false; pinchLife.reset(); reach = 0f; palmOpen = false; palmUp = false
     }
 
     private fun palmOf(w: Array<Vec3>): Vec3 =

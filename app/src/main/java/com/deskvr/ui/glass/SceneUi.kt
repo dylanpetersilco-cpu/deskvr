@@ -28,14 +28,15 @@ object WindowChrome {
         val gl = e.glowAnim.value
         if (glow && gl > 0.01f) {
             val r = e.rect
-            val mm = UiMetrics.metersPerDp(e.state.pose.distance, 1f)
+            val mm = UiMetrics.metersPerDp(e.chromeDistance, 1f)
             val w = r.halfWidth * 2f / mm; val h = r.halfHeight * 2f / mm
             val f = Frame(r.center, r.right, r.up, w, h, mm)
             b0(ctx).glow(f, 0f, 0f, w, h, GlassTokens.Radius.panel * 0.6f, 26f, TC.grabGlow, gl, z = -1f)
         }
         e.chromeAnim.set(if (e.chromeVisible(nowMs, focused) || moving || resizing) 1f else 0f)
         e.chromeAnim.step(ctx.dtMs, ctx.reduceMotion)
-        val a = e.chromeAnim.value * e.spawnProgress(nowMs)
+        // Screens fading out for cinema mode take their buttons with them.
+        val a = e.chromeAnim.value * e.spawnProgress(nowMs) * e.alpha
         val g = e.chrome()
         val m = g.metersPerDp
         val b = ctx.batch
@@ -106,11 +107,11 @@ object WindowChrome {
                 val icon = when (id) {
                     "back" -> "back"; "reload" -> "reload"; "rotate" -> "rotate"; "size" -> "size"; "curve" -> "curve"
                     "lock" -> if (e.state.aspectLocked) "lock" else "unlock"
-                    "orient" -> "orient"; "min" -> "minimize"; "max" -> "maximize"; "res" -> "pc"; "pin" -> "pin"
+                    "orient" -> "orient"; "min" -> "minimize"; "max" -> "maximize"; "res" -> "pc"; "pin" -> "pin"; "cinema" -> "film"
                     else -> "more"
                 }
                 val st = Controls.State(ctx.anim.hover(key + id, e.hoveredButton == id, nowMs), 0f, false, false)
-                val selected = (id == "curve" && e.state.curved) || (id == "pin" && e.state.pinned) || (id == "orient" && (e.state.tilt != 0f || e.state.turn != 0f))
+                val selected = (id == "cinema" && e.inCinema) || (id == "curve" && e.state.curved) || (id == "pin" && e.state.pinned) || (id == "orient" && (e.state.tilt != 0f || e.state.turn != 0f))
                 val style = if (selected) ControlStyle.SELECTED else ControlStyle.GHOST
                 Controls.button(ctx, pf, rr, st, style, icon = icon)
             }

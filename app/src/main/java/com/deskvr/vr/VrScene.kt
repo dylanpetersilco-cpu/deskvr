@@ -231,7 +231,29 @@ class VrScene(
     private val toasts = ToastStack()
     private val hud = HudCard()
     /** Front-most first (hit-testing order). */
-    private val panels: List<Panel> get() = listOf(dialog, keyboardPanel, quick, layoutsPanel, environmentsPanel, pcPicker, dexApps, dock)
+    private val tabletopPanel = com.deskvr.ui.glass.TabletopPanel()
+    private val cameraPanel = com.deskvr.ui.glass.CameraPanel()
+    private val panels: List<Panel> get() = listOf(dialog, keyboardPanel, quick, layoutsPanel, environmentsPanel, pcPicker, dexApps, tabletopPanel, cameraPanel, dock)
+
+    // Cinema mode, tabletop world and the third-person camera (17 Dec, DECISIONS 124-126).
+    private val cinema = com.deskvr.core.screens.CinemaMode()
+    private val tabletop = com.deskvr.core.screens.Tabletop()
+    /** Hand that summoned the tabletop with its palm, and when it was last seen. */
+    private var tabletopHand: Hand? = null
+    private var tabletopHandSeenMs = 0L
+    private val tpCam = com.deskvr.core.render.ThirdPersonCamera()
+    private val avatar = com.deskvr.core.render.AvatarMesh(com.deskvr.core.render.AvatarMesh.Style.HEAD_AND_SHOULDERS)
+    private var avatarBuiltNs = 0L
+    private val cameraModel = com.deskvr.core.render.CameraModelMesh()
+    private var solidRenderer: com.deskvr.gl.SolidMeshRenderer? = null
+    private val roomPano = com.deskvr.room.RoomPanorama()
+    /** Distance along the ray and offset while a hand drags the camera. */
+    private var cameraDrag: Pair<Float, Vec3>? = null
+    /** The running recording films from the floating camera (true) or your own eyes (false). */
+    private var recordThirdPerson = false
+    private val tpView = FloatArray(16)
+    private val tpRot = FloatArray(16)
+    private val tpInv = FloatArray(16)
     private var glass: GlassRenderer? = null
     private var ui: UiCtx? = null
     private var worldEnd = 0
@@ -314,6 +336,8 @@ class VrScene(
         shaders = Shaders()
         draw = Draw(shaders)
         handMeshRenderer = com.deskvr.gl.HandMeshRenderer()
+        solidRenderer = com.deskvr.gl.SolidMeshRenderer()
+        roomPano.onContextLost()
         passthrough.initGl()
         glass?.release()
         glass = GlassRenderer(context).also { ui = UiCtx(it.batch) }
@@ -414,6 +438,8 @@ class VrScene(
         screens.clear()
         glass?.release(); glass = null
         leftEye?.release(); rightEye?.release()
+        roomPano.release()
+        solidRenderer?.release(); solidRenderer = null
         passthrough.release()
     }
 
@@ -455,6 +481,9 @@ class VrScene(
         if (roomPins.update(arCamera, positionFusion, screens, { grabs.isHeld(it) }, dt, nowMs)) layoutDirty = true
         processHandFrame(nowMs)
         updateHandsForDisplay()
+        updateCinema(dt)
+        updateTabletop(nowMs)
+        updateThirdPersonCamera(dt)
         // Menu follows the hand holding the pose.
         val owner = menu.ownerHand?.let { hands[it] }
         if (menu.state == WebMenuController.State.FOLLOWING && owner != null) owner.palmCenter()?.let { menu.follow(it, headYaw, dt, headPos) }
@@ -473,7 +502,8 @@ class VrScene(
             val angle = acos(fwd.dot(s.direction).coerceIn(-1f, 1f))
             val half = atan(s.state.size.widthM / 2f / s.state.pose.distance)
             // A minimized screen counts as out of view, so its PC stream slows and then pauses.
-            val inView = !s.state.minimized && angle < fovHalf + half + 0.1f
+            // Screens faded out by cinema mode count as out of view too: their streams slow and pause.
+            val inView = !s.state.minimized && s.alpha > 0.05f && (s.inCinema || angle < fovHalf + half + 0.1f)
             s.inView = inView
             s.content.updateGl(nowMs, inView)
             s.refreshChrome()
@@ -560,9 +590,20 @@ class VrScene(
                     WebPoseEvent.RELEASED -> if (menu.ownerHand == h.hand) menu.lock(nowMs)
                     WebPoseEvent.NONE -> Unit
                 }
+                // Open palm turned UP (tabletop), told apart from the palm held up toward you (recenter) by how
+                // the hand leans away from the camera (core PalmUp).
+                val free = grabs.held(h.hand) == null && !h.touch.active
+                h.palmUp = free && (h.gesture == HandGesture.PALM || h.gesture == HandGesture.OPEN) && shape.palmFacesCamera &&
+                    com.deskvr.core.screens.PalmUp.isPalmUp(lm.px(LM.MIDDLE_MCP) - lm.px(LM.WRIST), lm.py(LM.MIDDLE_MCP) - lm.py(LM.WRIST),
+                        (lm.xyz[LM.MIDDLE_MCP * 3 + 2] - lm.xyz[LM.WRIST * 3 + 2]) * lm.imageWidth, lm.ny(LM.WRIST))
+                val upProgress = h.palmUpHold.update(h.palmUp, nowMs)
+                if (h.palmUpHold.consumeFired(upProgress) && !tabletop.open) {
+                    Log.i(TAG, "Palm up hold: tabletop (${h.hand.name})")
+                    openTabletop(h, nowMs)
+                }
                 // Open palm toward the camera, held -> recenter.
                 val palmOpen = (h.gesture == HandGesture.PALM || (h.gesture == HandGesture.OPEN && shape.palmFacesCamera)) &&
-                    grabs.held(h.hand) == null && !h.touch.active
+                    free && !h.palmUp && !(tabletop.open && tabletopHand == h.hand)
                 h.palmOpen = palmOpen
                 h.palmProgress = h.palmHold.update(palmOpen, nowMs)
                 if (h.palmHold.consumeFired(h.palmProgress)) { Log.i(TAG, "Palm hold: recenter (${h.hand.name})"); recenter(nowMs) }
@@ -652,6 +693,8 @@ class VrScene(
                 if (buildHandMesh(h, shown, geom, cal)) meshReady += h.hand
                 continue
             }
+            // The third-person camera films your hands as the animated hand whatever look you see them in.
+            if (tpCam.placed && buildHandMesh(h, shown, geom, cal)) meshReady += h.hand
             h.mask = when {
                 debugMask || look == HandLook.REAL || look == HandLook.BOTH ->
                     HandMaskBuilder.build(shown, aspect, settings.handMaskSize, settings.handMaskSoftness)
@@ -732,6 +775,12 @@ class VrScene(
         head.requestRecenter()
         positionFusion.recenter()
         feedback.recentered()
+        if (cinema.active) {
+            // In the cinema, recenter brings the big screen in front of you; your layout stays as it was.
+            cinemaRecenterAtMs = nowMs + 150L
+            showMessage("Recentered: the cinema screen is in front of you", nowMs)
+            return
+        }
         // Like a headset's recenter: your screens come back in a tidy row in front of you, upright, at their
         // standard size. Done a few frames later, once the view has turned to where you look now.
         tidyAtMs = nowMs + 150L
@@ -748,7 +797,10 @@ class VrScene(
         for (e in screens) kept[e.id]?.let { e.state = e.state.copy(pose = it) }
     }
 
+    private var cinemaRecenterAtMs = 0L
+
     private fun tidyIfDue(nowMs: Long) {
+        if (cinemaRecenterAtMs != 0L && nowMs >= cinemaRecenterAtMs) { cinemaRecenterAtMs = 0L; cinema.recenter(headYaw, headPos) }
         if (tidyAtMs == 0L || nowMs < tidyAtMs) return
         tidyAtMs = 0L
         keepPinned { tidyNow() }
@@ -791,11 +843,26 @@ class VrScene(
             consider(Hit(target, r.t - 0.005f, r.point))
         }
         for (s in screens) {
-            if (s.state.minimized) continue
+            // Screens faded away for cinema mode can't be touched.
+            if (s.state.minimized || s.alpha < 0.5f) continue
             val (part, t) = s.hitTest(ray, nowMs, s.id == focusedId) ?: continue
             consider(Hit(Target.ScreenPart(s, part), t, ray.at(t)))
         }
+        // The tabletop model is in front of everything it overlaps (it floats close to you).
+        tabletop.hit(ray, screens.map { it.state })?.let { (id, t) -> consider(Hit(Target.Miniature(id), t - 0.02f, ray.at(t))) }
+        if (tpCam.placed) cameraHitT(ray)?.let { t -> consider(Hit(Target.CameraBody, t - 0.01f, ray.at(t))) }
         return best
+    }
+
+    /** Distance along [ray] to the floating camera's grab sphere, or null. */
+    private fun cameraHitT(ray: Ray): Float? {
+        val oc = ray.origin - tpCam.position
+        val b = oc.dot(ray.direction)
+        val c = oc.dot(oc) - com.deskvr.core.render.CameraModelMesh.GRAB_RADIUS_M * com.deskvr.core.render.CameraModelMesh.GRAB_RADIUS_M
+        val disc = b * b - c
+        if (disc < 0f) return null
+        val t = -b - kotlin.math.sqrt(disc)
+        return if (t > 0f) t else null
     }
 
     /** A ray turned by a small angle (degrees) from [ray], for the forgiving hover probes. */
@@ -810,6 +877,8 @@ class VrScene(
 
     /** Window part under the open palm, or null (panels in front block it). */
     private fun grabTargetAt(ray: Ray, nowMs: Long): GrabTarget? {
+        // Cinema mode keeps the big screen where it is; with the tabletop open a fist closes the model instead.
+        if (cinema.visible || tabletop.open) return null
         val hit = findHit(null, ray, nowMs) ?: return null
         val sp = hit.target as? Target.ScreenPart ?: return null
         val part = when (val p = sp.part) {
@@ -935,6 +1004,11 @@ class VrScene(
         }
         if (hoverId != hoverIds[h.hand]) { hoverIds[h.hand] = hoverId; if (hoverId != null && touching == null) feedback.hover() }
 
+        if (touching != null) when (touching.target) {
+            is Target.Miniature -> { dragMiniature(ray); return }
+            Target.CameraBody -> { cameraDrag?.let { (d, off) -> tpCam.moveTo(ray.at(d) + off, headPos) }; return }
+            else -> Unit
+        }
         if (touching != null && h.touch.active) {
             val uv = touchUv(touching.target, ray) ?: return
             touching.u = uv.first; touching.v = uv.second
@@ -1035,6 +1109,23 @@ class VrScene(
             val hit = when (val pt = tp.part) { is ChromeHit.Handle -> pt.hit; is ChromeHit.Corner -> pt.hit; else -> null }
             if (hit != null) t = Target.ScreenPart(tp.entity, ChromeHit.Content(hit))
         }
+        val picked = t
+        if (picked is Target.Miniature) {
+            val mid = picked.id
+            val states = screens.map { it.state }
+            val hitT = tabletop.hit(aimRay, states)?.takeIf { it.first == mid }?.second ?: tabletop.hit(ray, states)?.second
+            if (hitT != null) {
+                tabletop.beginDrag(mid, aimRay, hitT, states)
+                screens.firstOrNull { it.id == mid }?.let { focus(it) }
+                feedback.grab()
+                Log.i(TAG, "Tabletop: drag screen $mid")
+            }
+        } else if (picked == Target.CameraBody) {
+            val hitT = cameraHitT(aimRay) ?: cameraHitT(ray) ?: tpCam.position.distanceTo(aimRay.origin)
+            cameraDrag = hitT to (tpCam.position - aimRay.at(hitT))
+            feedback.grab()
+            Log.i(TAG, "Camera: drag")
+        }
         val point = touchPoint(t, aimRay, nowMs) ?: aimRay.at(1f)
         Log.i(TAG, "Pinch: ${t.javaClass.simpleName} at %.3f,%.3f (aim from %d ms before)".format(u, v, pre?.let { nowMs - it.timeMs } ?: 0L))
         val touching = Touching(t, u.coerceIn(0f, 1f), v.coerceIn(0f, 1f), point)
@@ -1054,6 +1145,18 @@ class VrScene(
     private fun endTouch(h: HandRuntime, nowMs: Long, cancelled: Boolean) {
         val touching = h.touching ?: return
         h.touching = null
+        when (touching.target) {
+            is Target.Miniature -> tabletop.endDrag()?.let { id ->
+                feedback.release()
+                screens.firstOrNull { it.id == id }?.let { e ->
+                    applyResolutionAfterResize(e)
+                    if (e.state.pinned) roomPins.moved(arCamera, positionFusion, e)
+                }
+                layoutDirty = true
+            }
+            Target.CameraBody -> { cameraDrag = null; feedback.release(); Log.i(TAG, "Camera placed at ${tpCam.position}") }
+            else -> Unit
+        }
         val ray = h.touchRay
         val wasDragging = h.touch.state == PinchTouch.State.DRAGGING
         // UI controls fire like real buttons: on release, unless the finger was dragged off.
@@ -1110,14 +1213,17 @@ class VrScene(
                             else -> Unit
                         }
                     }
-                    is ChromeHit.TopButton -> if (released && uiFires) { feedback.click(); onScreenButton(e, part.id, nowMs) }
+                    // Cinema (and the title bar) act as the pinch closes, like the dock buttons (DECISIONS 122).
+                    is ChromeHit.TopButton -> if (part.id == "cinema" || part.id == "title") {
+                        if (ev is TouchEvent.Down) { feedback.click(); onScreenButton(e, part.id, nowMs) }
+                    } else if (released && uiFires) { feedback.click(); onScreenButton(e, part.id, nowMs) }
                     is ChromeHit.Handle, is ChromeHit.Corner -> if (ev is TouchEvent.Down && nowMs - lastGrabHintMs > 6000) {
                         lastGrabHintMs = nowMs
                         showMessage("Make a fist over the window to move it (or on a corner to resize).", nowMs, icon = "move")
                     }
                 }
             }
-            is Target.PanelBackground -> Unit
+            is Target.PanelBackground, is Target.Miniature, Target.CameraBody -> Unit
         }
     }
 
@@ -1612,6 +1718,8 @@ class VrScene(
         if (grabs.isHeld(e.id)) for (hand in Hand.entries) if (grabs.held(hand) == e.id) grabs.machine(hand).cancel()
         (e.content as? DexDisplayContent)?.close()
         roomPins.forget(e.id)
+        if (cinema.shownId == e.id) cinema.reset()
+        if (tabletop.draggingId == e.id) tabletop.endDrag()
         e.content.releaseGl(); e.releaseChrome()
         screens.remove(e)
         if (focusedId == e.id) focusedId = screens.lastOrNull()?.id
@@ -1621,6 +1729,7 @@ class VrScene(
     private fun onScreenButton(e: ScreenEntity, id: String, nowMs: Long) {
         focus(e)
         when (id) {
+            "cinema", "title" -> toggleCinema(e, nowMs)
             "back" -> e.content.goBack()
             "reload" -> e.content.reload()
             "address" -> {
@@ -1707,7 +1816,19 @@ class VrScene(
                 id == "keyboard" -> showKeyboard(!keyboardPanel.visible)
                 id == "passthrough" -> setPassthrough(!settings.passthroughEnabled, nowMs)
                 id == "recenter" -> recenter(nowMs)
-                id == "record" -> toggleRecording(nowMs)
+                id == "record" -> toggleRecording(nowMs, thirdPerson = false)
+                id == "cinema" -> {
+                    if (cinema.active) leaveCinema(nowMs)
+                    else (focused()?.takeIf { !it.state.minimized } ?: screens.filter { !it.state.minimized }.minByOrNull {
+                        kotlin.math.acos(headQ.forward().dot(it.direction).coerceIn(-1f, 1f))
+                    })?.let { toggleCinema(it, nowMs) } ?: showMessage("Open a screen first, then watch it in cinema mode", nowMs, icon = "alert")
+                }
+                id == "tabletop" -> if (tabletop.open) closeTabletop(commit = true, nowMs = nowMs) else openTabletop(null, nowMs)
+                id == "camera" -> when {
+                    recorder != null && recordThirdPerson -> stopRecording("stopped")
+                    tpCam.placed -> removeCamera(nowMs)
+                    else -> placeCamera(nowMs)
+                }
                 id == "roompins" -> toggleAllRoomPins(nowMs)
                 id == "environment" -> {
                     environmentsPanel.chosen = roomFade.environment.name
@@ -1719,27 +1840,35 @@ class VrScene(
             environmentsPanel -> {
                 if (id.startsWith("env.")) chooseEnvironment(com.deskvr.core.env.Environment.parse(id.removePrefix("env.")), nowMs)
             }
+            tabletopPanel -> when {
+                id == "tt.done" -> closeTabletop(commit = true, nowMs = nowMs)
+                id == "tt.cancel" -> undoTabletopMoves(nowMs)
+                id.startsWith("tt.load.") -> id.removePrefix("tt.load.").toIntOrNull()?.let { slot ->
+                    if (openWorkspace(slot, nowMs)) { tabletop.rebase(screens.map { it.state }); refreshWorkspaceSummaries() }
+                }
+                id.startsWith("tt.save.") -> id.removePrefix("tt.save.").toIntOrNull()?.let { saveWorkspace(it, nowMs) }
+            }
+            cameraPanel -> when (id) {
+                "cam.rec" -> toggleRecording(nowMs, thirdPerson = true)
+                "cam.framing" -> {
+                    tpCam.framing = com.deskvr.core.render.ThirdPersonCamera.Framing.entries.let { it[(tpCam.framing.ordinal + 1) % it.size] }
+                    showMessage("Camera: ${tpCam.framing.label}", nowMs, icon = "camera3p")
+                }
+                "cam.lens" -> {
+                    tpCam.lens = com.deskvr.core.render.ThirdPersonCamera.Lens.entries.let { it[(tpCam.lens.ordinal + 1) % it.size] }
+                    showMessage("Camera: ${tpCam.lens.label}", nowMs, icon = "lens")
+                }
+                "cam.reset" -> { tpCam.placeDefault(headPos, headYaw); showMessage("Camera behind your right shoulder", nowMs, icon = "camera3p") }
+                "cam.remove" -> removeCamera(nowMs)
+            }
             layoutsPanel -> when {
                 id.startsWith("ws.save.") -> {
                     val slot = id.removePrefix("ws.save.").toIntOrNull() ?: return
-                    host.saveWorkspace(slot, LayoutCodec.encode(screens.map { it.state.copy(source = sourceFor(it)) }))
-                    workspaceSummaries[slot] = Workspaces.summary(LayoutCodec.encode(screens.map { it.state }))
-                    layoutsPanel.summaries = workspaceSummaries.toList()
-                    showMessage("Saved as ${Workspaces.slotName(slot)}", nowMs, icon = "save")
+                    saveWorkspace(slot, nowMs)
                 }
                 id.startsWith("ws.load.") -> {
                     val slot = id.removePrefix("ws.load.").toIntOrNull() ?: return
-                    // PC screens only in PC mode, phone (DeX) screens only in DeX mode.
-                    val saved = LayoutCodec.decode(host.loadWorkspace(slot), nextId).filter { fitsMode(it) }
-                    if (saved.isEmpty()) showMessage("${Workspaces.slotName(slot)} is empty. Arrange your screens, then Save.", nowMs, icon = "alert")
-                    else {
-                        for (e in screens.toList()) closeScreen(e)
-                        maximizedFrom.clear()
-                        for (s in saved) addEntity(s.copy(id = nextId++), animate = true)
-                        focusedId = screens.firstOrNull { !it.state.minimized }?.id
-                        layoutDirty = true
-                        showMessage("Opened ${Workspaces.slotName(slot)}", nowMs, icon = "open")
-                    }
+                    openWorkspace(slot, nowMs)
                     layoutsPanel.visible = false
                 }
                 id == "showall" -> { showAllScreens(); layoutsPanel.visible = false }
@@ -1807,6 +1936,38 @@ class VrScene(
                 feedback.panelClosed()
             }
         }
+    }
+
+    private fun saveWorkspace(slot: Int, nowMs: Long) {
+        host.saveWorkspace(slot, LayoutCodec.encode(screens.map { it.state.copy(source = sourceFor(it)) }))
+        workspaceSummaries[slot] = Workspaces.summary(LayoutCodec.encode(screens.map { it.state }))
+        layoutsPanel.summaries = workspaceSummaries.toList()
+        tabletopPanel.summaries = workspaceSummaries.toList()
+        showMessage("Saved as ${Workspaces.slotName(slot)}", nowMs, icon = "save")
+    }
+
+    /** Opens a saved workspace in place of the open screens. Returns false if the slot is empty. */
+    private fun openWorkspace(slot: Int, nowMs: Long): Boolean {
+        // PC screens only in PC mode, phone (DeX) screens only in DeX mode.
+        val saved = LayoutCodec.decode(host.loadWorkspace(slot), nextId).filter { fitsMode(it) }
+        if (saved.isEmpty()) {
+            showMessage("${Workspaces.slotName(slot)} is empty. Arrange your screens, then Save.", nowMs, icon = "alert")
+            return false
+        }
+        if (cinema.visible) { cinema.reset() }
+        for (e in screens.toList()) closeScreen(e)
+        maximizedFrom.clear()
+        for (s in saved) addEntity(s.copy(id = nextId++), animate = true)
+        focusedId = screens.firstOrNull { !it.state.minimized }?.id
+        layoutDirty = true
+        showMessage("Opened ${Workspaces.slotName(slot)}", nowMs, icon = "open")
+        return true
+    }
+
+    private fun refreshWorkspaceSummaries() {
+        for (i in 0 until Workspaces.SLOTS) workspaceSummaries[i] = Workspaces.summary(host.loadWorkspace(i))
+        layoutsPanel.summaries = workspaceSummaries.toList()
+        tabletopPanel.summaries = workspaceSummaries.toList()
     }
 
     private fun confirmExit() {
@@ -1886,6 +2047,7 @@ class VrScene(
     }
 
     private fun applyLayout(id: String) = keepPinned {
+        if (cinema.active) leaveCinema(SystemClock.uptimeMillis())
         applyLayoutAll(id)
         if (screens.any { it.state.pinned }) showMessage("Pinned screens stay where you pinned them", SystemClock.uptimeMillis(), icon = "pin")
     }
@@ -2156,7 +2318,48 @@ class VrScene(
      */
     fun perfReport(): String = perf.report("DeskVR VR session, ended ${java.util.Date()}")
 
+    // CI only (debug builds, emulator launch check): drives cinema mode, the tabletop and the third-person
+    // camera through the dock's own code paths, so a crash in any of them fails the check.
+    private var ciFeaturesAtMs = 0L
+    private var ciFeatureStep = 0
+
+    fun ciExerciseNewFeatures() = post { ciFeaturesAtMs = SystemClock.uptimeMillis() + 12_000L; Log.i(TAG, "CI: feature run queued") }
+
+    private fun ciFeatures(nowMs: Long) {
+        if (ciFeaturesAtMs == 0L || nowMs < ciFeaturesAtMs) return
+        ciFeaturesAtMs = nowMs + 2500L
+        Log.i(TAG, "CI: feature step $ciFeatureStep")
+        when (ciFeatureStep++) {
+            0 -> { if (screens.isEmpty()) spawnScreen(ScreenKind.TEST_PATTERN, "") }
+            1 -> onPanelButton(dock, "cinema", nowMs)
+            2 -> onPanelButton(dock, "cinema", nowMs)
+            3 -> onPanelButton(dock, "tabletop", nowMs)
+            4 -> {
+                val e = screens.firstOrNull()
+                if (e != null && tabletop.open) {
+                    val m = tabletop.miniature(e.state).center
+                    val ray = Ray(headPos, (m - headPos).normalized())
+                    tabletop.hit(ray, screens.map { it.state })?.let { (id, t) ->
+                        tabletop.beginDrag(id, ray, t, screens.map { it.state })
+                        dragMiniature(Ray(headPos, (m + Vec3(-0.03f, 0f, 0f) - headPos).normalized()))
+                        tabletop.endDrag()
+                        Log.i(TAG, "CI: tabletop drag moved screen $id to yaw %.2f".format(screens.first { it.id == id }.state.pose.yaw))
+                    }
+                }
+            }
+            5 -> onPanelButton(tabletopPanel, "tt.cancel", nowMs)
+            6 -> onPanelButton(tabletopPanel, "tt.done", nowMs)
+            7 -> onPanelButton(dock, "camera", nowMs)
+            8 -> onPanelButton(cameraPanel, "cam.rec", nowMs)
+            9, 10 -> Unit
+            11 -> onPanelButton(cameraPanel, "cam.rec", nowMs)
+            12 -> onPanelButton(dock, "camera", nowMs)
+            else -> { ciFeaturesAtMs = 0L; Log.i(TAG, "CI: feature run done") }
+        }
+    }
+
     private fun housekeeping(nowMs: Long) {
+        ciFeatures(nowMs)
         if (nowMs - lastPerfMs >= 1000) { lastPerfMs = nowMs; samplePerf(nowMs) }
         if (layoutDirty && nowMs - lastLayoutSaveMs > 3000) saveLayoutNow()
         if (nowMs - lastThermalCheckMs > 1000) {
@@ -2220,7 +2423,12 @@ class VrScene(
         }
         dock.running = screens.map { it.state.kind.name }.toSet()
         dock.passthroughOn = settings.passthroughEnabled
-        dock.recording = recorder?.isStopping == false
+        dock.recording = recorder?.isStopping == false && !recordThirdPerson
+        dock.cinemaOn = cinema.active
+        dock.tabletopOpen = tabletop.open
+        dock.cameraPlaced = tpCam.placed
+        dock.cameraRecording = recorder?.isStopping == false && recordThirdPerson
+        placeObjectPanels(nowMs)
         dock.roomPinsOn = screens.any { it.state.pinned }
         dock.keyboardOpen = keyboardPanel.visible; dock.layoutsOpen = layoutsPanel.visible; dock.environmentsOpen = environmentsPanel.visible; dock.quickSettingsOpen = quick.visible
         quick.passthroughOn = settings.passthroughEnabled; quick.lowPower = settings.lowPowerMode; quick.refreshHz = eff.refreshHz
@@ -2233,6 +2441,7 @@ class VrScene(
         for (e in screens) {
             if (e.state.minimized) continue
             e.content.setPanelAspect(e.state.size.aspect)
+            if (e.alpha < 0.02f) continue
             val held = Hand.entries.filter { grabs.held(it) == e.id }.map { grabs.machine(it).mode }
             val moving = GrabMode.MOVE in held
             val resizing = GrabMode.RESIZE in held || GrabMode.SCALE in held
@@ -2326,6 +2535,42 @@ class VrScene(
         draw.distortionPass(re.texture, ru, s.k1, s.k2, hOverW, fill)
     }
 
+    /** Every screen, into the bound target with [draw]'s current view-projection. */
+    private fun drawScreens(nowMs: Long) {
+        // Screens: rounded corners, unfocused ones dimmed, new ones scale up from 0.92 and fade in.
+        val dimK = GlassTokens.Motion.focusDim
+        for (e in screens) {
+            if (e.state.minimized || e.alpha < 0.01f) continue
+            // Cinema mode fades the other screens out.
+            val p = CubicBezier.STANDARD.ease(e.spawnProgress(nowMs)) * e.alpha
+            e.focusAnim.set(if (e.id == focusedId || screens.size == 1) 1f else 0f)
+            if (!recordingPass) e.focusAnim.step(16f, settings.reduceMotion)
+            val r = e.rect
+            val scale = if (settings.reduceMotion) 1f else GlassTokens.Motion.panelOpenFromScale + (1f - GlassTokens.Motion.panelOpenFromScale) * p
+            val rect = r.copy(halfWidth = r.halfWidth * scale, halfHeight = r.halfHeight * scale)
+            val m = com.deskvr.core.ui.UiMetrics.metersPerDp(e.chromeDistance, settings.uiScale)
+            val corner = (GlassTokens.Radius.panel * 0.6f * m / (rect.halfHeight * 2f)).coerceIn(0f, 0.2f)
+            val k = dimK + (1f - dimK) * e.focusAnim.value
+            tint[0] = k; tint[1] = k; tint[2] = k; tint[3] = 1f
+            val tex = e.content.texture
+            val ca = e.content.contentAspect
+            if (tex != 0 && ca != null && kotlin.math.abs(ca - rect.halfWidth / rect.halfHeight) > 0.01f) {
+                // Freeform-resized PC screen: keep the picture's shape, bars fill the rest (never stretched).
+                val (sx, sy) = ContentFit.scale(rect.halfWidth / rect.halfHeight, ca)
+                // The bars are drawn without writing depth. On a curved screen the narrower picture's segments
+                // lie a hair in front of or behind the bars' segments, so with depth written the picture lost
+                // the depth test in patches that changed every frame and eye: the "flashing" Dylan saw
+                // (screen recording 10 Dec: parts of the screen near-black, hard edges, ~27 times a second).
+                GLES30.glDepthMask(false)
+                draw.solidRect(rect, LETTERBOX_COLOR)
+                GLES30.glDepthMask(true)
+                draw.texturedRect(rect.copy(halfWidth = rect.halfWidth * sx, halfHeight = rect.halfHeight * sy), tex, alpha = p,
+                    vFlip = e.content.topRowFirst, tint = tint)
+            } else if (tex != 0) draw.texturedRect(rect, tex, alpha = p, vFlip = e.content.topRowFirst, cornerRadius = corner, tint = tint)
+            else draw.solidRect(rect, LOADING_COLOR)
+        }
+    }
+
     private fun renderEye(nowMs: Long) {
         val g = glass
         GLES30.glClearColor(0.02f, 0.025f, 0.035f, 1f)
@@ -2348,37 +2593,14 @@ class VrScene(
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
         GLES30.glDepthFunc(GLES30.GL_LEQUAL)
 
-        // Screens: rounded corners, unfocused ones dimmed, new ones scale up from 0.92 and fade in.
-        val dimK = GlassTokens.Motion.focusDim
-        for (e in screens) {
-            if (e.state.minimized) continue
-            val p = CubicBezier.STANDARD.ease(e.spawnProgress(nowMs))
-            e.focusAnim.set(if (e.id == focusedId || screens.size == 1) 1f else 0f)
-            if (!recordingPass) e.focusAnim.step(16f, settings.reduceMotion)
-            val r = e.rect
-            val scale = if (settings.reduceMotion) 1f else GlassTokens.Motion.panelOpenFromScale + (1f - GlassTokens.Motion.panelOpenFromScale) * p
-            val rect = r.copy(halfWidth = r.halfWidth * scale, halfHeight = r.halfHeight * scale)
-            val m = com.deskvr.core.ui.UiMetrics.metersPerDp(e.state.pose.distance, settings.uiScale)
-            val corner = (GlassTokens.Radius.panel * 0.6f * m / (rect.halfHeight * 2f)).coerceIn(0f, 0.2f)
-            val k = dimK + (1f - dimK) * e.focusAnim.value
-            tint[0] = k; tint[1] = k; tint[2] = k; tint[3] = 1f
-            val tex = e.content.texture
-            val ca = e.content.contentAspect
-            if (tex != 0 && ca != null && kotlin.math.abs(ca - rect.halfWidth / rect.halfHeight) > 0.01f) {
-                // Freeform-resized PC screen: keep the picture's shape, bars fill the rest (never stretched).
-                val (sx, sy) = ContentFit.scale(rect.halfWidth / rect.halfHeight, ca)
-                // The bars are drawn without writing depth. On a curved screen the narrower picture's segments
-                // lie a hair in front of or behind the bars' segments, so with depth written the picture lost
-                // the depth test in patches that changed every frame and eye: the "flashing" Dylan saw
-                // (screen recording 10 Dec: parts of the screen near-black, hard edges, ~27 times a second).
-                GLES30.glDepthMask(false)
-                draw.solidRect(rect, LETTERBOX_COLOR)
-                GLES30.glDepthMask(true)
-                draw.texturedRect(rect.copy(halfWidth = rect.halfWidth * sx, halfHeight = rect.halfHeight * sy), tex, alpha = p,
-                    vFlip = e.content.topRowFirst, tint = tint)
-            } else if (tex != 0) draw.texturedRect(rect, tex, alpha = p, vFlip = e.content.topRowFirst, cornerRadius = corner, tint = tint)
-            else draw.solidRect(rect, LOADING_COLOR)
+        // Cinema mode: the room or place around you darkens (a dark veil over everything behind the screens).
+        if (cinema.dim > 0.003f) {
+            GLES30.glDisable(GLES30.GL_DEPTH_TEST)
+            CINEMA_VEIL[3] = cinema.dim
+            draw.solidRect(WorldRect(Vec3(0f, 0f, -10f), Vec3.RIGHT, Vec3.UP, 40f, 40f), CINEMA_VEIL, headLockedVP)
+            GLES30.glEnable(GLES30.GL_DEPTH_TEST)
         }
+        drawScreens(nowMs)
         // Hands are drawn AFTER the screens, so your hand is always in front of a screen (Dylan, 10 Dec: "my
         // hand should always be in front of the monitors"). The ghost hand is see-through, so the screen's
         // picture still shows through it; nothing cuts a hole in the screen.
@@ -2388,6 +2610,9 @@ class VrScene(
             g.drawBatch(draw.viewProj, rot, 0, worldEnd)
             GLES30.glDepthMask(true)
         }
+        // The floating camera sits in the room (a screen can hide it); the tabletop model floats in front.
+        if (tpCam.placed && !recordingPass) drawCameraObject(nowMs)
+        if (tabletop.open) drawTabletop(nowMs)
         // Your hand over the screens AND the menu and panels (10 Dec recording: the app menu was drawn over
         // his hand). No depth test, so nothing can hide it. Hands in front is a hard rule (Dylan: without it
         // he can't see where he is clicking).
@@ -2419,11 +2644,286 @@ class VrScene(
         }
     }
 
+    // ------------------------------------------------------------------ cinema mode (DECISIONS 124)
+
+    /** Screen [e] into the big cinema screen, or back out if it already is. */
+    private fun toggleCinema(e: ScreenEntity, nowMs: Long) {
+        if (cinema.active) { leaveCinema(nowMs); return }
+        if (tabletop.open) closeTabletop(commit = true, nowMs = nowMs)
+        cinema.enter(e.id, screens.map { it.state }, headYaw, headPos)
+        focus(e)
+        feedback.panelOpened()
+        Log.i(TAG, "Cinema: screen ${e.id} (${e.state.kind}) ${"%.0f".format(com.deskvr.core.screens.CinemaMode.widthDeg())} degrees wide")
+        showMessage("Cinema mode. Pinch the screen's title bar or the dock's film button to come back.", nowMs, icon = "film")
+    }
+
+    private fun leaveCinema(nowMs: Long) {
+        val back = cinema.exit(screens.map { it.state })
+        for (st in back) screens.firstOrNull { it.id == st.id }?.let { it.state = st }
+        if (back.isNotEmpty()) layoutDirty = true
+        feedback.panelClosed()
+        Log.i(TAG, "Cinema: left (${back.size} screen(s) put back)")
+        showMessage("Screens back where they were", nowMs, icon = "film")
+    }
+
+    /** Per frame: sweep animation, and where each screen is drawn and how visible it is. */
+    private fun updateCinema(dt: Float) {
+        if (cinema.active && screens.none { it.id == cinema.screenId }) cinema.reset()
+        cinema.step(dt * 1000f, settings.reduceMotion)
+        for (e in screens) {
+            if (!cinema.visible) {
+                e.cinemaRect = null; e.cinemaChromeDistance = null; e.alpha = 1f; e.inCinema = false
+                continue
+            }
+            val aspect = e.content.contentAspect ?: e.state.size.aspect
+            e.cinemaRect = cinema.rectFor(e.id, e.state.rect, aspect)
+            e.cinemaChromeDistance = if (e.cinemaRect != null) cinema.chromeDistance(e.id, e.state.pose.distance) else null
+            e.alpha = cinema.alphaOf(e.id)
+            e.inCinema = cinema.screenId == e.id
+        }
+    }
+
+    // ------------------------------------------------------------------ tabletop world (DECISIONS 125)
+
+    /** Opens the model: over the palm of [h] (palm-up gesture), or floating in front of you (dock). */
+    private fun openTabletop(h: HandRuntime?, nowMs: Long) {
+        if (cinema.active) leaveCinema(nowMs)
+        val states = screens.map { it.state }
+        if (states.none { !it.minimized }) { showMessage("Open a screen first, then move it on the tabletop", nowMs, icon = "alert"); return }
+        val palm = h?.palmCenter()
+        val at = if (palm != null) palm + Vec3.UP * com.deskvr.core.screens.Tabletop.ABOVE_PALM_M
+            else headPos + Quat.fromYaw(headYaw).rotate(Vec3(0f, -0.22f, -0.48f))
+        tabletop.show(at, headPos, states, fromHand = palm != null)
+        tabletopHand = if (palm != null) h?.hand else null
+        tabletopHandSeenMs = nowMs
+        refreshWorkspaceSummaries()
+        tabletopPanel.hint = if (palm != null) "Pinch a little screen with your other hand and drag it. Close this hand to keep it."
+            else "Pinch a little screen and drag it. Press Done to keep it."
+        tabletopPanel.visible = true
+        menu.close()
+        feedback.panelOpened()
+        Log.i(TAG, "Tabletop: open (${if (palm != null) "palm ${h?.hand?.name}" else "dock"}), scale 1:${"%.0f".format(1f / tabletop.scale)}")
+    }
+
+    private fun closeTabletop(commit: Boolean, nowMs: Long) {
+        if (!tabletop.open) return
+        if (!commit) undoTabletopMoves(nowMs)
+        for (h in hands.values) if (h.touching?.target is Target.Miniature) { h.touch.cancel(); h.touching = null }
+        tabletop.close()
+        tabletopHand = null
+        tabletopPanel.visible = false
+        layoutDirty = true
+        feedback.panelClosed()
+        Log.i(TAG, "Tabletop: closed (${if (commit) "kept" else "undone"})")
+        if (commit) showMessage("Layout kept", nowMs, icon = "check")
+    }
+
+    /** Puts every screen back where it was when the model opened (or since the last layout opened there). */
+    private fun undoTabletopMoves(nowMs: Long) {
+        val before = tabletop.before.associateBy { it.id }
+        for (e in screens) before[e.id]?.let { b ->
+            val sizeChanged = e.state.size != b.size
+            e.state = e.state.copy(pose = b.pose, size = b.size, curved = b.curved, minimized = b.minimized)
+            if (sizeChanged) applyResolutionAfterResize(e)
+        }
+        layoutDirty = true
+        showMessage("Moves undone", nowMs, icon = "back")
+    }
+
+    private fun dragMiniature(ray: Ray) {
+        val (id, pose) = tabletop.dragTo(ray) ?: return
+        screens.firstOrNull { it.id == id }?.let { it.state = it.state.copy(pose = pose); layoutDirty = true }
+    }
+
+    /** Per frame: the model follows the summoning palm; closing that hand keeps the layout. */
+    private fun updateTabletop(nowMs: Long) {
+        if (!tabletop.open) return
+        val h = tabletopHand?.let { hands[it] } ?: return
+        if (h.present) {
+            tabletopHandSeenMs = nowMs
+            if (h.gesture == HandGesture.FIST && tabletop.draggingId == null) {
+                Log.i(TAG, "Tabletop: hand closed")
+                closeTabletop(commit = true, nowMs = nowMs)
+                return
+            }
+            if (h.gesture == HandGesture.PALM || h.gesture == HandGesture.OPEN)
+                h.palmCenter()?.let { tabletop.follow(it + Vec3.UP * com.deskvr.core.screens.Tabletop.ABOVE_PALM_M, 0.25f) }
+        } else if (nowMs - tabletopHandSeenMs > 1200L) {
+            // The hand dropped out of view: leave the model floating (Done or a dock press closes it).
+            tabletop.detach(); tabletopHand = null
+            tabletopPanel.hint = "Pinch a little screen and drag it. Press Done to keep it."
+        }
+    }
+
+    /** The tabletop's buttons under the model, and the camera's under the camera, facing you. */
+    private fun placeObjectPanels(nowMs: Long) {
+        if (tabletop.open) {
+            val below = tabletop.center + Vec3(0f, -0.13f, 0f)
+            // Panels are placed around the starting point, like the dock.
+            val p = ScreenPose.fromPoint(below)
+            tabletopPanel.placeAt(p.yaw, p.pitch, p.distance)
+        }
+        if (tpCam.placed) {
+            val below = tpCam.position + Vec3(0f, -0.15f, 0f)
+            val p = ScreenPose.fromPoint(below)
+            cameraPanel.placeAt(p.yaw, p.pitch, p.distance.coerceAtLeast(0.45f))
+            val rec = recorder
+            cameraPanel.recording = rec != null && recordThirdPerson && !rec.isStopping
+            cameraPanel.recordingText = if (cameraPanel.recording && rec != null) RecordingSpec.elapsedText(nowMs - rec.startedAtMs) else ""
+            cameraPanel.framingLabel = tpCam.framing.label
+            cameraPanel.lensLabel = tpCam.lens.label
+        }
+    }
+
+    /** The model: a soft table disc, you as a small dot, and every screen as a live miniature where it really is. */
+    private fun drawTabletop(nowMs: Long) {
+        GLES30.glDisable(GLES30.GL_DEPTH_TEST)
+        val c = tabletop.center
+        val floor = tabletop.toModel(headPos + Vec3(0f, -0.6f, 0f))
+        val radius = (com.deskvr.core.screens.Tabletop.MAX_MODEL_RADIUS_M * 1.15f)
+        val flatUp = Vec3(0f, 0f, -1f)
+        draw.disc(floor, Vec3.RIGHT, flatUp, radius, TABLE_COLOR)
+        draw.ring(floor, Vec3.RIGHT, flatUp, radius, 0.003f, 1f, TABLE_RING)
+        // You: a small bright dot with a short line toward where you face.
+        val eye = headPos
+        val toEye = (eye - c).normalized()
+        val right = Vec3.UP.cross(toEye).normalized().let { if (it == Vec3.ZERO) Vec3.RIGHT else it }
+        draw.disc(c, right, toEye.cross(right), 0.009f, YOU_COLOR)
+        draw.lines(listOf(c, c + headQ.forward().let { Vec3(it.x, 0f, it.z).normalized() } * 0.03f), YOU_COLOR, 4f)
+        val hovered = hands.values.mapNotNull { (it.hoverTarget as? Target.Miniature)?.id }.toSet()
+        for (e in screens) {
+            if (e.state.minimized) continue
+            val r = tabletop.miniature(e.state)
+            val lit = e.id == tabletop.draggingId || e.id in hovered
+            val pad = if (lit) 0.004f else 0.002f
+            draw.solidRect(r.copy(halfWidth = r.halfWidth + pad, halfHeight = r.halfHeight + pad), if (lit) MINI_HOVER else MINI_FRAME)
+            val tex = e.content.texture
+            if (tex != 0) draw.texturedRect(r, tex, alpha = 0.97f, vFlip = e.content.topRowFirst)
+            else draw.solidRect(r, LOADING_COLOR)
+        }
+        GLES30.glEnable(GLES30.GL_DEPTH_TEST)
+    }
+
+    // ------------------------------------------------------------------ third-person camera (DECISIONS 126)
+
+    private fun placeCamera(nowMs: Long) {
+        tpCam.placeDefault(headPos, headYaw)
+        cameraPanel.visible = true
+        feedback.panelOpened()
+        Log.i(TAG, "Camera: placed at ${tpCam.position}")
+        showMessage("Camera placed behind your right shoulder. Pinch it to move it; Record is under it.", nowMs, icon = "camera3p")
+    }
+
+    private fun removeCamera(nowMs: Long) {
+        if (recorder != null && recordThirdPerson) stopRecording("camera removed")
+        for (h in hands.values) if (h.touching?.target == Target.CameraBody) { h.touch.cancel(); h.touching = null }
+        cameraDrag = null
+        tpCam.remove()
+        cameraPanel.visible = false
+        roomPano.release()
+        feedback.panelClosed()
+        Log.i(TAG, "Camera: removed")
+        showMessage("Camera removed", nowMs, icon = "close")
+    }
+
+    /** Per frame: aim the camera, and paint what you see of your room into its backdrop. */
+    private fun updateThirdPersonCamera(dt: Float) {
+        if (!tpCam.placed) return
+        val shown = screens.filter { !it.state.minimized && it.alpha > 0.5f }
+        val centre = if (shown.isEmpty()) null else shown.fold(Vec3.ZERO) { a, e -> a + e.rect.center } / shown.size.toFloat()
+        tpCam.update(tpCam.aimPoint(headPos, centre), dt)
+        // Your room for the camera's backdrop: only while the camera picture shows your room (not a place).
+        if (passthrough.hasFrame && !envShown()) {
+            val pr = FloatArray(4).also { computePassRect(it) }
+            roomPano.capture(draw, passthrough.oesTexture, passthrough.texMatrix,
+                WorldRect(Vec3(pr[0], pr[1], -20f), Vec3.RIGHT, Vec3.UP, pr[2] / 2f, pr[3] / 2f), headQ)
+        }
+    }
+
+    /** The camera you see in the room: a small dark camera pointing at you, its light red while it records. */
+    private fun drawCameraObject(nowMs: Long) {
+        val r = solidRenderer ?: return
+        cameraModel.build(tpCam.position, tpCam.forward)
+        r.draw(cameraModel.body, draw.viewProj, CAMERA_BODY, gloss = 0.4f)
+        val rec = recorder
+        val col = if (rec != null && recordThirdPerson && !rec.isStopping) {
+            val a = 0.75f + 0.25f * kotlin.math.sin((nowMs - rec.startedAtMs) / 300f)
+            floatArrayOf(RECORD_COLOR[0], RECORD_COLOR[1], RECORD_COLOR[2], a)
+        } else CAMERA_LIGHT_OFF
+        r.draw(cameraModel.light, draw.viewProj, col, gloss = 1f)
+        GLES30.glEnable(GLES30.GL_DEPTH_TEST)
+    }
+
+    /**
+     * The third-person picture, into the bound framebuffer: the place (or your room's backdrop), your screens
+     * and panels, you (head, goggles and shoulders) and your hands, seen from the floating camera.
+     */
+    private fun renderThirdPerson(nowMs: Long, aspect: Float) {
+        val g = glass
+        EyeGeometry.perspective(tpCam.verticalFovDeg(aspect), aspect, 0.05f, 100f, recProj)
+        tpCam.viewMatrix(tpView)
+        Matrix.multiplyMM(draw.viewProj, 0, recProj, 0, tpView, 0)
+        System.arraycopy(tpView, 0, tpRot, 0, 16); tpRot[12] = 0f; tpRot[13] = 0f; tpRot[14] = 0f
+        Matrix.invertM(tpInv, 0, draw.viewProj, 0)
+        GLES30.glClearColor(0.02f, 0.025f, 0.035f, 1f)
+        GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
+        GLES30.glEnable(GLES30.GL_BLEND)
+        GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
+        GLES30.glDisable(GLES30.GL_DEPTH_TEST)
+        if (envShown()) envRenderer?.draw(tpInv, draw.viewProj)
+        else {
+            g?.drawBackground(tpInv)
+            roomPano.draw(tpInv)
+        }
+        GLES30.glEnable(GLES30.GL_DEPTH_TEST)
+        GLES30.glDepthFunc(GLES30.GL_LEQUAL)
+        drawScreens(nowMs)
+        if (g != null) {
+            GLES30.glDepthMask(false)
+            g.drawBatch(draw.viewProj, tpRot, 0, worldEnd)
+            GLES30.glDepthMask(true)
+        }
+        if (tabletop.open) drawTabletop(nowMs)
+        // You: built from the head tracking (the phone can't film you), then your hands always in front.
+        val r = solidRenderer
+        if (r != null) {
+            val nowNs = System.nanoTime()
+            val dtSec = if (avatarBuiltNs == 0L) 1f / 30f else ((nowNs - avatarBuiltNs) / 1e9f).coerceIn(0.001f, 0.2f)
+            avatarBuiltNs = nowNs
+            avatar.build(headPos, headQ, dtSec)
+            if (avatar.built) {
+                r.draw(avatar.skin, draw.viewProj, AVATAR_SKIN, fadeY = avatar.fadeY)
+                r.draw(avatar.goggles, draw.viewProj, AVATAR_GOGGLES, gloss = 1f)
+            }
+        }
+        handMeshRenderer?.let { hr ->
+            val items = hands.values.mapNotNull { h ->
+                if (!h.present || h.hand !in meshReady) return@mapNotNull null
+                val pinch = if (h.gesture == HandGesture.PINCH) 1f
+                    else (1f - (((h.shape?.pinchRatio ?: 1f) - 0.15f) / 0.6f).coerceIn(0f, 1f)) * 0.6f
+                com.deskvr.gl.HandMeshRenderer.Item(handMeshes.getValue(h.hand), meshJoints.getValue(h.hand), pinch, grabs.held(h.hand) != null)
+            }
+            hr.draw(items, draw.viewProj, 1f)
+        }
+        GLES30.glEnable(GLES30.GL_DEPTH_TEST)
+    }
+
     // ------------------------------------------------------------------ recording (first-person video)
 
-    /** Dock "Record": starts a recording, or stops the one running. GL thread. */
-    private fun toggleRecording(nowMs: Long) {
-        if (recorder != null) { stopRecording("stopped"); return }
+    /**
+     * Dock "Record" (your own eye view) or the camera's Record (third person): starts a recording, or stops
+     * the one running. One recording at a time. GL thread.
+     */
+    private fun toggleRecording(nowMs: Long, thirdPerson: Boolean) {
+        val running = recorder
+        if (running != null) {
+            if (recordThirdPerson != thirdPerson && !running.isStopping) {
+                showMessage(if (recordThirdPerson) "The camera is recording. Stop it first." else "\"Record what you see\" is running. Stop it first.", nowMs, icon = "alert")
+                return
+            }
+            stopRecording("stopped"); return
+        }
+        if (thirdPerson && !tpCam.placed) tpCam.placeDefault(headPos, headYaw)
         releaseEncoderSurface()
         val withMic = ViewRecorder.micAllowed(context)
         val rec = try { ViewRecorder.create(context, withMic) } catch (e: Exception) {
@@ -2447,11 +2947,13 @@ class VrScene(
                 else showMessage("Recording not saved: $why", now, icon = "alert")
             }
         }
-        synchronized(recordLock) { recorder = rec; encoderSurface = surf }
+        synchronized(recordLock) { recorder = rec; encoderSurface = surf; recordThirdPerson = thirdPerson }
         recordPacer.reset()
         Log.i(TAG, "Recording ${rec.width}x${rec.height}, sound=${rec.hasAudio} -> ${rec.fileName}")
         feedback.click()
-        showMessage(if (rec.hasAudio) "Recording what you see, with the microphone" else "Recording what you see (no sound: microphone not allowed)", nowMs, icon = "record")
+        Log.i(TAG, "Recording view: ${if (thirdPerson) "third-person camera" else "your eyes"}")
+        val what = if (thirdPerson) "Recording from the camera" else "Recording what you see"
+        showMessage(if (rec.hasAudio) "$what, with the microphone" else "$what (no sound: microphone not allowed)", nowMs, icon = "record")
     }
 
     /** Ends a recording, from any thread (VrActivity calls it when VR pauses). The file finishes in the background. */
@@ -2478,6 +2980,16 @@ class VrScene(
         synchronized(recordLock) {
             val surf = encoderSurface ?: return
             if (rec.isStopping) return
+            if (recordThirdPerson) {
+                val ok = surf.frame(nowNs) {
+                    GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+                    GLES30.glViewport(0, 0, rec.width, rec.height)
+                    recordingPass = true
+                    try { renderThirdPerson(nowMs, rec.width.toFloat() / rec.height) } finally { recordingPass = false }
+                }
+                if (!ok) { Log.e(TAG, "Encoder surface stopped taking frames"); rec.stop() }
+                return
+            }
             val showPass = roomShown()
             computePassRect(recPassRect)
             val hfov = RecordingSpec.horizontalFovDeg(showPass, recPassRect[2], recPassRect[3], recPassRect[0], recPassRect[1], 20f)
@@ -2614,6 +3126,16 @@ class VrScene(
         private val FOCUS_COLOR = Draw.rgba(0x409CFFFFL)
         private val GAZE_COLOR = Draw.rgba(0xF2F6FFD9L)
         private val RECORD_COLOR = Draw.rgba(0xFF3B30FFL)
+        private val CINEMA_VEIL = floatArrayOf(0f, 0f, 0.01f, 0f)
+        private val MINI_FRAME = Draw.rgba(0x2A3140E6L)
+        private val MINI_HOVER = Draw.rgba(0x409CFFFFL)
+        private val TABLE_COLOR = Draw.rgba(0x9DB4FF2EL)
+        private val TABLE_RING = Draw.rgba(0xBFD0FF8CL)
+        private val YOU_COLOR = Draw.rgba(0xF2F6FFF2L)
+        private val CAMERA_BODY = floatArrayOf(0.22f, 0.24f, 0.28f, 0.96f)
+        private val CAMERA_LIGHT_OFF = floatArrayOf(0.35f, 0.12f, 0.12f, 0.9f)
+        private val AVATAR_SKIN = floatArrayOf(0.74f, 0.77f, 0.84f, 0.72f)
+        private val AVATAR_GOGGLES = floatArrayOf(0.10f, 0.11f, 0.14f, 0.97f)
         private val LOADING_COLOR = Draw.rgba(0x1C2230FFL)
         private val LETTERBOX_COLOR = Draw.rgba(0x050608FFL)
         private const val HAND_LOST_MS = 200L

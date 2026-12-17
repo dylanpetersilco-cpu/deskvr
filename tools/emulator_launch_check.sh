@@ -29,7 +29,12 @@ adb exec-out screencap -p > "$OUT/2-vr-view.png"
 adb shell dumpsys activity activities | grep -E "ResumedActivity|topResumedActivity" | tee "$OUT/resumed.txt"
 if running && ! crashed && grep -q "VrActivity" "$OUT/resumed.txt"; then echo "VR VIEW OK"; else echo "VR VIEW FAILED"; fail=1; fi
 
+# The VR view runs cinema mode, the tabletop and the third-person camera by itself (debug builds, CI extra).
+sleep 40
+adb exec-out screencap -p > "$OUT/3-after-features.png"
 adb logcat -d > "$OUT/logcat.txt"
+if running && ! crashed && grep -q "CI: feature run done" "$OUT/logcat.txt"; then echo "NEW FEATURES OK"; else echo "NEW FEATURES FAILED"; fail=1; fi
+grep -E "CI: |Cinema:|Tabletop:|Camera:|Recording" "$OUT/logcat.txt" | tail -40
 adb logcat -d -b crash > "$OUT/crash.txt"
 grep -E "DeskVR" "$OUT/logcat.txt" | tail -60
 cat "$OUT/crash.txt"

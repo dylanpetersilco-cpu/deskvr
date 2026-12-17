@@ -788,3 +788,56 @@ on a card: pale, slightly see-through.
 - Open-source check: a skinned hand model (e.g. the MIT WebXR input-profile hands) was considered, but fitting
   its bones to 21 camera points needs retargeting that bends fingers wrongly and can drift from the pinch point;
   the joint-driven mesh needs no outside code or assets. Cost: ~3,000 vertices for two hands, two small draws.
+
+## 124. Cinema mode (17 Dec)
+
+Dylan approved: "pinch a screen's title bar and it sweeps up into a single IMAX-sized screen in front of him, the
+other screens fade out and the surroundings darken ... pinching again returns every screen to exactly where it was."
+
+- Pinch the screen's title (now a target) or its new film button in the top pill; the dock also has a Cinema button
+  (the focused screen, else the one you look at most directly), as Dylan wants toggles on the dock.
+- core CinemaMode: a VIEW of the layout, not an edit. No ScreenState changes while it runs; a snapshot still puts
+  back anything that moved meanwhile. The big screen is 7.8 m wide at 6 m (about 66 degrees, Quest-style theatre
+  size), a touch above eye level, curved around you, at most 4.4 m tall for tall pictures. 650 ms ease in-out
+  sweep on an arc; the other screens shrink and fade (and their streams pause as out of view); a dark veil (82%)
+  dims the room or place. Hands stay drawn in front of everything.
+- On the big screen the top pill keeps only the title and the film button (plus Back/Reload/address on web pages);
+  touch, click and scroll work as on any screen. Fists can't move or resize it. Recenter moves the big screen in
+  front of you without touching the layout. Layout buttons leave cinema mode first.
+
+## 125. Tabletop world (17 Dec)
+
+- Gesture: an open flat palm turned UP, held 0.5 s. Told apart from the palm-toward-you recenter by the hand's
+  lean away from the camera (wrist -> middle knuckle at least 40 degrees out of the picture plane, from MediaPipe's
+  relative depth) and by being held low in the view (core PalmUp). While it reads as palm-up the recenter hold
+  doesn't run. Untuned on hardware; the dock's Tabletop button is the sure way in.
+- core Tabletop: a world-aligned 1:16 model (shrunk so the farthest screen fits a 22 cm radius) floating 16 cm
+  above the palm and following it; from the dock it floats in front of you at chest height. You are the bright dot
+  in the middle; each screen is a live miniature (its own picture) where it really is.
+- Pinch a miniature with the other hand and drag: the grab point stays at the same distance along the ray
+  (headset ray-drag), and the real screen moves live, kept within the usual distance and height limits. Closing
+  the summoning hand (fist) or Done keeps the layout; "Undo moves" puts every screen back. Fist grabs on screens
+  are off while the model is open, so the closing hand can't grab a window.
+- Under the model: Open 1-3 and Save as 1-3, the same workspaces as the Layouts popover, so whole layouts are
+  saved and switched here.
+
+## 126. Third-person camera (17 Dec)
+
+- The phone's camera looks outward and can't film Dylan, so the camera films a stand-in he picked on a card:
+  "Head, goggles and shoulders" (core AvatarMesh), same pale see-through material as the animated hands, built
+  from head tracking; shoulders turn lazily after the head; chest fades out. Hands are the animated hands
+  (always drawn last, in front), whatever hand look he uses himself.
+- Dock button places the camera behind your right shoulder, 1.3 m away, 30 cm up: the over-the-shoulder shot that
+  shows you and the fronts of your screens (a camera in front of you would film the screens' backs). Pinch the
+  camera and drag it anywhere; it always aims at you (smoothed 0.45 s), or between you and your screens
+  ("Me + my screens", default). Normal (62 degree) or wide (92 degree) lens.
+- Its panel: Record/Stop, framing, lens, "Behind my shoulder", Remove. Same recorder as "Record what you see"
+  (1080p30 MP4 with the microphone to Gallery, Movies/DeskVR); one recording at a time.
+- Backdrop: in a virtual place the place itself (it is drawn from any viewpoint). In your room, a 1024 cube map
+  painted from the live camera picture every 4th frame where you look (app RoomPanorama), so the room fills in as
+  you look around and stays live in front of you. Parts never looked at show the plain DeskVR backdrop.
+- Cost: nothing while the camera isn't placed. Placed: ~5 cube faces drawn every 4th frame plus the camera model;
+  recording adds one 1080p scene pass 30 times a second, as the first-person recording already did.
+
+Open-source check: none needed beyond the Lucide icons already used (ISC): film, hand-platter, video.
+Mixed-reality capture tools (e.g. LIV) need an external camera; not applicable to a single phone.

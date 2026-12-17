@@ -51,6 +51,13 @@ class Dock(private val status: SystemStatus) : GlassPanel(800f, 76f) {
     var recording = false
     /** DeX mode (phone only): "Apps" (the phone's apps and desktop) instead of "PC Screen". */
     var dexMode = false
+    /** Cinema mode is on (one huge screen). */
+    var cinemaOn = false
+    /** The tabletop model of your setup is open. */
+    var tabletopOpen = false
+    /** The floating third-person camera is in the room (true) and recording (cameraRecording). */
+    var cameraPlaced = false
+    var cameraRecording = false
 
     private fun slots(ctx: UiCtx): List<DockSlot> {
         val sw = statusWidth(ctx)
@@ -68,6 +75,9 @@ class Dock(private val status: SystemStatus) : GlassPanel(800f, 76f) {
             DockSlot.Button("roompins", if (roomPinsOn) "Screens pinned to room: on" else "Pin screens to room: off", if (roomPinsOn) "pin" else "pinOff", tool = true),
             DockSlot.Button("recenter", "Recenter", "recenter", tool = true),
             DockSlot.Button("record", if (recording) "Stop recording" else "Record what you see", if (recording) "stop" else "record", tool = true),
+            DockSlot.Button("cinema", if (cinemaOn) "Leave cinema mode" else "Cinema mode", "film", tool = true),
+            DockSlot.Button("tabletop", if (tabletopOpen) "Close tabletop" else "Tabletop: move screens on a model", "tabletop", tool = true),
+            DockSlot.Button("camera", if (cameraRecording) "Camera recording: stop" else if (cameraPlaced) "Camera: remove" else "Third-person camera", "camera3p", tool = true),
             DockSlot.Divider("d2"),
             DockSlot.Status("status", sw),
         )
@@ -97,7 +107,8 @@ class Dock(private val status: SystemStatus) : GlassPanel(800f, 76f) {
                     button(slot.id, r, slot.label)
                     val st = Controls.state(ctx, this, slot.id)
                     val selected = when (slot.id) {
-                        "passthrough" -> passthroughOn; "keyboard" -> keyboardOpen; "layouts" -> layoutsOpen; "record" -> recording; "environment" -> environmentsOpen; "roompins" -> roomPinsOn; else -> false
+                        "passthrough" -> passthroughOn; "keyboard" -> keyboardOpen; "layouts" -> layoutsOpen; "record" -> recording; "environment" -> environmentsOpen; "roompins" -> roomPinsOn
+                        "cinema" -> cinemaOn; "tabletop" -> tabletopOpen; "camera" -> cameraPlaced; else -> false
                     }
                     Controls.button(ctx, f, r, st, if (selected) ControlStyle.SELECTED else ControlStyle.GHOST, icon = slot.icon, iconSize = GlassTokens.Size.dockGlyph)
                     if (slot.id.removePrefix("app.") in running) ctx.batch.circle(f, r.cx, r.bottom + 5f, GlassTokens.Size.dockDot / 2f, C.textPrimary)
@@ -304,6 +315,80 @@ class EnvironmentsPanel : GlassPanel(1000f, 230f) {
         val hint = if (doubleTapOn) "Double-tap the side of your goggles to see your real room, and again to go back"
             else "Double-tap to see your room is off (Settings)"
         ctx.batch.text(f, hint, widthDp / 2f, heightDp - pad - hintH / 2f + 4f, TextStyle.CAPTION, ctx.textSecondary, Align.CENTER, maxW = widthDp - 2 * pad)
+    }
+}
+
+// =====================================================================================================
+// Tabletop (under the floating model of your setup)
+// =====================================================================================================
+
+/** Under the tabletop model: keep or undo the moves, and open or save whole layouts (the workspaces). */
+class TabletopPanel : GlassPanel(1040f, 150f) {
+    var summaries: List<String> = List(Workspaces.SLOTS) { "Empty" }
+    /** Shown above the buttons: what to do. */
+    var hint = "Pinch a little screen and drag it. Close your hand or press Done to keep it."
+
+    override fun content(ctx: UiCtx, f: Frame) {
+        glassBackground(ctx, f)
+        val pad = S.md
+        val hintH = 30f
+        val items = listOf(Triple("tt.done", "Done", "check"), Triple("tt.cancel", "Undo moves", "back")) +
+            (0 until Workspaces.SLOTS).map { Triple("tt.load.$it", "Open ${it + 1}: ${summaries.getOrElse(it) { "" }}", "open") } +
+            (0 until Workspaces.SLOTS).map { Triple("tt.save.$it", "Save as ${it + 1}", "save") }
+        val rowH = heightDp - 2 * pad - hintH
+        val w = (widthDp - 2 * pad - (items.size - 1) * S.xs) / items.size
+        ctx.batch.text(f, hint, widthDp / 2f, pad + hintH / 2f - 2f, TextStyle.CAPTION, ctx.textSecondary, Align.CENTER, maxW = widthDp - 2 * pad)
+        items.forEachIndexed { i, (id, label, icon) ->
+            val r = Rect2(pad + i * (w + S.xs), pad + hintH, w, rowH)
+            button(id, r, label)
+            val st = Controls.state(ctx, this, id)
+            Controls.button(ctx, f, r, st, if (id == "tt.done") ControlStyle.PRIMARY else ControlStyle.GHOST, radius = GlassTokens.Radius.card)
+            val lift = com.deskvr.core.ui.ControlVisual.of(st.hover, st.press, ctx.reduceMotion).liftMm
+            val fg = if (id == "tt.done") C.onSelected else C.textPrimary
+            ctx.batch.icon(f, icon, r.cx, r.cy - 12f, GlassTokens.Size.iconMd, fg, z = lift + 0.5f)
+            ctx.batch.text(f, label, r.cx, r.cy + 20f, TextStyle.CAPTION, fg, Align.CENTER, maxW = r.w - 8f, z = lift + 0.5f)
+        }
+    }
+}
+
+// =====================================================================================================
+// Third-person camera (under the floating camera)
+// =====================================================================================================
+
+/** Controls for the floating camera: record from it, how it frames you, lens, put it back, remove it. */
+class CameraPanel : GlassPanel(860f, 150f) {
+    var recording = false
+    var recordingText = ""
+    var framingLabel = "Me + my screens"
+    var lensLabel = "Normal lens"
+
+    override fun content(ctx: UiCtx, f: Frame) {
+        glassBackground(ctx, f)
+        val pad = S.md
+        val hintH = 30f
+        val hint = if (recording) "Recording from the camera  $recordingText" else "Pinch the camera and drag it anywhere. It keeps pointing at you."
+        ctx.batch.text(f, hint, widthDp / 2f, pad + hintH / 2f - 2f, TextStyle.CAPTION, if (recording) C.danger else ctx.textSecondary,
+            Align.CENTER, maxW = widthDp - 2 * pad)
+        val items = listOf(
+            Triple("cam.rec", if (recording) "Stop" else "Record", if (recording) "stop" else "record"),
+            Triple("cam.framing", framingLabel, "camera3p"),
+            Triple("cam.lens", lensLabel, "lens"),
+            Triple("cam.reset", "Behind my shoulder", "recenter"),
+            Triple("cam.remove", "Remove camera", "close"),
+        )
+        val rowH = heightDp - 2 * pad - hintH
+        val w = (widthDp - 2 * pad - (items.size - 1) * S.xs) / items.size
+        items.forEachIndexed { i, (id, label, icon) ->
+            val r = Rect2(pad + i * (w + S.xs), pad + hintH, w, rowH)
+            button(id, r, label)
+            val st = Controls.state(ctx, this, id)
+            val style = if (id == "cam.rec") (if (recording) ControlStyle.DANGER else ControlStyle.PRIMARY) else ControlStyle.GHOST
+            Controls.button(ctx, f, r, st, style, radius = GlassTokens.Radius.card)
+            val lift = com.deskvr.core.ui.ControlVisual.of(st.hover, st.press, ctx.reduceMotion).liftMm
+            val fg = if (id == "cam.rec") C.onSelected else C.textPrimary
+            ctx.batch.icon(f, icon, r.cx, r.cy - 12f, GlassTokens.Size.iconMd, fg, z = lift + 0.5f)
+            ctx.batch.text(f, label, r.cx, r.cy + 20f, TextStyle.CAPTION, fg, Align.CENTER, maxW = r.w - 8f, z = lift + 0.5f)
+        }
     }
 }
 

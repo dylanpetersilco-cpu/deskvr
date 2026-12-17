@@ -44,21 +44,34 @@ class ScreenEntity(var state: ScreenState, val content: ScreenContent, val creat
     val id get() = state.id
     /** Metres the screen is lifted toward the viewer while hovered/held (visual only). */
     val liftM: Float get() = LIFT_M * glowAnim.value
-    val rect: WorldRect get() = state.rect.let { r -> if (liftM <= 0f) r else r.copy(center = r.center + r.normal * liftM) }
+    /** Cinema mode: where this screen is drawn instead of its own place (sweeping, or the big screen). */
+    var cinemaRect: WorldRect? = null
+    /** Cinema mode: distance used to size this screen's buttons, so they look the same size on the big screen. */
+    var cinemaChromeDistance: Float? = null
+    /** Cinema mode: 0..1, how visible this screen is (the others fade out). */
+    var alpha = 1f
+    /** This screen is the big cinema screen. */
+    var inCinema = false
+    val rect: WorldRect get() = cinemaRect ?: state.rect.let { r -> if (liftM <= 0f) r else r.copy(center = r.center + r.normal * liftM) }
+    /** Distance the chrome is sized for. */
+    val chromeDistance: Float get() = cinemaChromeDistance ?: state.pose.distance
 
     /** Spawn animation 0..1 (eased by the renderer). */
     fun spawnProgress(nowMs: Long) = if (createdMs == 0L) 1f else ((nowMs - createdMs) / GlassTokens.Motion.slowMs).coerceIn(0f, 1f)
 
-    fun topIds(): List<String> = if (state.isWeb) listOf("back", "reload", "address", "size", "lock", "curve", "pin", "min", "max")
+    fun topIds(): List<String> = if (inCinema) {
+        // On the big cinema screen only what makes sense there: the title (pinch it to leave) and Leave.
+        if (state.isWeb) listOf("back", "reload", "address", "cinema") else if (state.isDex) listOf("back", "title", "cinema") else listOf("title", "cinema")
+    } else if (state.isWeb) listOf("back", "reload", "address", "cinema", "size", "lock", "curve", "pin", "min", "max")
     else if (state.kind == com.deskvr.core.screens.ScreenKind.PC_MONITOR && state.source.removePrefix("monitor:").all { it.isDigit() })
-        listOf("title", "size", "lock", "res", "curve", "pin", "min", "max")
+        listOf("title", "cinema", "size", "lock", "res", "curve", "pin", "min", "max")
     // Phone (DeX mode) screens: Android's Back first, like a phone's back button. The picture has a fixed shape.
-    else if (state.isDex) listOf("back", "title", "size", "lock", "curve", "pin", "min", "max")
-    else listOf("title", "size", "lock", "curve", "pin", "min", "max")
+    else if (state.isDex) listOf("back", "title", "cinema", "size", "lock", "curve", "pin", "min", "max")
+    else listOf("title", "cinema", "size", "lock", "curve", "pin", "min", "max")
 
     fun chrome(): ChromeGeometry {
         val r = rect
-        return WindowChromeLayout.layout(r.halfWidth, r.halfHeight, state.pose.distance, uiScale, topIds())
+        return WindowChromeLayout.layout(r.halfWidth, r.halfHeight, chromeDistance, uiScale, topIds())
     }
 
     /** World rect for a chrome [Rect2] (metres, y-up, y = bottom edge) on the screen's tangent plane. */
@@ -81,8 +94,8 @@ class ScreenEntity(var state: ScreenState, val content: ScreenContent, val creat
             worldRectOf(g.grabHit).intersect(ray, margin = 0.004f)?.let { consider(ChromeHit.Handle(it), it.t - 0.001f) }
             worldRectOf(g.close).intersect(ray, margin = 0.002f)?.let { consider(ChromeHit.TopButton("close", it), it.t - 0.001f) }
             if (hoverChrome(nowMs)) {
+                // The title is the screen's title bar: pinching it starts (or leaves) cinema mode.
                 for ((id, r2) in g.topButtons) {
-                    if (id == "title") continue
                     worldRectOf(r2).intersect(ray, margin = 0.002f)?.let { consider(ChromeHit.TopButton(id, it), it.t - 0.0015f) }
                 }
                 for ((i, c) in g.corners.withIndex()) worldRectOf(c).intersect(ray, margin = 0.004f)?.let { consider(ChromeHit.Corner(i, it), it.t - 0.002f) }

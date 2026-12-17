@@ -114,6 +114,8 @@ class VrActivity : ComponentActivity(), SceneHost {
         val handsOnPc = !dexMode && settings.handCompute == HandCompute.PC && pcApi.configured
         if (handsOnPc) hands.remote = RemoteHands(pcApi) { scene.pcControlPort() }
         if (intent?.getBooleanExtra(EXTRA_CALIBRATE, false) == true) scene.startCalibration()
+        // CI only: the emulator check also runs cinema mode, the tabletop and the third-person camera.
+        if (BuildConfig.DEBUG && intent?.getBooleanExtra(EXTRA_CI_NO_HANDS, false) == true) scene.ciExerciseNewFeatures()
         dictation = DictationController(this,
             onText = { text -> glView.queueEvent { scene.typeText(text) } },
             onState = { listening, msg -> glView.queueEvent { scene.setListening(listening, msg) } },
