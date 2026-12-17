@@ -588,6 +588,7 @@ class VrScene(
                     "reach i=%.2f m=%.2f r=%.2f p=%.2f pinch=%.2f thumbOut=%b palmToCam=%b".format(
                         shape.index, shape.middle, shape.ring, shape.pinky, shape.pinchRatio, shape.thumbOut, shape.palmFacesCamera))
                 onGestureChanged(h, nowMs)
+                updateTwoFingerScroll(h, nowMs)
                 // Web pose (menu). Never while touching or holding a window.
                 val suppressed = h.touch.active || grabs.held(h.hand) != null
                 when (h.web.update(h.gesture == HandGesture.WEB, suppressed, nowMs)) {
@@ -629,6 +630,7 @@ class VrScene(
             if (h.present && nowMs - h.lastSeenMs > handLostMs) {
                 h.present = false
                 endTouch(h, nowMs, cancelled = true)
+                endTwoFingerScroll(h, lost = true)
                 h.gate.onLost()
                 if (h.web.handLost(nowMs) == WebPoseEvent.RELEASED && menu.ownerHand == h.hand) menu.lock(nowMs)
                 h.palmProgress = h.palmHold.update(false, nowMs)
@@ -640,7 +642,7 @@ class VrScene(
             if (calib.step == CalibrationController.Step.DONE) finishCalibration(nowMs)
         }
         // While a hand holds something its identity is locked, so a left/right swap never moves the grab.
-        handTracker.lockedHands = hands.values.filter { it.touch.active || grabs.held(it.hand) != null }.map { it.hand }.toSet()
+        handTracker.lockedHands = hands.values.filter { it.touch.active || it.twoFinger.active || grabs.held(it.hand) != null }.map { it.hand }.toSet()
     }
 
     /** Pinch starts/ends follow the debounced gesture. A fist always wins: it cancels a pinch. */
@@ -654,6 +656,54 @@ class VrScene(
             com.deskvr.core.interact.PinchLifecycle.Action.NONE -> Unit
         }
         h.wasPinching = pinching
+    }
+
+    // ------------------------------------------------------------------ two-finger scroll (DECISIONS 129)
+
+    /**
+     * Index and middle finger held together, pointed at a screen: scrolls it as the hand moves, up/down and
+     * sideways, with the flick glide of a pinch-drag. It starts only on screen content (never a button, the
+     * dock or a panel), never clicks, and leaves the pinch path untouched. Hand results, GL thread.
+     */
+    private fun updateTwoFingerScroll(h: HandRuntime, nowMs: Long) {
+        val want = settings.twoFingerScroll && h.gesture == HandGesture.SCROLL && h.touching == null && grabs.held(h.hand) == null
+        if (!want) { endTwoFingerScroll(h, lost = false); return }
+        if (h.twoFinger.active) return
+        val ray = h.scrollRay ?: h.touchRay ?: return
+        val hit = findHit(h, ray, nowMs) ?: return
+        val sp = hit.target as? Target.ScreenPart ?: return
+        if (sp.part !is ChromeHit.Content) return
+        val (u, v) = touchUv(sp, ray) ?: return
+        h.twoFinger.reversed = settings.twoFingerScrollReversed
+        h.twoFinger.begin(u, v)
+        h.scrolling = Touching(sp, u, v, hit.point)
+        focus(sp.entity)
+        feedback.touch()
+        ripples += Ripple(hit.point, sp.entity.rect.normal, nowMs, strong = false)
+        Log.i(TAG, "Two-finger scroll: start on ${sp.entity.state.kind} ${sp.entity.id} at %.3f,%.3f (${h.hand.name}, reversed=${h.twoFinger.reversed})".format(u, v))
+    }
+
+    /** Per render frame while two-finger scrolling: the page follows the fingers. */
+    private fun moveTwoFingerScroll(h: HandRuntime) {
+        val s = h.scrolling ?: return
+        val ray = h.scrollRay ?: return
+        val (u, v) = touchUv(s.target, ray) ?: return
+        val e = (s.target as? Target.ScreenPart)?.entity ?: return
+        e.lastHoverMs = SystemClock.uptimeMillis()
+        for (ev in h.twoFinger.move(u, v)) {
+            if (ev is TouchEvent.DragStart) Log.i(TAG, "Two-finger scroll: moving ${e.id}")
+            e.content.touch(ev)
+        }
+    }
+
+    /** Fingers apart, pose ended or hand lost: let go (a moving page glides on), or stop dead when the hand was lost. */
+    private fun endTwoFingerScroll(h: HandRuntime, lost: Boolean) {
+        if (!h.twoFinger.active) return
+        val ev = if (lost) h.twoFinger.cancel() else h.twoFinger.end()
+        val e = (h.scrolling?.target as? Target.ScreenPart)?.entity
+        h.scrolling = null
+        if (ev != null && e != null) e.content.touch(ev)
+        Log.i(TAG, "Two-finger scroll: end (${if (lost) "hand lost" else "fingers apart"})")
     }
 
     /** Camera time (ms) of the passthrough frame on screen; hands are predicted to it. */
@@ -681,13 +731,15 @@ class VrScene(
         val animated = RenderPlan.layers(settings, inEnvironment = envShown()).contains(RenderLayer.ANIMATED_HANDS)
         meshReady.clear()
         for (h in hands.values) {
-            if (!h.present) { h.touchRay = null; h.palmRay = null; h.steadyRay = null; h.mask = null; h.frontMask = null; h.world = null; h.shown = null; meshDepth.remove(h.hand); continue }
+            if (!h.present) { h.touchRay = null; h.scrollRay = null; h.palmRay = null; h.steadyRay = null; h.mask = null; h.frontMask = null; h.world = null; h.shown = null; meshDepth.remove(h.hand); continue }
             val shown = h.predictedAt(shownMs) ?: continue
             h.shown = shown
             val aim = h.predictedAt(shownMs + settings.gestures.predictionMs.toLong()) ?: shown
             val (tx, ty) = HandRuntime.pinchPoint(aim)
             h.rawPinch = tx to ty
             h.touchRay = TouchRay.build(tx, ty, geom, cal, headQ, headPos)
+            val (fx, fy) = HandRuntime.twoFingerPoint(aim)
+            h.scrollRay = TouchRay.build(fx, fy, geom, cal, headQ, headPos)
             val (px, py) = HandRuntime.palmPoint(aim)
             h.palmRay = TouchRay.build(px, py, geom, cal, headQ, headPos)
             val (sx, sy) = HandRuntime.palmPoint(shown)
@@ -999,6 +1051,8 @@ class VrScene(
     private fun interact(h: HandRuntime, nowMs: Long) {
         val ray = h.touchRay
         if (!h.present || ray == null) { h.hoverTarget = null; return }
+        // Two-finger scrolling: nothing else is aimed or pressed with this hand meanwhile.
+        if (h.scrolling != null) { h.hoverTarget = null; moveTwoFingerScroll(h); return }
         val cfg = settings.gestures
         val touching = h.touching
         val tgt: Target? = when {
