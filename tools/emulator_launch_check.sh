@@ -13,6 +13,8 @@ adb wait-for-device
 adb shell getprop ro.product.cpu.abilist | tee "$OUT/abilist.txt"
 adb install -r -g "$APK" || { echo "INSTALL FAILED"; exit 1; }
 adb logcat -c
+# Keep a live copy of the log: if the emulator itself dies, the last lines before it are still saved.
+(adb logcat -v time > "$OUT/live-logcat.txt" 2>&1 &)
 
 running() { [ -n "$(adb shell pidof com.deskvr | tr -d '\r')" ]; }
 crashed() { adb logcat -d -b crash | grep -q "Process: com.deskvr"; }
@@ -25,17 +27,19 @@ if running && ! crashed; then echo "PHONE SCREEN OK"; else echo "PHONE SCREEN FA
 # -S stops the app first, so MainActivity.onCreate sees the extra (a running one only gets onNewIntent).
 adb shell am start -S -W -n com.deskvr/.MainActivity --ez deskvr.ci_enter_vr true
 sleep 40
-adb exec-out screencap -p > "$OUT/2-vr-view.png"
+timeout 30 adb exec-out screencap -p > "$OUT/2-vr-view.png"
 adb shell dumpsys activity activities | grep -E "ResumedActivity|topResumedActivity" | tee "$OUT/resumed.txt"
 if running && ! crashed && grep -q "VrActivity" "$OUT/resumed.txt"; then echo "VR VIEW OK"; else echo "VR VIEW FAILED"; fail=1; fi
 
 # The VR view runs cinema mode, the tabletop and the third-person camera by itself (debug builds, CI extra).
 sleep 40
-adb exec-out screencap -p > "$OUT/3-after-features.png"
-adb logcat -d > "$OUT/logcat.txt"
+timeout 30 adb exec-out screencap -p > "$OUT/3-after-features.png"
+timeout 60 adb logcat -d > "$OUT/logcat.txt"
 if running && ! crashed && grep -q "CI: feature run done" "$OUT/logcat.txt"; then echo "NEW FEATURES OK"; else echo "NEW FEATURES FAILED"; fail=1; fi
 grep -E "CI: |Cinema:|Tabletop:|Camera:|Recording" "$OUT/logcat.txt" | tail -40
-adb logcat -d -b crash > "$OUT/crash.txt"
+timeout 60 adb logcat -d -b crash > "$OUT/crash.txt"
 grep -E "DeskVR" "$OUT/logcat.txt" | tail -60
+echo "--- last lines of the live log ---"
+grep -E "DeskVR|FATAL|AndroidRuntime|libc|DEBUG" "$OUT/live-logcat.txt" | tail -80
 cat "$OUT/crash.txt"
 exit $fail
