@@ -841,3 +841,13 @@ other screens fade out and the surroundings darken ... pinching again returns ev
 
 Open-source check: none needed beyond the Lucide icons already used (ISC): film, hand-platter, video.
 Mixed-reality capture tools (e.g. LIV) need an external camera; not applicable to a single phone.
+
+## 127. Animated hands are held and faded through tracking gaps (17 Dec)
+
+Dylan, after trying build test-9432da5: he loves the animated hands but "they don't always show". With the
+camera picture of the hand gone, every missed hand-tracking result (a dropped frame, a fast move, a hand turned
+edge-on, the ~200 ms before a lost hand is declared) blanked the hand for those frames, where before you still
+saw your real hand in the room. Now each hand stays where it was last seen and fades out over 350 ms, the way a
+headset fades a lost hand, and snaps back the moment tracking returns. A tracker result with non-finite numbers
+keeps the last good hand instead of dropping it. Both drawing passes share one depth (`invariant gl_Position`).
+Only drawing changed: pinch, click and grab still act only on live tracking. Log: "Hand drawing: ... drawn=N".

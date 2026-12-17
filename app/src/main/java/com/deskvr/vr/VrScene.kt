@@ -284,7 +284,10 @@ class VrScene(
     private val handMeshes = mapOf(Hand.LEFT to com.deskvr.core.hand.HandMesh(), Hand.RIGHT to com.deskvr.core.hand.HandMesh())
     private val meshJoints = HashMap<Hand, Array<Vec3>>()
     private val meshDepth = HashMap<Hand, Float>()
+    private val meshScratch = Array(LM.COUNT) { Vec3.ZERO }
     private val meshReady = HashSet<Hand>()
+    /** When each hand's mesh was last rebuilt from tracking (uptime ms): a hand is held and faded through gaps. */
+    private val meshBuiltMs = HashMap<Hand, Long>()
     /** Head position (metres from the last recenter); stays zero unless ARCore position tracking runs. */
     private var headPos = Vec3.ZERO
     private val positionFusion = PositionFusion()
@@ -692,11 +695,11 @@ class VrScene(
             h.world = projector?.landmarksInWorld(shown, headQ, headPos)
             if (animated && !debugMask) {
                 h.mask = null; h.frontMask = null
-                if (buildHandMesh(h, shown, geom, cal)) meshReady += h.hand
+                if (buildHandMesh(h, shown, geom, cal)) { meshReady += h.hand; meshBuiltMs[h.hand] = SystemClock.uptimeMillis() }
                 continue
             }
             // The third-person camera films your hands as the animated hand whatever look you see them in.
-            if (tpCam.placed && buildHandMesh(h, shown, geom, cal)) meshReady += h.hand
+            if (tpCam.placed && buildHandMesh(h, shown, geom, cal)) { meshReady += h.hand; meshBuiltMs[h.hand] = SystemClock.uptimeMillis() }
             h.mask = when {
                 debugMask || look == HandLook.REAL || look == HandLook.BOTH ->
                     HandMaskBuilder.build(shown, aspect, settings.handMaskSize, settings.handMaskSoftness)
@@ -713,6 +716,26 @@ class VrScene(
     }
 
     /**
+     * The animated hands to draw this frame. A hand whose tracking drops out for a moment (a missed camera
+     * result, a fast move, a hand turned edge-on) stays where it was last seen and fades out over
+     * [MESH_HOLD_MS] instead of vanishing for those frames: with no camera picture of your real hand behind it,
+     * every gap read as "the hand doesn't always show" (Dylan, 17 Dec). Headsets fade a lost hand the same way.
+     */
+    private fun handMeshItems(): List<com.deskvr.gl.HandMeshRenderer.Item> {
+        val now = SystemClock.uptimeMillis()
+        return hands.values.mapNotNull { h ->
+            val live = h.present && h.hand in meshReady
+            val age = now - (meshBuiltMs[h.hand] ?: return@mapNotNull null)
+            if (!live && age > MESH_HOLD_MS) return@mapNotNull null
+            val joints = meshJoints[h.hand] ?: return@mapNotNull null
+            val alpha = if (live) 1f else (1f - age.toFloat() / MESH_HOLD_MS).coerceIn(0f, 1f)
+            val pinch = if (!h.present) 0f else if (h.gesture == HandGesture.PINCH) 1f
+                else (1f - (((h.shape?.pinchRatio ?: 1f) - 0.15f) / 0.6f).coerceIn(0f, 1f)) * 0.6f
+            com.deskvr.gl.HandMeshRenderer.Item(handMeshes.getValue(h.hand), joints, pinch, grabs.held(h.hand) != null, alpha)
+        }
+    }
+
+    /**
      * Places the 21 joints for the animated hand and rebuilds its mesh. Each joint sits on the same sight line
      * the touch ray uses for that point of the camera picture (same geometry and calibration), so the drawn
      * pinch lands exactly where the pinch cursor is; its distance is the palm's estimated depth (smoothed, so
@@ -724,15 +747,23 @@ class VrScene(
         val prev = meshDepth[h.hand]
         val depth = if (prev == null || kotlin.math.abs(raw - prev) > 0.15f) raw else prev + (raw - prev) * 0.3f
         meshDepth[h.hand] = depth
-        val pts = meshJoints.getOrPut(h.hand) { Array(LM.COUNT) { Vec3.ZERO } }
+        // Built into a scratch array first: a bad result (non-finite numbers from the tracker or its
+        // prediction) leaves the last good hand in place instead of a broken or missing one.
+        val pts = meshScratch
         for (i in 0 until LM.COUNT) {
+            if (!lm.nx(i).isFinite() || !lm.ny(i).isFinite()) return false
             val (cx, cy) = cal.apply(lm.nx(i), lm.ny(i))
             val dir = geom.directionFor(cx, cy)
-            val d = (depth + (proj?.relativeDepth(lm, i, depth) ?: 0f).coerceIn(-0.08f, 0.08f)).coerceAtLeast(0.08f)
+            val rel = (proj?.relativeDepth(lm, i, depth) ?: 0f).let { if (it.isFinite()) it.coerceIn(-0.08f, 0.08f) else 0f }
+            val d = (depth + rel).coerceAtLeast(0.08f)
             val k = d / (-dir.z).coerceAtLeast(0.2f)
             pts[i] = headPos + headQ.rotate(dir * k)
+            if (!pts[i].x.isFinite() || !pts[i].y.isFinite() || !pts[i].z.isFinite()) return false
         }
-        return handMeshes.getValue(h.hand).build(pts)
+        if (!handMeshes.getValue(h.hand).build(pts)) return false
+        val keep = meshJoints.getOrPut(h.hand) { Array(LM.COUNT) { Vec3.ZERO } }
+        pts.copyInto(keep)
+        return true
     }
 
     /** Thread-safe: starts the ~15 s reach calibration (from Settings or the first-run guide). */
@@ -2904,13 +2935,8 @@ class VrScene(
             }
         }
         handMeshRenderer?.let { hr ->
-            val items = hands.values.mapNotNull { h ->
-                if (!h.present || h.hand !in meshReady) return@mapNotNull null
-                val pinch = if (h.gesture == HandGesture.PINCH) 1f
-                    else (1f - (((h.shape?.pinchRatio ?: 1f) - 0.15f) / 0.6f).coerceIn(0f, 1f)) * 0.6f
-                com.deskvr.gl.HandMeshRenderer.Item(handMeshes.getValue(h.hand), meshJoints.getValue(h.hand), pinch, grabs.held(h.hand) != null)
-            }
-            hr.draw(items, draw.viewProj, 1f)
+            val items = handMeshItems()
+            hr.draw(items, draw.viewProj)
         }
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
     }
@@ -3067,6 +3093,7 @@ class VrScene(
     private var handDrawLogMs = 0L
     private var handDrawFrames = 0
     private var handDrawMasks = 0
+    private var handDrawMeshes = 0
 
     private fun drawRealHands() {
         // Evidence, every 5 s: is the hand pass running, and with how many hand shapes?
@@ -3074,19 +3101,15 @@ class VrScene(
         handDrawMasks += hands.values.count { it.mask != null }
         val nowMs = SystemClock.uptimeMillis()
         if (nowMs - handDrawLogMs >= 5000L) {
-            if (handDrawLogMs > 0L) Log.i(TAG, "Hand drawing: look=${settings.handLook} animated=${RenderLayer.ANIMATED_HANDS in plan} meshes=${meshReady.size} ghost=${RenderLayer.GHOST_HANDS in plan} " +
+            if (handDrawLogMs > 0L) Log.i(TAG, "Hand drawing: look=${settings.handLook} animated=${RenderLayer.ANIMATED_HANDS in plan} meshes=${meshReady.size} drawn=$handDrawMeshes ghost=${RenderLayer.GHOST_HANDS in plan} " +
                 "cutout=${RenderLayer.REAL_HANDS_CUTOUT in plan} camera=${passthrough.hasFrame} frames=$handDrawFrames handShapes=$handDrawMasks")
-            handDrawLogMs = nowMs; handDrawFrames = 0; handDrawMasks = 0
+            handDrawLogMs = nowMs; handDrawFrames = 0; handDrawMasks = 0; handDrawMeshes = 0
         }
         if (RenderLayer.ANIMATED_HANDS in plan && !debugMask) {
             val r = handMeshRenderer ?: return
-            val items = hands.values.mapNotNull { h ->
-                if (!h.present || h.hand !in meshReady) return@mapNotNull null
-                val pinch = if (h.gesture == HandGesture.PINCH) 1f
-                    else (1f - (((h.shape?.pinchRatio ?: 1f) - 0.15f) / 0.6f).coerceIn(0f, 1f)) * 0.6f
-                com.deskvr.gl.HandMeshRenderer.Item(handMeshes.getValue(h.hand), meshJoints.getValue(h.hand), pinch, grabs.held(h.hand) != null)
-            }
-            r.draw(items, draw.viewProj, 1f)
+            val items = handMeshItems()
+            handDrawMeshes += items.size
+            r.draw(items, draw.viewProj)
             return
         }
         if (RenderLayer.GHOST_HANDS in plan && !debugMask) {
@@ -3148,6 +3171,8 @@ class VrScene(
         private const val HAND_LOST_MS = 200L
         /** Where the animated hand is drawn when the hand's distance can't be estimated. */
         private const val DEFAULT_HAND_DEPTH_M = 0.4f
+        /** How long a hand whose tracking dropped stays drawn, fading out (a headset fades lost hands too). */
+        private const val MESH_HOLD_MS = 350L
         /** Share of a window's half-width/height, from each edge, that counts as a corner for one-hand resize. */
         private const val CORNER_ZONE = 0.4f
         /** Opacity of the camera picture of your hand drawn in front of the screens. */
