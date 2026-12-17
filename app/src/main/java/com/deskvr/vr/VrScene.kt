@@ -255,7 +255,14 @@ class VrScene(
     @Volatile private var pcInfo: PcInfo? = null
     private var headQ = Quat.IDENTITY
     /** The hand look to bring back when the PC's ghost-hands shortcut shows hands again. */
-    private var lookBeforeHiding = HandLook.GHOST
+    private var lookBeforeHiding = HandLook.ANIMATED
+
+    /** Animated hands (DECISIONS 123): one mesh per hand, rebuilt each frame from the tracked joints. */
+    private var handMeshRenderer: com.deskvr.gl.HandMeshRenderer? = null
+    private val handMeshes = mapOf(Hand.LEFT to com.deskvr.core.hand.HandMesh(), Hand.RIGHT to com.deskvr.core.hand.HandMesh())
+    private val meshJoints = HashMap<Hand, Array<Vec3>>()
+    private val meshDepth = HashMap<Hand, Float>()
+    private val meshReady = HashSet<Hand>()
     /** Head position (metres from the last recenter); stays zero unless ARCore position tracking runs. */
     private var headPos = Vec3.ZERO
     private val positionFusion = PositionFusion()
@@ -306,6 +313,7 @@ class VrScene(
     fun onSurfaceCreated() {
         shaders = Shaders()
         draw = Draw(shaders)
+        handMeshRenderer = com.deskvr.gl.HandMeshRenderer()
         passthrough.initGl()
         glass?.release()
         glass = GlassRenderer(context).also { ui = UiCtx(it.batch) }
@@ -622,8 +630,12 @@ class VrScene(
         val shownMs = shownCameraMs()
         val look = settings.handLook
         val aspect = passthrough.uprightAspect
+        // The animated hand replaces the camera picture of your hand: in its own look, and over an environment
+        // for the camera looks (no real-room pixels around your hand there, Dylan 17 Dec).
+        val animated = RenderPlan.layers(settings, inEnvironment = envShown()).contains(RenderLayer.ANIMATED_HANDS)
+        meshReady.clear()
         for (h in hands.values) {
-            if (!h.present) { h.touchRay = null; h.palmRay = null; h.steadyRay = null; h.mask = null; h.frontMask = null; h.world = null; h.shown = null; continue }
+            if (!h.present) { h.touchRay = null; h.palmRay = null; h.steadyRay = null; h.mask = null; h.frontMask = null; h.world = null; h.shown = null; meshDepth.remove(h.hand); continue }
             val shown = h.predictedAt(shownMs) ?: continue
             h.shown = shown
             val aim = h.predictedAt(shownMs + settings.gestures.predictionMs.toLong()) ?: shown
@@ -635,6 +647,11 @@ class VrScene(
             val (sx, sy) = HandRuntime.palmPoint(shown)
             h.steadyRay = TouchRay.build(sx, sy, geom, cal, headQ, headPos)
             h.world = projector?.landmarksInWorld(shown, headQ, headPos)
+            if (animated && !debugMask) {
+                h.mask = null; h.frontMask = null
+                if (buildHandMesh(h, shown, geom, cal)) meshReady += h.hand
+                continue
+            }
             h.mask = when {
                 debugMask || look == HandLook.REAL || look == HandLook.BOTH ->
                     HandMaskBuilder.build(shown, aspect, settings.handMaskSize, settings.handMaskSoftness)
@@ -648,6 +665,29 @@ class VrScene(
             // A thin band of real room around the hand is far better than a chopped hand.
             h.frontMask = if (h.mask != null) HandMaskBuilder.build(shown, aspect, FRONT_MASK_SIZE * settings.handMaskSize, 0.35f) else null
         }
+    }
+
+    /**
+     * Places the 21 joints for the animated hand and rebuilds its mesh. Each joint sits on the same sight line
+     * the touch ray uses for that point of the camera picture (same geometry and calibration), so the drawn
+     * pinch lands exactly where the pinch cursor is; its distance is the palm's estimated depth (smoothed, so
+     * the hand doesn't pulse in depth) plus the tracker's per-joint relative depth.
+     */
+    private fun buildHandMesh(h: HandRuntime, lm: com.deskvr.core.hand.HandLandmarks, geom: PassthroughGeometry, cal: TouchCalibration): Boolean {
+        val proj = projector
+        val raw = proj?.palmDepth(lm)?.takeIf { it.isFinite() }?.coerceIn(0.15f, 0.9f) ?: DEFAULT_HAND_DEPTH_M
+        val prev = meshDepth[h.hand]
+        val depth = if (prev == null || kotlin.math.abs(raw - prev) > 0.15f) raw else prev + (raw - prev) * 0.3f
+        meshDepth[h.hand] = depth
+        val pts = meshJoints.getOrPut(h.hand) { Array(LM.COUNT) { Vec3.ZERO } }
+        for (i in 0 until LM.COUNT) {
+            val (cx, cy) = cal.apply(lm.nx(i), lm.ny(i))
+            val dir = geom.directionFor(cx, cy)
+            val d = (depth + (proj?.relativeDepth(lm, i, depth) ?: 0f).coerceIn(-0.08f, 0.08f)).coerceAtLeast(0.08f)
+            val k = d / (-dir.z).coerceAtLeast(0.2f)
+            pts[i] = headPos + headQ.rotate(dir * k)
+        }
+        return handMeshes.getValue(h.hand).build(pts)
     }
 
     /** Thread-safe: starts the ~15 s reach calibration (from Settings or the first-run guide). */
@@ -1149,10 +1189,10 @@ class VrScene(
             }
             HeadsetCommand.TOGGLE_GHOST -> {
                 val show = settings.handLook == HandLook.OFF
-                // Showing again brings back the look you had (Real, Both...), not always Ghost.
+                // Showing again brings back the look you had (Animated, Real...), not always the default.
                 if (!show) lookBeforeHiding = settings.handLook
                 updateSettings(settings.copy(handLook = if (show) lookBeforeHiding else HandLook.OFF), persist = true)
-                showMessage(if (show) "Ghost hands shown" else "Ghost hands hidden (hands still work)", nowMs)
+                showMessage(if (show) "Hands shown" else "Hands hidden (hands still work)", nowMs)
             }
             HeadsetCommand.RECENTER -> recenter(nowMs)
             HeadsetCommand.MENU -> if (menu.isOpen) { menu.close(); feedback.panelClosed() } else {
@@ -2188,7 +2228,7 @@ class VrScene(
 
         val b = ctx.batch
         b.clear()
-        plan = RenderPlan.layers(settings)
+        plan = RenderPlan.layers(settings, inEnvironment = envShown())
         // World layer: far to near so translucent layers blend in order.
         for (e in screens) {
             if (e.state.minimized) continue
@@ -2515,9 +2555,20 @@ class VrScene(
         handDrawMasks += hands.values.count { it.mask != null }
         val nowMs = SystemClock.uptimeMillis()
         if (nowMs - handDrawLogMs >= 5000L) {
-            if (handDrawLogMs > 0L) Log.i(TAG, "Hand drawing: look=${settings.handLook} ghost=${RenderLayer.GHOST_HANDS in plan} " +
+            if (handDrawLogMs > 0L) Log.i(TAG, "Hand drawing: look=${settings.handLook} animated=${RenderLayer.ANIMATED_HANDS in plan} meshes=${meshReady.size} ghost=${RenderLayer.GHOST_HANDS in plan} " +
                 "cutout=${RenderLayer.REAL_HANDS_CUTOUT in plan} camera=${passthrough.hasFrame} frames=$handDrawFrames handShapes=$handDrawMasks")
             handDrawLogMs = nowMs; handDrawFrames = 0; handDrawMasks = 0
+        }
+        if (RenderLayer.ANIMATED_HANDS in plan && !debugMask) {
+            val r = handMeshRenderer ?: return
+            val items = hands.values.mapNotNull { h ->
+                if (!h.present || h.hand !in meshReady) return@mapNotNull null
+                val pinch = if (h.gesture == HandGesture.PINCH) 1f
+                    else (1f - (((h.shape?.pinchRatio ?: 1f) - 0.15f) / 0.6f).coerceIn(0f, 1f)) * 0.6f
+                com.deskvr.gl.HandMeshRenderer.Item(handMeshes.getValue(h.hand), meshJoints.getValue(h.hand), pinch, grabs.held(h.hand) != null)
+            }
+            r.draw(items, draw.viewProj, 1f)
+            return
         }
         if (RenderLayer.GHOST_HANDS in plan && !debugMask) {
             val geom = passGeometry()
@@ -2566,6 +2617,8 @@ class VrScene(
         private val LOADING_COLOR = Draw.rgba(0x1C2230FFL)
         private val LETTERBOX_COLOR = Draw.rgba(0x050608FFL)
         private const val HAND_LOST_MS = 200L
+        /** Where the animated hand is drawn when the hand's distance can't be estimated. */
+        private const val DEFAULT_HAND_DEPTH_M = 0.4f
         /** Share of a window's half-width/height, from each edge, that counts as a corner for one-hand resize. */
         private const val CORNER_ZONE = 0.4f
         /** Opacity of the camera picture of your hand drawn in front of the screens. */

@@ -179,10 +179,14 @@ fun SettingsScreen(
                     SwitchRow("Mouse pointer jumps to the screen you look at", cur.mouseFollowsGaze) { update(cur.copy(mouseFollowsGaze = it)) }
                 }
                 SwitchRow("Show my hands (off = hands still work, nothing is drawn)", cur.handLook != HandLook.OFF) {
-                    update(cur.copy(handLook = if (it) HandLook.GHOST else HandLook.OFF))
+                    update(cur.copy(handLook = if (it) HandLook.ANIMATED else HandLook.OFF))
                 }
-                if (cur.handLook != HandLook.OFF) ChoiceRow("Hand look", listOf("Ghost" to HandLook.GHOST, "Real" to HandLook.REAL, "Skeleton" to HandLook.VIRTUAL, "Both" to HandLook.BOTH), cur.handLook) {
+                if (cur.handLook != HandLook.OFF) ChoiceRow("Hand look", listOf("Animated" to HandLook.ANIMATED, "Ghost" to HandLook.GHOST, "Real" to HandLook.REAL, "Skeleton" to HandLook.VIRTUAL, "Both" to HandLook.BOTH), cur.handLook) {
                     update(cur.copy(handLook = it))
+                }
+                if (cur.handLook == HandLook.GHOST || cur.handLook == HandLook.REAL || cur.handLook == HandLook.BOTH) {
+                    Text("In a virtual place these show as the animated hand, so none of your real room appears there.",
+                        style = MaterialTheme.typography.bodySmall)
                 }
                 if (cur.handLook == HandLook.GHOST) {
                     SliderRow("Ghost hand fill (0 = outline only)", cur.ghostHandOpacity, 0f..0.8f, "%.2f") { update(cur.copy(ghostHandOpacity = it)) }

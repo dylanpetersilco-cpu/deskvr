@@ -235,8 +235,10 @@ class DirectTouchTest {
     @Test fun defaultRenderPlanHasNoPointerOrCursor() {
         val layers = RenderPlan.layers(DeskVrSettings())
         assertTrue(layers.none { it in RenderPlan.POINTER_LIKE })
-        // Default look: ghost hands (white, see-through, outlined), not the camera cut-out.
-        assertTrue(RenderLayer.GHOST_HANDS in layers)
+        // Default look: the animated 3D hand (DECISIONS 123), not the camera cut-out.
+        assertTrue(RenderLayer.ANIMATED_HANDS in layers)
+        assertFalse(RenderLayer.GHOST_HANDS in layers)
+        assertTrue(RenderLayer.GHOST_HANDS in RenderPlan.layers(DeskVrSettings(handLook = HandLook.GHOST)))
         assertFalse(RenderLayer.REAL_HANDS_CUTOUT in layers)
         assertTrue(RenderLayer.REAL_HANDS_CUTOUT in RenderPlan.layers(DeskVrSettings(handLook = HandLook.REAL)))
         assertTrue(RenderLayer.DEBUG_POINTER in RenderPlan.layers(DeskVrSettings(debugShowPointer = true)))

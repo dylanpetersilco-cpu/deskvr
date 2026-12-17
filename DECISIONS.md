@@ -762,3 +762,29 @@ over the button or hadn't dragged; Dylan holds pinches 0.5-2 s (today's log: dra
 the fingers moved the aim off a small dock button and the press was dropped. They now act on the pinch closing,
 as the app menu icons already did (that fixed the same complaint there), and each press is logged
 ("Panel button: Dock environment").
+
+## 123. Animated hands: a rendered 3D hand, never camera pixels in an environment (17 Dec)
+
+Dylan, 17 Dec, in the goggles: "when I see my hand in front of things, I see a slight cutout of the real world,
+and I don't want that at all ... in the environments I should see my hand and nothing else", and asked for an
+animated hand "like in the Meta Quest 3", kept as a choice next to Ghost, Real and Skeleton. He picked the look
+on a card: pale, slightly see-through.
+
+- New hand look ANIMATED (settings "Hand look: Animated", now the default; key bumped to hand_look_v4 so the old
+  Ghost default moves over). core HandMesh builds a hand every frame from the 21 tracked joints: a sphere per
+  knuckle, a tapered tube per finger bone, a rounded slab palm and a short forearm stub faded out at the wrist.
+  The joints drive the shape directly, so every finger bends as tracked and nothing can drift from the pinch.
+- Each joint sits on the same sight line the touch ray uses for that point of the camera picture (same geometry
+  and touch calibration), at the palm's estimated depth (smoothed) plus the tracker's relative depth, so the
+  drawn pinch lands where the pinch cursor is. Stereo now gives the hand real depth.
+- Drawn after every screen and panel with nothing able to hide it (hands always in front, Dylan 10-11 Dec),
+  with its own depth pre-pass so overlapping pieces read as one surface. Look: light grey with a soft white rim,
+  a thin darker edge so it shows on white pages, ~62% opaque, thumb and index tips glow as they pinch, a blue
+  tint while holding a window.
+- In a virtual environment the camera looks (Ghost, Real, Both) are drawn as the animated hand instead
+  (RenderPlan inEnvironment), so no real-room pixels can appear around the hand there. In your room they work
+  as before. Skeleton and Off are unchanged.
+- Gesture recognition, pinch, click, grab and the touch rays are untouched: only the drawing changed.
+- Open-source check: a skinned hand model (e.g. the MIT WebXR input-profile hands) was considered, but fitting
+  its bones to 21 camera points needs retargeting that bends fingers wrongly and can drift from the pinch point;
+  the joint-driven mesh needs no outside code or assets. Cost: ~3,000 vertices for two hands, two small draws.

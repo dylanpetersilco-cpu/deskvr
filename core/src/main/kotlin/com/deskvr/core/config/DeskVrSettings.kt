@@ -13,7 +13,12 @@ enum class CameraLens { MAIN_WIDE, ULTRAWIDE }
  * REAL: your real hands from the camera, cut out and drawn in front of the screens.
  * VIRTUAL: translucent glow skeleton. BOTH: real hands with a soft glow outline. OFF: nothing drawn.
  */
-enum class HandLook { GHOST, REAL, VIRTUAL, BOTH, OFF }
+/**
+ * How your hands are drawn. ANIMATED = a rendered 3D hand moved by the tracked joints, no camera pixels at
+ * all (DECISIONS 123, the default). GHOST and REAL use the camera picture of your hand; VIRTUAL is the
+ * skeleton. In a virtual environment the camera looks are swapped for ANIMATED (see RenderPlan).
+ */
+enum class HandLook { GHOST, REAL, VIRTUAL, BOTH, OFF, ANIMATED }
 
 /**
  * How the headset reaches the Windows PC. USB (default) uses `adb reverse`, so the PC is 127.0.0.1:
@@ -113,7 +118,7 @@ data class DeskVrSettings(
     val haptics: Boolean = true,
     val glassBlur: Boolean = true,
     // Hands and direct touch
-    val handLook: HandLook = HandLook.GHOST,
+    val handLook: HandLook = HandLook.ANIMATED,
     val hoverGlow: Boolean = true,
     /** Hand cut-out size multiplier (1 = default thickness). */
     val handMaskSize: Float = 1.0f,

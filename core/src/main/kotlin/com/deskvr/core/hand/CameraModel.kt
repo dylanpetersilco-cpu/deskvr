@@ -122,6 +122,10 @@ class HandProjector(
         return cameraOffset + intrinsics.pixelToPoint(h.px(index), h.py(index), d)
     }
 
+    /** MediaPipe's relative depth of landmark [index] in metres at palm depth [depth] (negative = nearer). */
+    fun relativeDepth(h: HandLandmarks, index: Int, depth: Float): Float =
+        h.xyz[index * 3 + 2] * h.imageWidth / intrinsics.fx * depth
+
     /** All 21 landmarks in the world frame given head rotation at capture time. */
     fun landmarksInWorld(h: HandLandmarks, head: Quat, headPos: Vec3 = Vec3.ZERO): Array<Vec3> {
         val depth = palmDepth(h)
