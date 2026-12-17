@@ -718,6 +718,35 @@ walked and re-recognising a picture depends on light and how flat/detailed the s
 screens to come back within a few cm when the landmark is seen, and only seat-relative (tens of cm) when
 it isn't. None of this has been tried on the phone yet.
 
+## Show the VR view on the PC (17 December 2026)
+
+Dylan (17 Dec) asked to see on his laptop what the person in VR sees whenever the phone is connected,
+and left the details to us.
+
+MV1. **One view, the recording's view.** The phone draws the same single first-person view as "Record
+what you see" (R1, R3: from between the eyes, no lens distortion, 16:9, as wide as the camera picture
+fills), with screens, hands in front, panels, environments and the floating camera, straight into a
+hardware H.264 encoder's input surface on the headset's own GL context. 1280x720 at 30 a second,
+5 Mbit/s, no B-frames, low-latency mode (960x540 if the encoder refuses 720p). No sound.
+MV2. **Rides the existing encrypted link.** A new WebSocket path /mirror on the control port, behind the
+same token and pinned TLS as /hands and /control, so it reaches the PC over the USB cable (adb reverse
+already covers that port) or Wi-Fi. One message per encoded picture; the PC decodes each with PyAV
+(FFmpeg, already shipped for screen streaming) as a whole packet, so no picture waits for the next.
+MV3. **The phone only works while someone watches.** The link stays open whenever the PC is paired;
+the PC sends {"type":"watch","on":true} only while its window is open and "on":false when it closes, and
+the phone creates or frees the encoder to match. A picture that fails to decode makes the PC ask for a
+key frame (at most once a second). When the link is backed up (>256 KB waiting), the phone skips drawing
+pictures rather than falling behind. In VR a toast says when your view starts and stops showing on the
+PC, like casting on a standalone headset.
+MV4. **"Show VR view" button in the DeskVR PC window and tray.** A separate, resizable window
+("DeskVR: VR view") keeps the picture's 16:9 shape at any size; double-click or F11 for full screen, Esc
+to leave. A status line says whether the headset is connected, waiting, live (pictures a second), or
+paused (phone screen off). Opening by itself when a headset connects is a tick box, off by default
+(config mirror_auto_open); when on it opens once per connection, so closing it sticks.
+MV5. **Not in DeX mode** (no PC there). Older PC apps refuse /mirror; the phone retries every 8 s and
+nothing else changes. Untested on the S23 and on his laptop: the encoder settings, the extra GPU cost of
+a third view at 30 a second, and the window's frame rate on his laptop.
+
 ## Things deliberately left out
 
 39. **Position tracking (6DoF)**: on by default since 10 Dec (Dylan's choice); room pinning needs it (P1).

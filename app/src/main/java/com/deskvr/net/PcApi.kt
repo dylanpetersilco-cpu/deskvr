@@ -254,6 +254,13 @@ class PcApi(
         return client.newWebSocket(Request.Builder().url(url.toString().replaceFirst("https", "wss")).build(), listener)
     }
 
+    /** Opens the "Show VR view" link: the PC says when to send, the headset's view goes to the PC as H.264. */
+    fun openMirror(controlPort: Int, listener: WebSocketListener): WebSocket {
+        val url = HttpUrl.Builder().scheme("https").host(host().trim()).port(controlPort)
+            .addPathSegment("mirror").addQueryParameter("token", token().trim()).build()
+        return client.newWebSocket(Request.Builder().url(url.toString().replaceFirst("https", "wss")).build(), listener)
+    }
+
     /** Client for the long poll: waits up to 20 s on the PC, so it needs a longer read timeout. */
     private val pollClient: OkHttpClient by lazy { client.newBuilder().readTimeout(30, TimeUnit.SECONDS).build() }
 

@@ -53,6 +53,7 @@ import deskvr_common as common
 import deskvr_cursor as cursor
 import deskvr_displays as displays
 import deskvr_hands as hands
+import deskvr_mirror as mirror
 import deskvr_headset as headset
 import deskvr_modes as modes
 import deskvr_pairing as pairing
@@ -751,6 +752,7 @@ def run_ws_server(cfg: common.Config, host, ssl_context: ssl.SSLContext | None =
                   hand_service: hands.HandService | None = None) -> None:
     """WebSocket server on control_port, always running:
     /hands   hand tracking on this PC (pictures in, hand points out),
+    /mirror  the headset's own view, shown in the PC's "What the headset sees" window,
     /control mouse/keyboard from VR, refused unless allow_control is true in config.json."""
     import websockets
 
@@ -778,6 +780,16 @@ def run_ws_server(cfg: common.Config, host, ssl_context: ssl.SSLContext | None =
                 await hands.serve_connection(ws, hand_service)
             finally:
                 print(f"Hand tracking for {addr}: stopped")
+            return
+        if url.path == "/mirror":
+            print(f"Headset view link from {addr}: open")
+            try:
+                await mirror.serve_connection(ws)
+            except Exception as e:  # link dropped (cable pulled, app closed)
+                if "ConnectionClosed" not in type(e).__name__:
+                    raise
+            finally:
+                print(f"Headset view link from {addr}: closed")
             return
         if not cfg.allow_control:
             await ws.close(code=4003, reason="mouse and keyboard control is off on this PC")

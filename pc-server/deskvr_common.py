@@ -47,6 +47,9 @@ class Config:
     hands_on_pc: bool = True
     # Ctrl+Alt+Shift shortcuts on this PC's keyboard that move/resize the screen you look at in the headset.
     headset_shortcuts: bool = True
+    # Open the VR view window by itself each time a headset connects. Off by default: the "Show VR view"
+    # button opens it (Dylan left the details to us on 17 Dec); it works whenever the headset is connected.
+    mirror_auto_open: bool = False
     # Displays (1-based, Windows order) the PC window's "What the phone can show" has unticked.
     disabled_monitors: list[int] = field(default_factory=list)
     token: str = field(default_factory=lambda: secrets.token_urlsafe(9))

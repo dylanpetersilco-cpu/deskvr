@@ -193,7 +193,13 @@ The cable carries data, not video, so any USB-C cable that transfers data works.
    circle button next to Recenter). A red dot shows top-left while it runs; pinch the same button
    (now a square, "Stop recording") to finish. The video is a normal 1080p 16:9 MP4 with your
    microphone, one view (not the two lens views), in the phone's Gallery under **Movies/DeskVR**.
-7. The hand-pose app menu has **Browser, Claude, YouTube, Disney+, Instagram, PC Screen** and
+7. **Watch the VR view on the PC**: in the DeskVR window on the PC, press **Show VR view** (also in
+   the tray menu). A window opens with what the person in the headset sees, live: one view, not the
+   two lens views, no sound. Drag its edges to resize; double-click or F11 for full screen, Esc to
+   leave it. Works whenever the headset is connected to the PC (USB cable or Wi-Fi pairing). The phone
+   only sends its view while this window is open, and says "Your view is showing on the PC" in VR.
+   Tick **Open by itself when the headset connects** if you want it to pop up every time.
+8. The hand-pose app menu has **Browser, Claude, YouTube, Disney+, Instagram, PC Screen** and
    **Recenter** (two rows).
 
 ## 5e. Samsung DeX mode (phone only, no PC)

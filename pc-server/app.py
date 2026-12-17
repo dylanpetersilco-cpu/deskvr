@@ -2,7 +2,8 @@
 DeskVR-PC window and tray icon (tkinter + pystray).
 
 Shows: status, the pairing QR code, which monitors/windows are shared, mouse/keyboard control
-(OFF by default), Add/Remove virtual monitors, Start with Windows (OFF by default) and Quit.
+(OFF by default), Add/Remove virtual monitors, Start with Windows (OFF by default), "Show VR view" (the
+headset's live view in a window of its own) and Quit.
 Closing the window hides it to the tray; Quit stops streaming.
 """
 from __future__ import annotations
@@ -15,6 +16,8 @@ import webbrowser
 from tkinter import messagebox, ttk
 
 import deskvr_common as common
+import deskvr_mirror as mirror
+import deskvr_mirror_window as mirror_window
 import server
 import vdd
 
@@ -52,7 +55,7 @@ class App:
         self.root = tk.Tk()
         self.root.title("DeskVR")
         self.root.configure(bg=BG)
-        self.root.geometry("520x940")
+        self.root.geometry("520x1040")
         self.root.protocol("WM_DELETE_WINDOW", self.hide)
         style = ttk.Style(self.root)
         style.theme_use("clam")
@@ -61,6 +64,9 @@ class App:
         style.configure("TButton", background=CARD, foreground=FG, padding=8)
         style.map("TButton", background=[("active", ACCENT)])
         self.tray = None
+        self.mirror_win = None
+        # The headset connection the mirror window last opened for (it opens once per connection).
+        self._mirror_opened_for = 0
         self._build()
 
     # ------------------------------------------------------------------ layout
@@ -98,6 +104,18 @@ class App:
         self.usb_btn.pack(anchor="w", padx=12, pady=(4, 10))
         self.hands_status = self._label(cable, "", 10, MUTED)
         self.hands_status.pack(fill="x", padx=12, pady=(0, 10))
+
+        watch = tk.Frame(r, bg=CARD)
+        watch.pack(fill="x", padx=16, pady=(0, 10))
+        self._label(watch, "VR view (what the headset sees)", 12, bold=True).pack(fill="x", padx=12, pady=(10, 0))
+        self.mirror_status = self._label(watch, "", 10, MUTED)
+        self.mirror_status.pack(fill="x", padx=12)
+        wrow = tk.Frame(watch, bg=CARD)
+        wrow.pack(fill="x", padx=12, pady=(4, 10))
+        ttk.Button(wrow, text="Show VR view", command=self.open_mirror).pack(side="left")
+        self.mirror_auto_var = tk.BooleanVar(value=self.srv.cfg.mirror_auto_open)
+        ttk.Checkbutton(wrow, text="Open by itself when the headset connects", variable=self.mirror_auto_var,
+                        command=self.save_mirror_auto).pack(side="left", padx=10)
 
         share = tk.Frame(r, bg=BG)
         share.pack(fill="x", padx=16)
@@ -178,11 +196,41 @@ class App:
             self.usb_status.configure(text=link.status)
             if link.adb:
                 self.usb_btn.pack_forget()
+        self.tick_mirror()
         hs = getattr(self.srv, "hand_service", None)
         if hs is not None and hs._checked:
             self.hands_status.configure(text="Hand tracking runs on this PC." if hs.model_path else
                                         f"Hand tracking runs on the phone ({hs.reason}).")
         self.root.after(1000, self.tick)
+
+    # ------------------------------------------------------------------ headset view (mirror)
+
+    def tick_mirror(self):
+        hub = mirror.HUB
+        if hub.phone_connected:
+            self.mirror_status.configure(text="Headset connected. " + (
+                "Showing its view." if self.mirror_win is not None else "Press Show VR view to watch it."))
+            # Once per connection, so closing the window keeps it closed until the headset connects again.
+            if self.srv.cfg.mirror_auto_open and self.mirror_win is None \
+                    and self._mirror_opened_for != hub.connection_number:
+                self._mirror_opened_for = hub.connection_number
+                self.open_mirror()
+        else:
+            self.mirror_status.configure(text="Shows the headset's view live when DeskVR runs on the phone.")
+
+    def open_mirror(self):
+        if self.mirror_win is not None:
+            self.mirror_win.lift()
+            return
+        self._mirror_opened_for = mirror.HUB.connection_number
+        self.mirror_win = mirror_window.MirrorWindow(self.root, on_close=self._mirror_closed)
+
+    def _mirror_closed(self):
+        self.mirror_win = None
+
+    def save_mirror_auto(self):
+        self.srv.cfg.mirror_auto_open = bool(self.mirror_auto_var.get())
+        self.srv.save()
 
     def get_usb_tools(self):
         import deskvr_usb as usb
@@ -304,6 +352,7 @@ class App:
             pass
         menu = pystray.Menu(
             pystray.MenuItem("Show DeskVR", lambda *_: self.root.after(0, self.show), default=True),
+            pystray.MenuItem("Show VR view", lambda *_: self.root.after(0, self.open_mirror)),
             pystray.MenuItem("Get the phone app", lambda *_: self.open_app_page()),
             pystray.MenuItem("Quit", lambda *_: self.root.after(0, self.quit)),
         )

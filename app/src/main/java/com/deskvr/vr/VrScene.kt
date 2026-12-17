@@ -96,6 +96,7 @@ import com.deskvr.gl.Draw
 import com.deskvr.gl.RenderTarget
 import com.deskvr.record.EncoderSurface
 import com.deskvr.record.ViewRecorder
+import com.deskvr.mirror.MirrorStreamer
 import com.deskvr.core.render.FramePacer
 import com.deskvr.core.render.RecordingSpec
 import com.deskvr.gl.Shaders
@@ -325,6 +326,11 @@ class VrScene(
     private val recPassRect = FloatArray(4)
     /** True while the recording view is being drawn (animations step only in the eye passes). */
     private var recordingPass = false
+    /** "Show VR view" on the PC (MV1-MV5): your first-person view, sent while the PC's window is open. */
+    private val mirror = MirrorStreamer(pcApi) { pcControlPort() }
+    private var mirrorPacer = FramePacer()
+    /** True while the PC's view is drawn: it shows what you see, so the floating camera is in it. */
+    private var mirrorPass = false
 
     // matrices
     private val proj = FloatArray(16)
@@ -439,6 +445,8 @@ class VrScene(
     fun release() {
         stopRecording("VR closed")
         releaseEncoderSurface()
+        mirror.pause()
+        mirror.releaseEncoder()
         screens.forEach { it.content.releaseGl(); it.releaseChrome() }
         screens.clear()
         glass?.release(); glass = null
@@ -1358,6 +1366,7 @@ class VrScene(
 
     /** Listens for PC keyboard shortcuts while the headset is running (a long poll, so it works over USB too). */
     fun startEventPolling() {
+        if (!dexMode) mirror.resume()
         if (eventsRunning || dexMode) return
         eventsRunning = true
         val gen = eventsGeneration.incrementAndGet()
@@ -1380,7 +1389,7 @@ class VrScene(
         }, "deskvr-pc-events").apply { isDaemon = true }.start()
     }
 
-    fun stopEventPolling() { eventsRunning = false; eventsGeneration.incrementAndGet() }
+    fun stopEventPolling() { eventsRunning = false; eventsGeneration.incrementAndGet(); mirror.pause() }
 
     /** Control port of the PC app (hand tracking and input), as the PC reported it. */
     fun pcControlPort(): Int = pcInfo?.controlPort ?: knownControlPort()
@@ -2554,6 +2563,7 @@ class VrScene(
             if (recorder != null) drawRecordingDot(nowMs)
         }
         recordFrameIfDue(nowMs)
+        mirrorFrameIfDue(nowMs)
         // Distortion pass, side by side.
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
         GLES30.glViewport(0, 0, viewW, viewH)
@@ -2649,7 +2659,7 @@ class VrScene(
             GLES30.glDepthMask(true)
         }
         // The floating camera sits in the room (a screen can hide it); the tabletop model floats in front.
-        if (tpCam.placed && !recordingPass) drawCameraObject(nowMs)
+        if (tpCam.placed && (!recordingPass || mirrorPass)) drawCameraObject(nowMs)
         if (tabletop.open) drawTabletop(nowMs)
         // Your hand over the screens AND the menu and panels (10 Dec recording: the app menu was drawn over
         // his hand). No depth test, so nothing can hide it. Hands in front is a hard rule (Dylan: without it
@@ -3023,15 +3033,7 @@ class VrScene(
                 if (!ok) { Log.e(TAG, "Encoder surface stopped taking frames"); rec.stop() }
                 return
             }
-            val showPass = roomShown()
-            computePassRect(recPassRect)
-            val hfov = RecordingSpec.horizontalFovDeg(showPass, recPassRect[2], recPassRect[3], recPassRect[0], recPassRect[1], 20f)
-            EyeGeometry.perspective(RecordingSpec.verticalFovDeg(hfov), rec.width.toFloat() / rec.height, 0.05f, 100f, recProj)
-            Matrix.setIdentityM(eyeT, 0)
-            Matrix.multiplyMM(view, 0, eyeT, 0, rot, 0)
-            if (headPos != Vec3.ZERO) Matrix.translateM(view, 0, -headPos.x, -headPos.y, -headPos.z)
-            Matrix.multiplyMM(draw.viewProj, 0, recProj, 0, view, 0)
-            Matrix.multiplyMM(headLockedVP, 0, recProj, 0, eyeT, 0)
+            setFirstPersonView(rec.width, rec.height)
             val ok = surf.frame(nowNs) {
                 GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
                 GLES30.glViewport(0, 0, rec.width, rec.height)
@@ -3040,6 +3042,47 @@ class VrScene(
             }
             if (!ok) { Log.e(TAG, "Encoder surface stopped taking frames"); rec.stop() }
         }
+    }
+
+    /**
+     * Matrices for the single first-person view (recording and the PC's "VR view"): from between the eyes,
+     * no lens distortion, as wide as the camera picture fills (R3).
+     */
+    private fun setFirstPersonView(width: Int, height: Int) {
+        computePassRect(recPassRect)
+        val hfov = RecordingSpec.horizontalFovDeg(roomShown(), recPassRect[2], recPassRect[3], recPassRect[0], recPassRect[1], 20f)
+        EyeGeometry.perspective(RecordingSpec.verticalFovDeg(hfov), width.toFloat() / height, 0.05f, 100f, recProj)
+        Matrix.setIdentityM(eyeT, 0)
+        Matrix.multiplyMM(view, 0, eyeT, 0, rot, 0)
+        if (headPos != Vec3.ZERO) Matrix.translateM(view, 0, -headPos.x, -headPos.y, -headPos.z)
+        Matrix.multiplyMM(draw.viewProj, 0, recProj, 0, view, 0)
+        Matrix.multiplyMM(headLockedVP, 0, recProj, 0, eyeT, 0)
+    }
+
+    /**
+     * "Show VR view" (MV1): while the PC's window is open, draws the same first-person view as the
+     * recording into the PC link's encoder, at the rate the PC asked for (30 a second).
+     */
+    private fun mirrorFrameIfDue(nowMs: Long) {
+        if (dexMode) return
+        mirror.ensureConnected()
+        when (mirror.ensureEncoder()) {
+            1 -> { mirrorPacer = FramePacer(mirror.running?.fps ?: 30); showMessage("Your view is showing on the PC", nowMs, icon = "pcLink") }
+            -1 -> showMessage("Your view stopped showing on the PC", nowMs, icon = "pcLink")
+        }
+        if (mirror.running == null) return
+        val nowNs = System.nanoTime()
+        if (!mirrorPacer.due(nowNs)) return
+        val surf = mirror.surfaceIfReady() ?: return
+        val w = mirror.width; val h = mirror.height
+        setFirstPersonView(w, h)
+        val ok = surf.frame(nowNs) {
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+            GLES30.glViewport(0, 0, w, h)
+            recordingPass = true; mirrorPass = true
+            try { renderEye(nowMs) } finally { recordingPass = false; mirrorPass = false }
+        }
+        if (!ok) { Log.e(TAG, "PC view: encoder surface stopped taking frames"); mirror.failed() }
     }
 
     /** A small red dot near the top left of your view while recording (not in the video itself). */
