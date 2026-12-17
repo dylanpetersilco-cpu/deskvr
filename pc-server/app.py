@@ -1,7 +1,7 @@
 """
 DeskVR-PC window and tray icon (tkinter + pystray).
 
-Shows: status, the pairing QR code, which monitors/windows are shared, mouse/keyboard control
+Shows: status, "Show VR view" (the headset's own view, live), the pairing QR code, which monitors/windows are shared, mouse/keyboard control
 (OFF by default), Add/Remove virtual monitors, Start with Windows (OFF by default) and Quit.
 Closing the window hides it to the tray; Quit stops streaming.
 """
@@ -52,7 +52,7 @@ class App:
         self.root = tk.Tk()
         self.root.title("DeskVR")
         self.root.configure(bg=BG)
-        self.root.geometry("520x940")
+        self.root.geometry("520x990")
         self.root.protocol("WM_DELETE_WINDOW", self.hide)
         style = ttk.Style(self.root)
         style.theme_use("clam")
@@ -74,6 +74,9 @@ class App:
         self._label(r, "DeskVR", 18, bold=True).pack(fill="x", padx=16, pady=(14, 0))
         self.status = self._label(r, "Starting…", 10, MUTED)
         self.status.pack(fill="x", padx=16)
+        ttk.Button(r, text="Show VR view (see what the headset sees)", command=self.show_vr_view).pack(
+            anchor="w", padx=16, pady=(8, 0))
+        self.vr_window = None
 
         card = tk.Frame(r, bg=CARD)
         card.pack(fill="x", padx=16, pady=10)
@@ -287,6 +290,16 @@ class App:
     def open_app_page(self):
         webbrowser.open(f"http://{self.srv.hosts[0]}:{self.srv.cfg.port}/")
 
+    # ------------------------------------------------------------------ VR view
+
+    def show_vr_view(self):
+        """Opens (or brings forward) the live headset view window."""
+        if self.vr_window is not None and self.vr_window.alive:
+            self.vr_window.top.deiconify()
+            self.vr_window.top.lift()
+            return
+        self.vr_window = VrViewWindow(self.root, self.srv.vrview)
+
     # ------------------------------------------------------------------ tray
 
     def start_tray(self):
@@ -304,6 +317,7 @@ class App:
             pass
         menu = pystray.Menu(
             pystray.MenuItem("Show DeskVR", lambda *_: self.root.after(0, self.show), default=True),
+            pystray.MenuItem("Show VR view", lambda *_: self.root.after(0, self.show_vr_view)),
             pystray.MenuItem("Get the phone app", lambda *_: self.open_app_page()),
             pystray.MenuItem("Quit", lambda *_: self.root.after(0, self.quit)),
         )
@@ -327,6 +341,54 @@ class App:
             if self.tray is not None:
                 self.tray.stop()
             self.root.destroy()
+
+
+class VrViewWindow:
+    """A resizable window showing the headset's view live (deskvr_vrview). The phone sends only while it is open."""
+
+    def __init__(self, root, hub):
+        self.hub = hub
+        self.alive = True
+        self.top = tk.Toplevel(root)
+        self.top.title("DeskVR - VR view")
+        self.top.configure(bg="black")
+        self.top.geometry("960x580")
+        self.top.minsize(320, 200)
+        self.top.protocol("WM_DELETE_WINDOW", self.close)
+        self.picture = tk.Label(self.top, bg="black")
+        self.picture.pack(fill="both", expand=True)
+        self.caption = tk.Label(self.top, text="", bg=BG, fg=MUTED, anchor="w", font=("Segoe UI", 9))
+        self.caption.pack(fill="x")
+        self._seq = -1
+        self._shown = None
+        self._size = None
+        hub.open_viewer()
+        self._tick()
+
+    def _tick(self):
+        if not self.alive:
+            return
+        seq, img = self.hub.latest()
+        box = (max(1, self.picture.winfo_width()), max(1, self.picture.winfo_height()))
+        if img is not None and (seq != self._seq or box != self._size) and self.hub.headset_connected:
+            from PIL import ImageTk
+            self._seq, self._size = seq, box
+            # Fit inside the window, keeping the picture's shape.
+            k = min(box[0] / img.width, box[1] / img.height)
+            w, h = max(1, int(img.width * k)), max(1, int(img.height * k))
+            self._shown = ImageTk.PhotoImage(img.resize((w, h)))
+            self.picture.configure(image=self._shown, text="")
+        elif img is None or not self.hub.headset_connected:
+            self.picture.configure(image="", text="", fg=MUTED)
+        self.caption.configure(text="  " + self.hub.status())
+        self.top.after(33, self._tick)
+
+    def close(self):
+        if not self.alive:
+            return
+        self.alive = False
+        self.hub.close_viewer()
+        self.top.destroy()
 
 
 def run(srv) -> int:
