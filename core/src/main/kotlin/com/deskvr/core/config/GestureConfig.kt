@@ -10,7 +10,7 @@ data class GestureConfig(
     // CardboardXR's pinch study (same measure, MediaPipe hand model) read about 0.23 while pinched
     // and 1.8-2.1 open, and settled on 0.4 / 0.8 (adopted from the Windows-first branch, DECISIONS D-B3).
     // Dylan's S23 + PC MediaPipe (10 Dec 2026): pinched 0.14-0.35, open 0.54-1.3.
-    val pinchCloseRatio: Float = 0.40f,
+    val pinchCloseRatio: Float = 0.37f, // 17 Dec: was 0.40 (false clicks); 0.37 is the tightest that still catches every recorded real pinch
     val pinchOpenRatio: Float = 0.65f,
     /**
      * When the index finger is half curled (reach between [pinchIndexMinReach] and [pinchIndexOpenReach]) a
@@ -19,7 +19,7 @@ data class GestureConfig(
      */
     val pinchCloseCurledRatio: Float = 0.30f,
     val pinchIndexOpenReach: Float = 0.75f,
-    val pinchCloseDebounceMs: Long = 35,
+    val pinchCloseDebounceMs: Long = 70, // 17 Dec: was 35; a pinch must read closed for ~2 hand results
     val pinchOpenDebounceMs: Long = 60,
     /** A pinch only counts while the index fingertip is at least this far from the palm (so a fist is never a pinch). */
     val pinchIndexMinReach: Float = 0.45f,

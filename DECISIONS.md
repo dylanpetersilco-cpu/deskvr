@@ -851,3 +851,9 @@ saw your real hand in the room. Now each hand stays where it was last seen and f
 headset fades a lost hand, and snaps back the moment tracking returns. A tracker result with non-finite numbers
 keeps the last good hand instead of dropping it. Both drawing passes share one depth (`invariant gl_Position`).
 Only drawing changed: pinch, click and grab still act only on live tracking. Log: "Hand drawing: ... drawn=N".
+
+## 128. Pinch a little less sensitive (17 Dec)
+Dylan: "some false clicks happening". The pinch now has to close a bit tighter (0.37 palm widths, was 0.40) and
+read closed for 70 ms (was 35, about two hand results instead of one). Both values are the strictest that still
+turn every recorded real pinch of his into a click (GestureRegressionTest, RealHandThresholdsTest,
+PinchScenariosTest: 0.36 already misses some). Saved gesture settings are reset to these (GESTURE_VERSION 8).
