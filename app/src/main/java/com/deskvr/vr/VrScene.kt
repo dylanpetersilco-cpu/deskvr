@@ -439,8 +439,6 @@ class VrScene(
     fun release() {
         stopRecording("VR closed")
         releaseEncoderSurface()
-        stopLiveView()
-        liveView.close()
         screens.forEach { it.content.releaseGl(); it.releaseChrome() }
         screens.clear()
         glass?.release(); glass = null
@@ -2610,7 +2608,6 @@ class VrScene(
             if (recorder != null) drawRecordingDot(nowMs)
         }
         recordFrameIfDue(nowMs)
-        liveViewFrameIfDue(nowMs)
         // Distortion pass, side by side.
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
         GLES30.glViewport(0, 0, viewW, viewH)
@@ -3080,63 +3077,23 @@ class VrScene(
                 if (!ok) { Log.e(TAG, "Encoder surface stopped taking frames"); rec.stop() }
                 return
             }
-            val ok = drawFirstPerson(surf, rec.width, rec.height, nowMs, nowNs)
+            val showPass = roomShown()
+            computePassRect(recPassRect)
+            val hfov = RecordingSpec.horizontalFovDeg(showPass, recPassRect[2], recPassRect[3], recPassRect[0], recPassRect[1], 20f)
+            EyeGeometry.perspective(RecordingSpec.verticalFovDeg(hfov), rec.width.toFloat() / rec.height, 0.05f, 100f, recProj)
+            Matrix.setIdentityM(eyeT, 0)
+            Matrix.multiplyMM(view, 0, eyeT, 0, rot, 0)
+            if (headPos != Vec3.ZERO) Matrix.translateM(view, 0, -headPos.x, -headPos.y, -headPos.z)
+            Matrix.multiplyMM(draw.viewProj, 0, recProj, 0, view, 0)
+            Matrix.multiplyMM(headLockedVP, 0, recProj, 0, eyeT, 0)
+            val ok = surf.frame(nowNs) {
+                GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+                GLES30.glViewport(0, 0, rec.width, rec.height)
+                recordingPass = true
+                try { renderEye(nowMs) } finally { recordingPass = false }
+            }
             if (!ok) { Log.e(TAG, "Encoder surface stopped taking frames"); rec.stop() }
         }
-    }
-
-    /** Your own view, from between the eyes (no eye offset, no lens warp), into an encoder surface. GL thread. */
-    private fun drawFirstPerson(surf: EncoderSurface, width: Int, height: Int, nowMs: Long, nowNs: Long): Boolean {
-        val showPass = roomShown()
-        computePassRect(recPassRect)
-        val hfov = RecordingSpec.horizontalFovDeg(showPass, recPassRect[2], recPassRect[3], recPassRect[0], recPassRect[1], 20f)
-        EyeGeometry.perspective(RecordingSpec.verticalFovDeg(hfov), width.toFloat() / height, 0.05f, 100f, recProj)
-        Matrix.setIdentityM(eyeT, 0)
-        Matrix.multiplyMM(view, 0, eyeT, 0, rot, 0)
-        if (headPos != Vec3.ZERO) Matrix.translateM(view, 0, -headPos.x, -headPos.y, -headPos.z)
-        Matrix.multiplyMM(draw.viewProj, 0, recProj, 0, view, 0)
-        Matrix.multiplyMM(headLockedVP, 0, recProj, 0, eyeT, 0)
-        return surf.frame(nowNs) {
-            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
-            GLES30.glViewport(0, 0, width, height)
-            recordingPass = true
-            try { renderEye(nowMs) } finally { recordingPass = false }
-        }
-    }
-
-    // ------------------------------------------------------------------ "Show VR view" on the PC (DECISIONS 130)
-
-    private val liveView = com.deskvr.record.LiveView(pcApi) { pcControlPort() }
-    private var liveSurface: EncoderSurface? = null
-    private val livePacer = FramePacer(com.deskvr.record.LiveView.FPS)
-
-    /**
-     * Per frame: keeps the PC link open and, while the PC's VR view window is open, draws your view into the
-     * live encoder ~30 times a second. Nothing is encoded while no window is open.
-     */
-    private fun liveViewFrameIfDue(nowMs: Long) {
-        liveView.ensureConnected()
-        val want = liveView.wanted
-        if (!want) { if (liveSurface != null || liveView.encoding) stopLiveView(); return }
-        if (liveSurface == null) {
-            val input = liveView.startEncoder() ?: return
-            liveSurface = try { EncoderSurface(input) } catch (e: Exception) {
-                Log.e(TAG, "VR view: encoder surface refused", e); liveView.stopEncoder(); input.release(); return
-            }
-            livePacer.reset()
-            showMessage("Showing your view on the PC", nowMs, icon = "record")
-        }
-        val nowNs = System.nanoTime()
-        if (!livePacer.due(nowNs)) return
-        val surf = liveSurface ?: return
-        if (!drawFirstPerson(surf, liveView.width, liveView.height, nowMs, nowNs)) { Log.e(TAG, "VR view: surface stopped"); stopLiveView() }
-    }
-
-    /** GL thread: ends the live view's encoder (the link to the PC stays open). */
-    private fun stopLiveView() {
-        liveSurface?.let { try { it.release() } catch (e: Exception) { Log.w(TAG, "VR view surface release", e) } }
-        liveSurface = null
-        liveView.stopEncoder()
     }
 
     /** A small red dot near the top left of your view while recording (not in the video itself). */

@@ -28,7 +28,6 @@ Endpoints (all need the token, as X-DeskVR-Token or ?token=..., except /pair, /h
 UDP 47620: answers "DESKVR-FIND 1" so the headset can find this PC on Wi-Fi.
 USB: run with adb installed and the phone plugged in; ports are forwarded with adb reverse.
 Optional mouse/keyboard control (OFF by default) on wss://<ip>:<control_port>/control?token=...
-Headset view for the "Show VR view" window: wss://<ip>:<control_port>/vrview?token=... (deskvr_vrview.py)
 """
 from __future__ import annotations
 
@@ -61,7 +60,6 @@ import deskvr_perf as perf
 import deskvr_tls as tls
 import deskvr_usb as usb
 import deskvr_video as video
-import deskvr_vrview as vrview
 import deskvr_windows as capture_windows
 
 # A viewer going away: plain sockets raise the first three; over TLS it is an SSL EOF.
@@ -750,10 +748,9 @@ class DeskVrHTTPServer(ThreadingHTTPServer):
 # ---------------------------------------------------------------- optional control
 
 def run_ws_server(cfg: common.Config, host, ssl_context: ssl.SSLContext | None = None,
-                  hand_service: hands.HandService | None = None, vrview_hub: vrview.VrViewHub | None = None) -> None:
+                  hand_service: hands.HandService | None = None) -> None:
     """WebSocket server on control_port, always running:
     /hands   hand tracking on this PC (pictures in, hand points out),
-    /vrview  the headset's own view, live, for the "Show VR view" window (deskvr_vrview.py),
     /control mouse/keyboard from VR, refused unless allow_control is true in config.json."""
     import websockets
 
@@ -781,16 +778,6 @@ def run_ws_server(cfg: common.Config, host, ssl_context: ssl.SSLContext | None =
                 await hands.serve_connection(ws, hand_service)
             finally:
                 print(f"Hand tracking for {addr}: stopped")
-            return
-        if url.path == "/vrview":
-            if vrview_hub is None:
-                await ws.close(code=4004, reason="no VR view window on this PC")
-                return
-            print(f"VR view link from {addr}: open")
-            try:
-                await vrview.serve_connection(ws, vrview_hub)
-            finally:
-                print(f"VR view link from {addr}: closed")
             return
         if not cfg.allow_control:
             await ws.close(code=4003, reason="mouse and keyboard control is off on this PC")
@@ -1032,8 +1019,6 @@ class Services:
         self.servers: list[ThreadingHTTPServer] = []
         self.usb: usb.UsbLink | None = None
         self.hand_service: hands.HandService | None = None
-        # The headset's live view for the "Show VR view" window (phone sends only while a window is open).
-        self.vrview = vrview.VrViewHub()
         self.error: str | None = None
         Handler.cfg = cfg
         Handler.pair = pairing.Pairing()
@@ -1108,7 +1093,7 @@ class Services:
         self.hand_service = hands.HandService(APP_DIR, enabled=cfg.hands_on_pc)
         # Check (and fetch the model) early, so the first headset doesn't wait for it.
         threading.Thread(target=self.hand_service.available, daemon=True).start()
-        threading.Thread(target=run_ws_server, args=(cfg, self.hosts, ctx, self.hand_service, self.vrview), daemon=True).start()
+        threading.Thread(target=run_ws_server, args=(cfg, self.hosts, ctx, self.hand_service), daemon=True).start()
         if cfg.headset_shortcuts:
             headset.ShortcutListener(EVENTS).start()
         for srv in self.servers:

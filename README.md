@@ -195,14 +195,6 @@ The cable carries data, not video, so any USB-C cable that transfers data works.
    microphone, one view (not the two lens views), in the phone's Gallery under **Movies/DeskVR**.
 7. The hand-pose app menu has **Browser, Claude, YouTube, Disney+, Instagram, PC Screen** and
    **Recenter** (two rows).
-8. **Two-finger scroll**: hold your pointer and middle finger out and together (ring and little finger
-   curled), point them at any screen (PC, web, DeX app) and move your hand. Fingers up scrolls the page
-   down, fingers down scrolls up, and left/right scrolls sideways. Flick and open your fingers and the page
-   keeps gliding. It never clicks. Phone Settings > **Two-finger scroll** turns it off or reverses it.
-   Pinch-and-drag still scrolls as before.
-9. **Show VR view on the PC**: in the DeskVR window on the PC, click **Show VR view** (also in the tray
-   menu). A window shows what the headset sees, live, whenever the phone is connected (USB cable or
-   Wi-Fi). No sound. The phone only sends the picture while that window is open.
 
 ## 5e. Samsung DeX mode (phone only, no PC)
 

@@ -857,31 +857,3 @@ Dylan: "some false clicks happening". The pinch now has to close a bit tighter (
 read closed for 70 ms (was 35, about two hand results instead of one). Both values are the strictest that still
 turn every recorded real pinch of his into a click (GestureRegressionTest, RealHandThresholdsTest,
 PinchScenariosTest: 0.36 already misses some). Saved gesture settings are reset to these (GESTURE_VERSION 8).
-
-## 129. Two-finger scroll (17 Dec)
-Dylan asked for a new scroll gesture: pointer and middle finger held together, moved to scroll. His answers
-before it was built: it sits ALONGSIDE pinch-drag scrolling (pinch is unchanged), works on EVERY screen (PC,
-web, DeX), and scrolls sideways too. Left to us: the fingers aim at a screen the same way a pinch does (no
-need to reach it), and a flick keeps the page gliding.
-- Pose: index and middle out (reach > 0.80), ring and pinky curled (< 0.70), index tip to middle tip under
-  0.40 palm widths (side by side; a V sign is ~0.6+ and is NOT a scroll). Hysteresis while scrolling (tips may
-  part to 0.55, fingers straighten 0.10 less); 100 ms debounce. Checked after PINCH and FIST, so clicking and
-  grabbing are unchanged (TwoFingerScrollTest).
-- Direction, as he described it: fingers UP scrolls the page DOWN, fingers DOWN scrolls UP, right moves you
-  left. That is the content following the fingers. Setting "Reverse direction" flips both axes.
-- Starts only on screen content (never a button, the dock or a panel) and can never click: holding the pose
-  still and opening does nothing. Aim is the point between the two fingertips; 1.2% screen slop; gain 1.5.
-- Each screen scrolls through its own drag handling: PC screens as wheel notches (vertical and horizontal)
-  with KineticScroll glide; web and DeX as a real touch drag with their native fling.
-- Untested on hardware. Log lines: "Two-finger scroll: start / moving / end".
-
-## 130. Show VR view on the PC (17 Dec)
-Dylan: "a feature that lets me see what the person sees in VR on my laptop whenever it's connected". Built as
-a **Show VR view** button in the DeskVR PC window (and tray menu) opening a resizable window. Our picks (he
-left them to us): one eye's view, the same picture as "Record what you see" (flat 16:9, no lens warp), no
-sound. The phone keeps a WebSocket to the PC (wss /vrview, pinned TLS, works over USB via adb reverse) and
-encodes 1280x720 30 fps H.264 at 4 Mbit/s ONLY while a window is open (the PC says want on/off), so an unwatched
-headset costs nothing. Key frames carry SPS/PPS; a slow link skips to the next key frame; the PC decodes with
-PyAV and drops/asks for a key frame if it falls behind. Tests: pc-server/tests/test_vrview.py (real H.264 over
-the encrypted socket). Phone side untested on hardware; log tag DeskVR-LiveView.
-
