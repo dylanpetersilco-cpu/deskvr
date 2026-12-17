@@ -45,10 +45,10 @@ class HandMeshRenderer {
     private val far = floatArrayOf(0f, 0f, 1f, 0f)
 
     /** One hand to draw this eye. [joints] are the same world points the mesh was built from. */
-    class Item(val mesh: HandMesh, val joints: Array<Vec3>, val pinch: Float, val held: Boolean)
+    class Item(val mesh: HandMesh, val joints: Array<Vec3>, val pinch: Float, val held: Boolean, val alpha: Float = 1f)
 
     /** Draws [items] for the current eye. [viewProj]: the eye's world view-projection. */
-    fun draw(items: List<Item>, viewProj: FloatArray, alpha: Float) {
+    fun draw(items: List<Item>, viewProj: FloatArray) {
         if (items.isEmpty()) return
         // The eye's position: the point the projection sends to infinity, read back from the matrix
         // (works for both eyes and the recording view without passing the view separately).
@@ -60,7 +60,6 @@ class HandMeshRenderer {
         GLES30.glUseProgram(program)
         GLES30.glUniformMatrix4fv(uVp, 1, false, viewProj, 0)
         GLES30.glUniform3f(uEye, ex, ey, ez)
-        GLES30.glUniform1f(uAlpha, alpha)
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vbo)
         GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, ibo)
         val stride = HandMesh.FLOATS_PER_VERTEX * 4
@@ -83,6 +82,7 @@ class HandMeshRenderer {
             GLES30.glUniform3f(uTipB, j[8].x, j[8].y, j[8].z)
             GLES30.glUniform1f(uPinch, item.pinch.coerceIn(0f, 1f))
             GLES30.glUniform1f(uHeld, if (item.held) 1f else 0f)
+            GLES30.glUniform1f(uAlpha, item.alpha.coerceIn(0f, 1f))
             // Pass 1: the hand's own depth only. Pass 2: colour where that nearest surface is.
             GLES30.glColorMask(false, false, false, false)
             GLES30.glDepthFunc(GLES30.GL_LESS)
@@ -125,6 +125,8 @@ in vec3 aPos;
 in vec3 aNormal;
 uniform mat4 uVp;
 out vec3 vWorld;
+// Both passes must land on exactly the same depth, or the colour pass loses to the hand's own depth.
+invariant gl_Position;
 out vec3 vNormal;
 void main() {
     vWorld = aPos;
