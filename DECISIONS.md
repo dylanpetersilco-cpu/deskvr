@@ -886,3 +886,24 @@ Dylan: "some false clicks happening". The pinch now has to close a bit tighter (
 read closed for 70 ms (was 35, about two hand results instead of one). Both values are the strictest that still
 turn every recorded real pinch of his into a click (GestureRegressionTest, RealHandThresholdsTest,
 PinchScenariosTest: 0.36 already misses some). Saved gesture settings are reset to these (GESTURE_VERSION 8).
+
+## 129. Hand smoothing that follows quickly and stays steady (18 Dec)
+Dylan: make the hand tracking "just a bit better". Measured first on a simulated 30 Hz hand stream with MediaPipe-
+sized jitter (core test HandTrackingBenchmark; no recorded raw hand streams exist): the old smoothing (one One Euro
+filter per number, speed measured in 0..1 image units, beta 0.02) never let its cutoff rise above ~1.5 Hz, so a
+moving hand trailed by ~3.8 degrees and a pinch was seen ~230 ms after the fingers met.
+New core HandSmoother, per hand: speed in palm widths per second (same at any distance), the hand split into its
+position (palm centre) and its shape (landmarks relative to the palm), each with its own cutoff, one cutoff for all
+landmarks so the hand keeps its shape, a 2.5 palm-widths/s deadband so wobble never counts as movement, and state
+kept through a missed result of up to 250 ms (it used to restart from a raw sample). Defaults 0.8 Hz / 4.0 / 2.0.
+Simulated, old -> new: still wobble 0.062 -> 0.047 deg; moving lag 3.8 -> 0.5 deg; position predicted 40 ms ahead
+off by 4.3 -> 0.8 deg; pinch seen 231 -> 99 ms after the fingers meet (slow pinch 224 -> 102); false pinches from a
+loosely half-closed hand sweeping about, 12 -> 5 in 5 minutes; light quick taps (gap just 0.30, 120 ms) caught
+0/40 -> 28/40. Pinch thresholds (0.37, 70 ms) unchanged. Settings sliders renamed and saved under new keys
+(g_hand_smooth_*_v2) so the old 1.5 / 0.02 values are not read back. Idea of per-hand filtering from Google's
+MediaPipe hand graph (Apache-2.0); no code copied.
+
+## 130. Clicks land where you pointed before pinching (18 Dec)
+Pre-pinch aim rewind 120 -> 200 ms. From fingers starting to close to the pinch being recognised takes ~195-295 ms
+(70 ms debounce included); at 120 ms the saved aim was already mid-close and the click landed 2.3-2.7 degrees off.
+With 200 ms and the new smoothing it lands within 0.1 degree for 90, 150 and 250 ms pinches (HandTrackingBenchmarkTest).

@@ -75,10 +75,12 @@ data class GestureConfig(
     // Open-palm recenter.
     val recenterHoldMs: Long = 1500,
 
-    // One Euro filter on landmarks.
-    val oneEuroMinCutoff: Float = 1.5f,
-    val oneEuroBeta: Float = 0.02f,
-    val oneEuroDCutoff: Float = 1.0f,
+    // Hand smoothing (core.filter.HandSmoother, 18 Dec, DECISIONS 129): Hz while still, extra Hz per palm width a
+    // second of movement, Hz of the speed estimate. Was a per-number One Euro at 1.5 / 0.02 / 1.0 in image units,
+    // which trailed a moving hand by ~100 ms (HandTrackingBenchmarkTest).
+    val oneEuroMinCutoff: Float = 0.8f,
+    val oneEuroBeta: Float = 4.0f,
+    val oneEuroDCutoff: Float = 2.0f,
 
     // Hand geometry.
     val palmWidthMeters: Float = 0.085f,
@@ -151,5 +153,8 @@ data class GestureConfig(
         grabSmoothing = grabSmoothing.coerceIn(0f, 1f),
         depthMinCutoff = depthMinCutoff.coerceIn(0.1f, 3f),
         palmWidthMeters = palmWidthMeters.coerceIn(0.06f, 0.11f),
+        oneEuroMinCutoff = oneEuroMinCutoff.coerceIn(0.2f, 3f),
+        oneEuroBeta = oneEuroBeta.coerceIn(0f, 10f),
+        oneEuroDCutoff = oneEuroDCutoff.coerceIn(0.5f, 5f),
     )
 }
