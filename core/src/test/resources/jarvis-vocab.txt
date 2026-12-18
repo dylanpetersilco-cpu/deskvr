@@ -24,6 +24,7 @@ big
 bigger
 bit
 black
+blossoms
 bottom
 bring
 browser
@@ -32,9 +33,11 @@ call
 camera
 can
 cancel
+cave
 center
 change
 cheers
+cherry
 cinema
 claude
 clean
@@ -46,9 +49,11 @@ come
 command
 commands
 computer
+crystal
 curve
 curved
 cut
+deck
 deep
 delete
 desk
@@ -118,6 +123,7 @@ home
 how
 huge
 hundred
+hyperspace
 i
 im
 in
@@ -141,6 +147,7 @@ leave
 left
 let
 level
+light
 lights
 line
 list
@@ -288,11 +295,13 @@ smaller
 softer
 sound
 space
+speed
 spotify
 start
 status
 stick
 stop
+storm
 submit
 switch
 system
@@ -316,6 +325,7 @@ thirty
 this
 three
 through
+thunderstorm
 tidy
 time
 timer
@@ -335,11 +345,13 @@ use
 video
 view
 voice
+volcano
 volume
 vr
 wake
 wall
 want
+warp
 watch
 way
 web

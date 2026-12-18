@@ -69,6 +69,9 @@ class EnvParticles {
         // Petals tumbling down on the breeze.
         Environment.BLOSSOM -> Style(1400, floatArrayOf(0.35f, -0.4f, 0.15f), 0.55f, 0.04f, 14f,
             floatArrayOf(1f, 0.62f, 0.72f), floatArrayOf(1f, 0.85f, 0.9f), 0.65f)
+        // Jarvis's deck: a few tiny data motes rising slowly through the air.
+        Environment.JARVIS -> Style(700, floatArrayOf(0f, 0.08f, 0f), 0.15f, 0.018f, 12f,
+            floatArrayOf(0.3f, 0.8f, 1f), floatArrayOf(1f, 0.75f, 0.35f), 0.6f)
         else -> null   // Space: nothing near you in orbit (and Your room is the camera)
     }
 

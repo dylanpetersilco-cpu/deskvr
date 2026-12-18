@@ -383,6 +383,12 @@ class JarvisCatalog(sceneNames: List<String> = listOf("Work", "Film", "Gaming"))
                 Environment.NEON to listOf("the neon grid", "neon grid", "neon", "the grid"),
                 Environment.BLACK_HOLE to listOf("the black hole", "a black hole", "black hole"),
                 Environment.ALIEN to listOf("the alien world", "alien world", "another planet", "an alien world", "the alien planet"),
+                Environment.VOLCANO to listOf("the volcano", "a volcano", "volcano"),
+                Environment.STORM to listOf("the thunderstorm", "a thunderstorm", "thunderstorm", "the storm", "a storm"),
+                Environment.WARP to listOf("warp speed", "hyperspace", "light speed"),
+                Environment.CRYSTAL to listOf("the crystal cave", "crystal cave", "the cave"),
+                Environment.BLOSSOM to listOf("the cherry blossoms", "cherry blossoms", "the blossoms"),
+                Environment.JARVIS to listOf("your place", "your world", "your deck", "the jarvis deck", "jarvis world", "your home"),
             )
             for ((env, names) in places) for (n in names) {
                 for (t in listOf("take me to $n", "go to $n", "switch to $n", "$n environment", "show me $n", "change the environment to $n",

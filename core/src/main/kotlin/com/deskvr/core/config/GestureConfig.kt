@@ -78,8 +78,9 @@ data class GestureConfig(
     // Hand smoothing (core.filter.HandSmoother, 18 Dec, DECISIONS 129): Hz while still, extra Hz per palm width a
     // second of movement, Hz of the speed estimate. Was a per-number One Euro at 1.5 / 0.02 / 1.0 in image units,
     // which trailed a moving hand by ~100 ms (HandTrackingBenchmarkTest).
+    // 18 Dec afternoon (DECISIONS 136): beta 4.0 -> 2.5 for the hand's position (the fingers keep their own, HandSmoother).
     val oneEuroMinCutoff: Float = 0.8f,
-    val oneEuroBeta: Float = 4.0f,
+    val oneEuroBeta: Float = 2.5f,
     val oneEuroDCutoff: Float = 2.0f,
 
     // Hand geometry.

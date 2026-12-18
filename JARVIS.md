@@ -1,7 +1,8 @@
 # Jarvis and scenes
 
-Jarvis is DeskVR's voice assistant. It runs **entirely on the phone**: no internet, no account, nothing
-paid, nothing recorded or sent anywhere. It has its own screen in VR (dock > **Jarvis**, or the hand menu),
+Jarvis is DeskVR's voice assistant. Its listening runs **entirely on the phone**: no internet, no account,
+nothing recorded. The one exception is its voice: with a Gemini API key saved (see "Jarvis's voice"), the
+text of each reply is sent to Google to be spoken in a Gemini voice. It has its own screen in VR (dock > **Jarvis**, or the hand menu),
 and it controls everything the hands, dock and menu can.
 
 ## Talking to Jarvis
@@ -25,12 +26,27 @@ Commands that need words of your own (search, type, save a scene under a new nam
 | Pages | run the scroll command · scroll down / up / left / right · scroll down a little · page down · scroll to the top / bottom · keep scrolling · stop · click · go back · go forward · reload · pause / play · full screen · type ... · press enter · delete word |
 | All screens | close everything · show all · gather · row of three · two by two · tidy up · recenter · next screen · where are my screens |
 | Scenes | switch to Work / Film / Gaming (or any name you saved) · next scene · previous scene · save this scene · save this as Study · what scenes do I have |
-| World | take me to space / the mountaintop / the cinema ... · back to my room · show my room · hide my room · passthrough on / off · open the tabletop · show the keyboard · hide my hands · low power mode |
+| World | take me to space / the mountaintop / the cinema / the volcano ... · take me to your place (Jarvis's own deck) · back to my room · show my room · hide my room · passthrough on / off · open the tabletop · show the keyboard · hide my hands · low power mode |
 | Dictation | dictate · start whisper flow · stop dictating (see "Dictation" below) |
 | Recording | start recording · stop recording · place the camera · remove the camera · show VR view (on the PC) · close VR view |
 | Other | volume up / down · mute · sound on · what time is it · battery · status · set a timer for five minutes · cancel the timer · help · repeat that · go to sleep / wake up · exit VR |
 
 "Go to sleep" stops Jarvis reacting until you say "Jarvis, wake up".
+
+## Jarvis's voice
+
+- With no key, Jarvis talks with the phone's own text-to-speech (offline).
+- **Gemini voice**: Settings > Jarvis and scenes > paste your Gemini API key (from Google AI Studio) > **Save
+  key**, and pick a voice (default Charon). Jarvis's replies are then voiced by Gemini (`gemini-3.8-flash-tts`),
+  about 2-3 s per new sentence; lines it has said recently replay at once. No network, a refused key, or no
+  answer within 5 s: the phone's voice says it instead. The key is stored privately on the phone, never in the
+  debug report or logs.
+
+## Jarvis's place
+
+Dock > **Environment** > **Jarvis** (or "Jarvis, take me to your place"): a holographic deck with a glowing
+core ahead that pulses with your voice while Jarvis listens and with Jarvis's own while it answers. Jarvis's
+screen opens there. Jarvis still works in every other place and in your room.
 
 ## Dictation (Wispr Flow)
 

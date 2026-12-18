@@ -43,8 +43,9 @@ object HandTrackingBenchmark {
     }
 
     class New(minCutoff: Double = HandSmoother.DEFAULT_MIN_CUTOFF, beta: Double = HandSmoother.DEFAULT_BETA, deadband: Double = HandSmoother.DEFAULT_DEADBAND,
-              dCutoff: Double = HandSmoother.DEFAULT_D_CUTOFF) : Smoother {
-        private val f = HandSmoother(minCutoff, beta, dCutoff, deadband)
+              dCutoff: Double = HandSmoother.DEFAULT_D_CUTOFF, shapeDeadband: Double = HandSmoother.DEFAULT_SHAPE_DEADBAND,
+              shapeBeta: Double = HandSmoother.DEFAULT_SHAPE_BETA) : Smoother {
+        private val f = HandSmoother(minCutoff, beta, dCutoff, deadband, shapeDeadband = shapeDeadband, shapeBeta = shapeBeta)
         override fun filter(xyz: FloatArray, tSec: Double) = f.filter(xyz, tSec, HandFixtures.W, HandFixtures.H)
         override fun missing(tSec: Double) = f.missing(tSec)
     }

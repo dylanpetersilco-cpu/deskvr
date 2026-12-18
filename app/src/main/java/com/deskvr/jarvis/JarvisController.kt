@@ -48,6 +48,8 @@ class JarvisController(
     private var timerEndsAtMs = 0L
     private var timerMinutes = 0
     var speaks = true
+    /** Gemini voice settings (the key itself is in GeminiKey, never in the settings). */
+    fun setVoice(useGemini: Boolean, model: String, voice: String) { speaker.useGemini = useGemini; speaker.setGeminiVoice(model, voice) }
     @Volatile var enabled = false
         private set
 
@@ -65,7 +67,14 @@ class JarvisController(
         override fun onLevel(level: Float) { this@JarvisController.level = level }
     })
 
+    /** Jarvis is speaking now (its Jarvis place pulses). Any thread. */
+    @Volatile var talking = false
+        private set
+    /** Microphone is open and listening. */
+    val listening: Boolean get() = enabled && voiceState == JarvisVoice.State.LISTENING
+
     private val speaker = JarvisSpeaker(context) { talking ->
+        this.talking = talking
         // Stop listening while talking, and a little after (the room echoes).
         if (talking) voice.muted = true
         else post { mutedUntilMs = SystemClock.uptimeMillis() + 250L }

@@ -989,3 +989,41 @@ screen there). Pinches are touches, typing goes to it, it moves and resizes like
   screen starts empty. Whether One UI's launcher shows there is unknown until tried on the S23.
 - Notifications are not mirrored (Dylan turned down phone notifications in VR on 15 Dec).
 - Leaving VR now always stops the helper (it used to only in DeX mode), so the display never lingers.
+
+## 136. Steady hands again: whole-hand prediction, calmer position filter (18 Dec, afternoon)
+Dylan, first goggles session with test-0cf74b8: "the hands are starting to look kind of crazy, moving and really
+looking weird". Cause, measured (core test HandJitterTest, simulated phone-model wobble, hand predicted 50 ms
+ahead as the headset does): the morning's snappier HandSmoother (129) let more wobble through, and
+LandmarkPredictor then pushed each of the 21 landmarks along its own last-two-results velocity (up to ~1.8x),
+so fingers shook and stretched. Morning build vs before 18 Dec, drawn-hand shake: still 5.6 vs 3.0 px a frame,
+moving 7.9 vs 3.1, finger-shape wobble 4.5 vs 2.2, 5.6 px swing past a hand that stops; at 1.5x the wobble
+14.6 vs 4.5.
+- LandmarkPredictor now moves the whole hand as one piece by the palm centre's averaged velocity, and not at all
+  below 1 palm width a second (fading in to 3).
+- HandSmoother: position beta 4 -> 2.5, deadband 2.5 -> 4 palm widths/s; finger shape gets its own beta 6 and
+  deadband 3, and its speed is read from the pinch gap and the five fingertips moving together (wobble cancels)
+  instead of the fastest single fingertip.
+- Now: still 0.9 px, moving 2.3, shape 1.3, overshoot 0.3 (1.5x wobble: 3.1 / 4.4); a head turn trails ~1.6 deg
+  (was 3.1 before 18 Dec, 0.5 this morning). Clicks unchanged or better: pinch seen 99 ms, slow 99 ms, light quick
+  taps missed 1/40 (12 this morning), false pinches 5.
+- Animated hand: depth eased over 120 ms whatever the frame rate (was 30% a frame, ~no smoothing at 72 fps),
+  fingertip glow eased so a one-frame gesture flip doesn't flash. Settings keys g_hand_smooth_*_v3 (a saved 4.0
+  from the morning must not come back).
+- Not yet seen on hardware. The phone log of that session also showed hands found in only 32-97% of camera
+  frames and a frame-rate dip (72 -> 18 fps) as the hands appeared: separate, still open.
+
+## 137. Jarvis's own place and Gemini voice (18 Dec)
+- Environment JARVIS ("Jarvis", holographic deck): night-blue void, hex wall, glossy deck with turning rings and a
+  scan sweep, a holographic core 6 m ahead (live layer env_jarvis_live.glsl, uniform uJarvis = loudness, talking,
+  listening) that pulses with your voice while Jarvis listens and with its own while it talks. Choosing it opens
+  Jarvis's screen. Jarvis stays reachable everywhere (voice, dock, menu). "Jarvis, take me to your place / your
+  world / your deck"; the five 18 Dec places were added to Jarvis's place names too (words checked against the
+  Vosk model).
+- Gemini voice: Dylan asked for "a cool voice" with his Gemini API key. core.jarvis.GeminiTts builds the
+  generateContent request (model gemini-3.8-flash-tts, voice Charon, a style line of our own wording: no impression
+  of any character) and reads the WAV answer; app jarvis.GeminiVoice plays it (AudioTrack), caches the last 40
+  lines, times out after 5 s and falls back to the phone's voice. Verified against the live API with his key from
+  the cloud: HTTP 200, 24 kHz WAV, ~2.5 s for a sentence.
+- The key is NOT in DeskVrSettings (the debug report prints those): GeminiKey keeps it in private preferences
+  "jarvis_gemini". Settings > Jarvis and scenes: paste key (hidden), Save/Remove, voice choice, model name.
+  Never committed, never logged.

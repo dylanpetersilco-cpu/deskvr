@@ -32,6 +32,10 @@ class HandSmoother(
     /** Speeds below this (palm widths a second) are tracking wobble, not movement, and don't open the filter. */
     var deadband: Double = DEFAULT_DEADBAND,
     var keepThroughGapMs: Long = 250L,
+    /** Like [deadband], for the finger shape (fingertip speed relative to the palm). */
+    var shapeDeadband: Double = DEFAULT_SHAPE_DEADBAND,
+    /** Like [beta], for the finger shape: kept high so a pinch is seen quickly. */
+    var shapeBeta: Double = DEFAULT_SHAPE_BETA,
 ) {
     private val n = LM.COUNT * 3
     /** Filtered palm centre (x, y, z). */
@@ -86,13 +90,21 @@ class HandSmoother(
         val palm = palmScalePx(xyz, imageWidth.toFloat(), imageHeight.toFloat()).toDouble().coerceAtLeast(1.0)
         // Speeds from raw sample to raw sample (the filtered value lags and would under-read them), palm widths a second.
         val move = hypot((c[0] - prevRawCentre[0]) * w, (c[1] - prevRawCentre[1]) * h) / palm / dt
-        fun tipSpeed(t: Int) = hypot((rel[t * 3] - prevRawShape[t * 3]) * w, (rel[t * 3 + 1] - prevRawShape[t * 3 + 1]) * h) / palm / dt
-        val fingers = maxOf(tipSpeed(LM.THUMB_TIP), tipSpeed(LM.INDEX_TIP))
+        // How fast the fingers are really changing shape, read so tracking wobble cancels out (18 Dec afternoon):
+        // the pinch gap opening or closing (thumb tip to index tip), and all five fingertips moving together
+        // relative to the palm (a fist curling, a hand opening). The fastest single fingertip, used in the morning,
+        // read every wobble as movement and let it through.
+        fun gap(a: DoubleArray) = hypot((a[LM.THUMB_TIP * 3] - a[LM.INDEX_TIP * 3]) * w, (a[LM.THUMB_TIP * 3 + 1] - a[LM.INDEX_TIP * 3 + 1]) * h)
+        val gapRate = kotlin.math.abs(gap(rel) - gap(prevRawShape)) / palm / dt
+        var mx = 0.0; var my = 0.0
+        for (t in TIPS) { mx += (rel[t * 3] - prevRawShape[t * 3]) * w; my += (rel[t * 3 + 1] - prevRawShape[t * 3 + 1]) * h }
+        val together = hypot(mx, my) / TIPS.size / palm / dt
+        val fingers = maxOf(gapRate, together)
         val aD = alpha(dCutoff, dt)
         moveHat = aD * move + (1 - aD) * moveHat
         fingerHat = aD * fingers + (1 - aD) * fingerHat
         val moveCut = minCutoff + beta * (moveHat - deadband).coerceAtLeast(0.0)
-        val shapeCut = minCutoff + beta * (fingerHat - deadband).coerceAtLeast(0.0)
+        val shapeCut = minCutoff + shapeBeta * (fingerHat - shapeDeadband).coerceAtLeast(0.0)
         lastMoveCutoffHz = moveCut; lastShapeCutoffHz = shapeCut
         val aM = alpha(moveCut, dt); val aS = alpha(shapeCut, dt)
         c.copyInto(prevRawCentre); rel.copyInto(prevRawShape)
@@ -109,13 +121,21 @@ class HandSmoother(
     }
 
     companion object {
-        // Tuned on HandTrackingBenchmark (simulated 30 Hz MediaPipe stream): still wobble 0.047 deg (was 0.062),
-        // moving lag 0.5 deg (was 3.8), pinch seen ~100 ms after the fingers meet (was ~230), fewer false pinches.
+        // Tuned on HandTrackingBenchmark (simulated 30 Hz MediaPipe stream), 18 Dec twice:
+        //  - morning (DECISIONS 129): beta 4 / deadband 2.5 for position and shape. Pinch seen ~100 ms after the
+        //    fingers meet (was ~230), but with the phone's real, larger wobble and the old per-landmark prediction the
+        //    drawn hand shook (Dylan: "kind of crazy").
+        //  - afternoon (DECISIONS 136): position beta 2.5 / deadband 4 (wobble and head sway no longer open the
+        //    filter); shape beta 6 / deadband 3 (steadier fingers, a pinch still seen just as fast).
+        //    HandJitterTest has the numbers.
         const val DEFAULT_MIN_CUTOFF = 0.8
-        const val DEFAULT_BETA = 4.0
+        const val DEFAULT_BETA = 2.5
         const val DEFAULT_D_CUTOFF = 2.0
-        const val DEFAULT_DEADBAND = 2.5
+        const val DEFAULT_DEADBAND = 4.0
+        const val DEFAULT_SHAPE_DEADBAND = 3.0
+        const val DEFAULT_SHAPE_BETA = 6.0
         private val PALM = intArrayOf(LM.WRIST, LM.INDEX_MCP, LM.MIDDLE_MCP, LM.RING_MCP, LM.PINKY_MCP)
+        private val TIPS = intArrayOf(LM.THUMB_TIP, LM.INDEX_TIP, LM.MIDDLE_TIP, LM.RING_TIP, LM.PINKY_TIP)
 
         private fun dist(xyz: FloatArray, a: Int, b: Int, w: Float, h: Float) =
             hypot((xyz[a * 3] - xyz[b * 3]) * w, (xyz[a * 3 + 1] - xyz[b * 3 + 1]) * h)

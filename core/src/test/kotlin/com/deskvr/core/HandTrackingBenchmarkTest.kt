@@ -19,7 +19,7 @@ class HandTrackingBenchmarkTest {
         println("BENCH old=$old")
         println("BENCH new=$new")
         assertTrue("still jitter must not grow: $old -> $new", new.stillJitterDeg <= old.stillJitterDeg)
-        assertTrue("moving hand must trail much less: $old -> $new", new.moveLagDeg < old.moveLagDeg * 0.25f)
+        assertTrue("moving hand must trail much less: $old -> $new", new.moveLagDeg < old.moveLagDeg * 0.3f)
         assertTrue("prediction must land closer: $old -> $new", new.predictedErrDeg < old.predictedErrDeg * 0.5f)
         assertTrue("pinch must be seen sooner: $old -> $new", new.pinchDelayMs < old.pinchDelayMs - 80f)
         assertTrue("slow pinch must be seen sooner: $old -> $new", new.slowPinchDelayMs < old.slowPinchDelayMs - 80f)

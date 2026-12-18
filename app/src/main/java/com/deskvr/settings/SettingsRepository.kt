@@ -71,8 +71,9 @@ class SettingsRepository(private val context: Context) {
         val webRearm = longPreferencesKey("g_web_rearm")
         // _v2 (18 Dec): the hand smoother's beta is now per palm width a second (HandSmoother), so values saved
         // for the old per-number filter (1.5 Hz / 0.02) must not be read back.
-        val euroMin = floatPreferencesKey("g_hand_smooth_min_v2")
-        val euroBeta = floatPreferencesKey("g_hand_smooth_beta_v2")
+        // _v3 (18 Dec afternoon, DECISIONS 136): new defaults; a saved 4.0 from the morning build made hands shake.
+        val euroMin = floatPreferencesKey("g_hand_smooth_min_v3")
+        val euroBeta = floatPreferencesKey("g_hand_smooth_beta_v3")
         val palmWidth = floatPreferencesKey("g_palm_width")
         val layout = stringPreferencesKey("saved_layout")
         /** DeX mode keeps its own screens (phone apps), separate from the PC layout. */
@@ -94,6 +95,9 @@ class SettingsRepository(private val context: Context) {
         val twoFingerReversed = booleanPreferencesKey("two_finger_scroll_reversed")
         val jarvisOn = booleanPreferencesKey("jarvis_enabled")
         val jarvisSpeaks = booleanPreferencesKey("jarvis_speaks")
+        val jarvisGemini = booleanPreferencesKey("jarvis_gemini_voice")
+        val jarvisGeminiModel = stringPreferencesKey("jarvis_gemini_model")
+        val jarvisVoiceName = stringPreferencesKey("jarvis_voice_name")
         val sceneSwipe = booleanPreferencesKey("scene_swipe")
         val wisprFlow = booleanPreferencesKey("wispr_flow")
         val wisprHotkey = stringPreferencesKey("wispr_hotkey")
@@ -150,7 +154,7 @@ class SettingsRepository(private val context: Context) {
             p[K.uiScale] = c.uiScale; p[K.reduceMotion] = c.reduceMotion; p[K.highContrast] = c.highContrast
             p[K.uiVolume] = c.uiSoundVolume; p[K.haptics] = c.haptics; p[K.blur] = c.glassBlur
             p[K.handLook] = c.handLook.name; p[K.hoverGlow] = c.hoverGlow
-            p[K.handsOn] = c.handTrackingEnabled; p[K.positionTracking] = c.positionTracking; p[K.environment] = c.environment; p[K.doubleTapRoom] = c.doubleTapRoom; p[K.twoFingerScroll] = c.twoFingerScroll; p[K.twoFingerReversed] = c.twoFingerScrollReversed; p[K.jarvisOn] = c.jarvisEnabled; p[K.jarvisSpeaks] = c.jarvisSpeaks; p[K.sceneSwipe] = c.sceneSwipe; p[K.wisprFlow] = c.wisprFlow; p[K.wisprHotkey] = c.wisprHotkey; p[K.handCompute] = c.handCompute.name; p[K.ghostFill] = c.ghostHandOpacity
+            p[K.handsOn] = c.handTrackingEnabled; p[K.positionTracking] = c.positionTracking; p[K.environment] = c.environment; p[K.doubleTapRoom] = c.doubleTapRoom; p[K.twoFingerScroll] = c.twoFingerScroll; p[K.twoFingerReversed] = c.twoFingerScrollReversed; p[K.jarvisOn] = c.jarvisEnabled; p[K.jarvisSpeaks] = c.jarvisSpeaks; p[K.jarvisGemini] = c.jarvisGeminiVoice; p[K.jarvisGeminiModel] = c.jarvisGeminiModel; p[K.jarvisVoiceName] = c.jarvisVoiceName; p[K.sceneSwipe] = c.sceneSwipe; p[K.wisprFlow] = c.wisprFlow; p[K.wisprHotkey] = c.wisprHotkey; p[K.handCompute] = c.handCompute.name; p[K.ghostFill] = c.ghostHandOpacity
             p[K.appsOnPc] = c.appsOnPc; p[K.mouseGaze] = c.mouseFollowsGaze
             p[K.maskSize] = c.handMaskSize; p[K.maskSoft] = c.handMaskSoftness
             p[K.calX] = c.touchCalOffsetX; p[K.calY] = c.touchCalOffsetY; p[K.calScale] = c.touchCalScale
@@ -258,6 +262,9 @@ class SettingsRepository(private val context: Context) {
             twoFingerScrollReversed = this[K.twoFingerReversed] ?: d.twoFingerScrollReversed,
             jarvisEnabled = this[K.jarvisOn] ?: d.jarvisEnabled,
             jarvisSpeaks = this[K.jarvisSpeaks] ?: d.jarvisSpeaks,
+            jarvisGeminiVoice = this[K.jarvisGemini] ?: d.jarvisGeminiVoice,
+            jarvisGeminiModel = this[K.jarvisGeminiModel] ?: d.jarvisGeminiModel,
+            jarvisVoiceName = this[K.jarvisVoiceName] ?: d.jarvisVoiceName,
             sceneSwipe = this[K.sceneSwipe] ?: d.sceneSwipe,
             wisprFlow = this[K.wisprFlow] ?: d.wisprFlow,
             wisprHotkey = this[K.wisprHotkey] ?: d.wisprHotkey,

@@ -77,6 +77,12 @@ data class DeskVrSettings(
     val jarvisEnabled: Boolean = true,
     /** Jarvis answers out loud (the phone's own text-to-speech). Off: answers only on its screen. */
     val jarvisSpeaks: Boolean = true,
+    /** Jarvis speaks with a Gemini voice when a Gemini API key is saved (18 Dec). The key is NOT kept here. */
+    val jarvisGeminiVoice: Boolean = true,
+    /** Gemini speech model (core.jarvis.GeminiTts.DEFAULT_MODEL unless changed). */
+    val jarvisGeminiModel: String = com.deskvr.core.jarvis.GeminiTts.DEFAULT_MODEL,
+    /** Gemini prebuilt voice name. */
+    val jarvisVoiceName: String = com.deskvr.core.jarvis.GeminiTts.DEFAULT_VOICE,
     /** Open palm toward you, swiped sideways: next / previous scene (18 Dec). */
     val sceneSwipe: Boolean = true,
     /** Dictate (dock, "Jarvis, dictate") presses Wispr Flow's hands-free shortcut on the PC (18 Dec). */

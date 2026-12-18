@@ -35,7 +35,9 @@ enum class Environment(
     STORM("Thunderstorm", "storm", "Lightning over the plains", floorY = -1.6f),
     WARP("Warp Speed", "warp", "Hyperspace, stars streaking", floorY = -1.5f, floorRadius = 7.0f),
     CRYSTAL("Crystal Cave", "crystal", "Glowing geode, still lake", floorY = -1.5f),
-    BLOSSOM("Cherry Blossoms", "blossom", "Golden hour, petals falling", floorY = -1.6f);
+    BLOSSOM("Cherry Blossoms", "blossom", "Golden hour, petals falling", floorY = -1.6f),
+    /** Jarvis's own place (18 Dec): a holographic deck whose core pulses with Jarvis's voice; opens its screen. */
+    JARVIS("Jarvis", "assistant", "Holographic deck, Jarvis's core", floorY = -1.5f);
 
     val hasFloor: Boolean get() = !floorY.isNaN()
 

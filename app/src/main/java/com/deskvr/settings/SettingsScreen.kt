@@ -158,13 +158,14 @@ fun SettingsScreen(
                 }
             }
             GlassSection("Jarvis and scenes") {
-                // The voice assistant: say "Jarvis, ..." (offline speech on the phone, nothing is sent anywhere).
+                // The voice assistant: say "Jarvis, ..." (offline listening on the phone; only with a Gemini key are its spoken replies sent to Google to be voiced).
                 SwitchRow("Jarvis voice assistant (say \"Jarvis, ...\")", cur.jarvisEnabled) {
                     update(cur.copy(jarvisEnabled = it))
                 }
                 SwitchRow("Jarvis answers out loud", cur.jarvisSpeaks) {
                     update(cur.copy(jarvisSpeaks = it))
                 }
+                GeminiVoiceRows(cur) { update(it) }
                 SwitchRow("Swipe an open palm sideways to change scene", cur.sceneSwipe) {
                     update(cur.copy(sceneSwipe = it))
                 }
@@ -310,8 +311,44 @@ private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Un
     }
 }
 
+/**
+ * Jarvis's Gemini voice (18 Dec): paste a Gemini API key (from Google AI Studio) and pick a voice. The key is
+ * saved apart from the other settings (GeminiKey) so it never shows up in the debug report.
+ */
 @Composable
+private fun GeminiVoiceRows(cur: DeskVrSettings, update: (DeskVrSettings) -> Unit) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var saved by remember { mutableStateOf(com.deskvr.jarvis.GeminiKey.get(ctx)) }
+    var typed by remember { mutableStateOf("") }
+    SwitchRow("Gemini voice for Jarvis (needs a Gemini API key and internet; phone voice otherwise)", cur.jarvisGeminiVoice) {
+        update(cur.copy(jarvisGeminiVoice = it))
+    }
+    if (!cur.jarvisGeminiVoice) return
+    Text(if (saved.isEmpty()) "No Gemini API key saved: Jarvis uses the phone's voice."
+        else "Gemini API key saved (${com.deskvr.jarvis.GeminiKey.masked(saved)}).", style = MaterialTheme.typography.bodyMedium)
+    OutlinedTextField(
+        value = typed,
+        onValueChange = { typed = it },
+        label = { Text(if (saved.isEmpty()) "Paste your Gemini API key" else "Paste a new key to replace it") },
+        singleLine = true,
+        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(enabled = typed.trim().length >= 20, onClick = {
+            com.deskvr.jarvis.GeminiKey.set(ctx, typed); saved = typed.trim(); typed = ""
+        }) { Text("Save key") }
+        if (saved.isNotEmpty()) OutlinedButton(onClick = { com.deskvr.jarvis.GeminiKey.set(ctx, ""); saved = "" }) { Text("Remove key") }
+    }
+    ChoiceRow("Jarvis's Gemini voice", com.deskvr.core.jarvis.GeminiTts.VOICES.map { (n, d) -> "$n ($d)" to n }, cur.jarvisVoiceName) {
+        update(cur.copy(jarvisVoiceName = it))
+    }
+    TextRow("Gemini speech model", cur.jarvisGeminiModel) { update(cur.copy(jarvisGeminiModel = it)) }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
+@Composable
 private fun <T> ChoiceRow(label: String, options: List<Pair<String, T>>, selected: T, onSelect: (T) -> Unit) {
     Column {
         Text(label, style = MaterialTheme.typography.bodyLarge)

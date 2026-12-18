@@ -39,6 +39,12 @@ class EnvironmentRenderer(private val context: Context) {
     private var drawWave = -1
     private var drawWaveMode = -1
     private var drawWaveTint = -1
+    private var drawJarvis = -1
+    /**
+     * Jarvis's state for the Jarvis place's live layer, set once a frame: loudness 0..1 (the microphone while it
+     * listens, or a voice-like pulse while it talks), talking 0/1, listening 0/1.
+     */
+    val jarvis = FloatArray(3)
     /** The wave between your room and the place (see core RoomFade): set once a frame by [setWave]. */
     private val wave = FloatArray(4)
     private var waveActive = false
@@ -171,6 +177,7 @@ class EnvironmentRenderer(private val context: Context) {
         GLES30.glUniform3f(drawWaveTint, tint[0], tint[1], tint[2])
         GLES30.glUniform3f(drawFloor, if (env.hasFloor) 1f else 0f, if (env.hasFloor) env.floorY else 0f, env.floorRadius)
         GLES30.glUniform1f(drawTime, t)
+        if (drawJarvis >= 0) GLES30.glUniform3f(drawJarvis, jarvis[0], jarvis[1], jarvis[2])
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_CUBE_MAP, cube)
         GLES30.glUniform1i(drawCube, 0)
@@ -223,6 +230,7 @@ class EnvironmentRenderer(private val context: Context) {
         drawWave = GLES30.glGetUniformLocation(drawProg, "uWave")
         drawWaveMode = GLES30.glGetUniformLocation(drawProg, "uWaveMode")
         drawWaveTint = GLES30.glGetUniformLocation(drawProg, "uWaveTint")
+        drawJarvis = GLES30.glGetUniformLocation(drawProg, "uJarvis")   // -1 except in the Jarvis place
     }
 
     private fun allocCube() {
@@ -301,6 +309,7 @@ class EnvironmentRenderer(private val context: Context) {
             Environment.WARP -> floatArrayOf(0.55f, 0.7f, 1f)
             Environment.CRYSTAL -> floatArrayOf(0.55f, 0.5f, 1f)
             Environment.BLOSSOM -> floatArrayOf(1f, 0.7f, 0.8f)
+            Environment.JARVIS -> floatArrayOf(0.3f, 0.8f, 1f)
             Environment.ROOM -> floatArrayOf(1f, 1f, 1f)
         }
 

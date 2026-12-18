@@ -306,6 +306,10 @@ class VrScene(
     private val handMeshes = mapOf(Hand.LEFT to com.deskvr.core.hand.HandMesh(), Hand.RIGHT to com.deskvr.core.hand.HandMesh())
     private val meshJoints = HashMap<Hand, Array<Vec3>>()
     private val meshDepth = HashMap<Hand, Float>()
+    /** When [meshDepth] was last updated (uptime ms), so its smoothing is the same at any frame rate. */
+    private val meshDepthMs = HashMap<Hand, Long>()
+    /** Fingertip glow per hand, eased so a pinch/fist flicker in the gesture doesn't flash the tips. */
+    private val meshGlow = HashMap<Hand, Float>()
     private val meshScratch = Array(LM.COUNT) { Vec3.ZERO }
     private val meshReady = HashSet<Hand>()
     /** When each hand's mesh was last rebuilt from tracking (uptime ms): a hand is held and faded through gaps. */
@@ -560,6 +564,14 @@ class VrScene(
         envRenderer?.let { r -> if (r.bakeStep()) environmentsPanel.preparing = null }
         val linearBefore = roomFade.linear
         if (!roomFade.environment.isVirtual || envRenderer?.ready == true) roomFade.step(dt * 1000f)
+        if (roomFade.environment == com.deskvr.core.env.Environment.JARVIS) envRenderer?.let { r ->
+            // The Jarvis place's core follows Jarvis: your voice while it listens, a speech-like beat while it talks.
+            val talkPulse = if (jarvis.talking) 0.55f + 0.45f * kotlin.math.abs(kotlin.math.sin(nowJarvisMs() / 95.0)).toFloat() else 0f
+            val target = maxOf(talkPulse, if (jarvis.listening) (jarvis.level * 1.4f).coerceIn(0f, 1f) else 0f)
+            r.jarvis[0] += (target - r.jarvis[0]) * (1f - kotlin.math.exp(-dt / 0.08f))
+            r.jarvis[1] = if (jarvis.talking) 1f else 0f
+            r.jarvis[2] = if (jarvis.listening) 1f else 0f
+        }
         // One place waved out to make room for the next: prepare the next one now (it waves in once baked).
         roomFade.takeSwitch()?.let { prepareEnvironment(it, nowMs) }
         // The wave starts where you are looking, and keeps that start while it runs.
@@ -844,8 +856,12 @@ class VrScene(
             if (!live && age > MESH_HOLD_MS) return@mapNotNull null
             val joints = meshJoints[h.hand] ?: return@mapNotNull null
             val alpha = if (live) 1f else (1f - age.toFloat() / MESH_HOLD_MS).coerceIn(0f, 1f)
-            val pinch = if (!h.present) 0f else if (h.gesture == HandGesture.PINCH) 1f
+            val target = if (!h.present) 0f else if (h.gesture == HandGesture.PINCH) 1f
                 else (1f - (((h.shape?.pinchRatio ?: 1f) - 0.15f) / 0.6f).coerceIn(0f, 1f)) * 0.6f
+            // Eased (about 60 ms up, 120 ms down) so a gesture that flips for a frame doesn't flash the fingertips.
+            val was = meshGlow[h.hand] ?: target
+            val pinch = was + (target - was) * if (target > was) 0.35f else 0.18f
+            meshGlow[h.hand] = pinch
             com.deskvr.gl.HandMeshRenderer.Item(handMeshes.getValue(h.hand), joints, pinch, grabs.held(h.hand) != null, alpha)
         }
     }
@@ -859,8 +875,14 @@ class VrScene(
     private fun buildHandMesh(h: HandRuntime, lm: com.deskvr.core.hand.HandLandmarks, geom: PassthroughGeometry, cal: TouchCalibration): Boolean {
         val proj = projector
         val raw = proj?.palmDepth(lm)?.takeIf { it.isFinite() }?.coerceIn(0.15f, 0.9f) ?: DEFAULT_HAND_DEPTH_M
+        // Eased over ~120 ms whatever the frame rate (it was 30% a frame: at 72 fps almost no smoothing, so palm-size
+        // wobble pumped the hand in and out). Only a jump of 30 cm (a new hand) is taken at once.
         val prev = meshDepth[h.hand]
-        val depth = if (prev == null || kotlin.math.abs(raw - prev) > 0.15f) raw else prev + (raw - prev) * 0.3f
+        val nowMs = SystemClock.uptimeMillis()
+        val dtMs = (nowMs - (meshDepthMs[h.hand] ?: nowMs)).coerceIn(0L, 100L)
+        meshDepthMs[h.hand] = nowMs
+        val depth = if (prev == null || kotlin.math.abs(raw - prev) > 0.30f) raw
+            else prev + (raw - prev) * (1f - kotlin.math.exp(-dtMs / 120f))
         meshDepth[h.hand] = depth
         // Built into a scratch array first: a bad result (non-finite numbers from the tracker or its
         // prediction) leaves the last good hand in place instead of a broken or missing one.
@@ -2301,6 +2323,8 @@ class VrScene(
     // ------------------------------------------------------------------ Jarvis (18 Dec)
 
     /** Opens Jarvis's screen in front of you, or brings the open one back. Returns what to say. */
+    private fun nowJarvisMs(): Long = SystemClock.uptimeMillis()
+
     private fun openJarvisScreen(nowMs: Long): String {
         screens.firstOrNull { it.state.kind == ScreenKind.JARVIS }?.let { e ->
             if (e.state.minimized) e.state = e.state.copy(minimized = false)
@@ -2319,6 +2343,7 @@ class VrScene(
     private fun startJarvis() = post {
         refreshSceneList() // scene names first, so "switch to Film" is understood from the first sentence
         jarvis.speaks = settings.jarvisSpeaks
+        jarvis.setVoice(settings.jarvisGeminiVoice, settings.jarvisGeminiModel, settings.jarvisVoiceName)
         jarvis.setEnabled(settings.jarvisEnabled)
     }
 
@@ -2845,6 +2870,8 @@ class VrScene(
         Log.i(TAG, "Environment: $env${roomFade.pending?.let { " (after the current place waves out)" } ?: ""}")
         showMessage(if (env.isVirtual) "${env.label}. Double-tap your goggles to see your room." else "Back in your room",
             nowMs, icon = env.icon)
+        // Jarvis's own place brings Jarvis's screen (Jarvis also stays reachable from every other place).
+        if (env == com.deskvr.core.env.Environment.JARVIS) openJarvisScreen(nowMs)
     }
 
     /** Bakes [env] (or frees the old place for ROOM). False, back in the room and said so, if the phone refused it. */

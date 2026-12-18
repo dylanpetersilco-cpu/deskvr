@@ -132,7 +132,7 @@ class EnvironmentsAndRoomTest {
         assertEquals(
             listOf(Environment.MOUNTAIN, Environment.SPACE, Environment.CINEMA, Environment.AURORA, Environment.OCEAN,
                 Environment.NEON, Environment.BLACK_HOLE, Environment.ALIEN, Environment.VOLCANO, Environment.STORM,
-                Environment.WARP, Environment.CRYSTAL, Environment.BLOSSOM),
+                Environment.WARP, Environment.CRYSTAL, Environment.BLOSSOM, Environment.JARVIS),
             Environment.virtual,
         )
     }
