@@ -65,7 +65,10 @@ class JarvisVoice(private val context: Context, private val listener: Listener) 
         pendingGrammar = JSONArray(grammar).toString()
         if (running) return
         running = true
-        thread = Thread({ loop() }, "deskvr-jarvis-ears").apply { isDaemon = true; start() }
+        // A new generation: an old thread still loading the model (stop() waits only a second) ends by itself
+        // instead of running beside this one and opening a second microphone.
+        val gen = ++generation
+        thread = Thread({ loop(gen) }, "deskvr-jarvis-ears").apply { isDaemon = true; start() }
     }
 
     /** Stops and frees the microphone and the model. Blocks up to a second. */
@@ -104,7 +107,9 @@ class JarvisVoice(private val context: Context, private val listener: Listener) 
         listener.onState(s, detail)
     }
 
-    private fun loop() {
+    @Volatile private var generation = 0
+
+    private fun loop(gen: Int) {
         setState(State.LOADING, "")
         var model: Model? = null
         var commands: Recognizer? = null
@@ -130,17 +135,17 @@ class JarvisVoice(private val context: Context, private val listener: Listener) 
             var wasMuted = false
             var lastPartial = ""
             var micRetryAtMs = 0L
-            while (running) {
+            while (running && gen == generation) {
                 pendingGrammar?.let { g -> pendingGrammar = null; commands!!.setGrammar(g); Log.i(TAG, "Command list updated") }
                 if (paused) {
-                    mic?.let { it.stop(); it.release() }; mic = null
+                    mic?.let { try { it.stop() } catch (_: Exception) {}; it.release() }; mic = null
                     setState(State.PAUSED, "")
                     Thread.sleep(100); continue
                 }
                 // Sound: from the recording, or our own microphone.
                 var n: Int
                 if (external) {
-                    mic?.let { it.stop(); it.release() }; mic = null
+                    mic?.let { try { it.stop() } catch (_: Exception) {}; it.release() }; mic = null
                     val chunk = externalQueue.poll(200, TimeUnit.MILLISECONDS) ?: continue
                     n = minOf(chunk.size, buf.size)
                     System.arraycopy(chunk, 0, buf, 0, n)
