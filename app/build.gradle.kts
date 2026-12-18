@@ -119,6 +119,9 @@ dependencies {
     implementation(libs.arcore)
     implementation(libs.shizuku.api)
     implementation(libs.shizuku.provider)
+    // Jarvis: offline speech (Vosk, brings JNA 5.18.1 as an aar) and its English model.
+    implementation(libs.vosk.android)
+    implementation(libs.vosk.model.en)
 
     testImplementation(libs.junit)
 }

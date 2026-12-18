@@ -1468,6 +1468,7 @@ class VrScene(
 
     /** Listens for PC keyboard shortcuts while the headset is running (a long poll, so it works over USB too). */
     fun startEventPolling() {
+        startJarvis()
         if (!dexMode) mirror.resume()
         if (eventsRunning || dexMode) return
         eventsRunning = true
@@ -1491,7 +1492,11 @@ class VrScene(
         }, "deskvr-pc-events").apply { isDaemon = true }.start()
     }
 
-    fun stopEventPolling() { eventsRunning = false; eventsGeneration.incrementAndGet(); mirror.pause() }
+    fun stopEventPolling() {
+        eventsRunning = false; eventsGeneration.incrementAndGet(); mirror.pause()
+        // Right away, not on the GL thread (it may already be paused): the microphone is never kept in the background.
+        jarvis.stopForBackground()
+    }
 
     /** Control port of the PC app (hand tracking and input), as the PC reported it. */
     fun pcControlPort(): Int = pcInfo?.controlPort ?: knownControlPort()
@@ -2236,6 +2241,7 @@ class VrScene(
 
     /** VR resumed: Jarvis listens (if switched on). */
     private fun startJarvis() = post {
+        refreshSceneList() // scene names first, so "switch to Film" is understood from the first sentence
         jarvis.speaks = settings.jarvisSpeaks
         jarvis.setEnabled(settings.jarvisEnabled)
     }
@@ -2863,6 +2869,8 @@ class VrScene(
 
     fun setListening(listening: Boolean, message: String?) {
         this.listening = listening
+        // Android dictation needs the microphone: Jarvis lets go of it meanwhile.
+        jarvis.setMicPaused(listening)
         if (message != null) showMessage(message, SystemClock.uptimeMillis(), icon = if (listening) "mic" else null)
     }
 
@@ -3633,7 +3641,10 @@ class VrScene(
         if (thirdPerson && !tpCam.placed) tpCam.placeDefault(headPos, headYaw)
         releaseEncoderSurface()
         val withMic = ViewRecorder.micAllowed(context)
-        val rec = try { ViewRecorder.create(context, withMic) } catch (e: Exception) {
+        // Two apps can't both own the microphone on many phones: Jarvis listens through the recording's.
+        if (withMic) jarvis.useRecordingMic(true)
+        val rec = try { ViewRecorder.create(context, withMic, audioTap = { b, n -> jarvis.feedRecordingAudio(b, n) }) } catch (e: Exception) {
+            jarvis.useRecordingMic(false)
             Log.e(TAG, "Recording didn't start", e)
             showMessage("Couldn't start recording: ${e.message}", nowMs, icon = "alert"); return
         }
@@ -3641,10 +3652,12 @@ class VrScene(
             Log.e(TAG, "Encoder surface refused", e)
             rec.onFinished = { _, _ -> }
             rec.stop()
+            jarvis.useRecordingMic(false)
             showMessage("Couldn't start recording: this phone's graphics refused the video surface.", nowMs, icon = "alert"); return
         }
         rec.onFinished = { uri, why ->
             // Background thread. The EGL surface is released on the GL thread.
+            jarvis.useRecordingMic(false)
             post {
                 if (recorder === rec) recorder = null
                 releaseEncoderSurface()
@@ -3656,6 +3669,7 @@ class VrScene(
         }
         synchronized(recordLock) { recorder = rec; encoderSurface = surf; recordThirdPerson = thirdPerson }
         recordPacer.reset()
+        if (!rec.hasAudio) jarvis.useRecordingMic(false)
         Log.i(TAG, "Recording ${rec.width}x${rec.height}, sound=${rec.hasAudio} -> ${rec.fileName}")
         feedback.click()
         Log.i(TAG, "Recording view: ${if (thirdPerson) "third-person camera" else "your eyes"}")

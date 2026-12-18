@@ -47,7 +47,8 @@ class JarvisController(
     private var timerEndsAtMs = 0L
     private var timerMinutes = 0
     var speaks = true
-    var enabled = false
+    @Volatile var enabled = false
+        private set
         private set
 
     /** Microphone loudness 0..1 (any thread writes, the screen reads). */
@@ -77,6 +78,15 @@ class JarvisController(
         enabled = on
         if (on) voice.start(session.catalog.grammar()) else { voice.stop(); speaker.stopTalking(); partial = "" }
         refresh()
+    }
+
+    /** VR paused (any thread): let go of the microphone now. [setEnabled] turns it back on at resume. */
+    fun stopForBackground() {
+        if (!enabled) return
+        enabled = false
+        voice.stop()
+        speaker.stopTalking()
+        post { partial = ""; refresh() }
     }
 
     /** Scene names changed: the command list is rebuilt so "switch to Study" is understood. */
