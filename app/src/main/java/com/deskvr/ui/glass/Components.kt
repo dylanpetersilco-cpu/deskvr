@@ -666,6 +666,8 @@ class DexAppsPanel : GlassPanel(760f, 400f) {
     var page = 0
     var pages = 1
     var ownWindow = false
+    /** Opened from the phone screen: apps open there, so the desktop / own-window choice is hidden. */
+    var forPhone = false
     var message: String = ""
 
     override fun content(ctx: UiCtx, f: Frame) {
@@ -677,7 +679,7 @@ class DexAppsPanel : GlassPanel(760f, 400f) {
         val top = pad + 30f + S.md
         heightDp = top + (GlassTokens.Size.targetPrimary + S.md) + rows.coerceAtLeast(1) * (tileH + S.sm) + 28f + pad
         glassBackground(ctx, f)
-        b.text(f, "Phone apps", pad, pad + 15f, TextStyle.TITLE, C.textPrimary)
+        b.text(f, if (forPhone) "Open on your phone screen" else "Phone apps", pad, pad + 15f, TextStyle.TITLE, C.textPrimary)
         b.text(f, "Page ${page + 1} of $pages", widthDp - pad - 110f, pad + 15f, TextStyle.CAPTION, ctx.textSecondary)
         // Top row: where apps open, and paging. Big targets: aimed with one hand while holding the phone.
         val bw = (widthDp - 2 * pad - 3 * S.sm) / 4f
@@ -685,6 +687,7 @@ class DexAppsPanel : GlassPanel(760f, 400f) {
         val labels = listOf("On desktop", "Own window", "Back", "More")
         val icons = listOf("pc", "window", "back", "chevronRight")
         for (i in 0 until 4) {
+            if (forPhone && i < 2) continue // apps always open full screen on the phone screen
             val r = Rect2(pad + i * (bw + S.sm), top, bw, GlassTokens.Size.targetPrimary)
             button(ids[i], r, labels[i])
             val style = when (i) {
@@ -699,8 +702,8 @@ class DexAppsPanel : GlassPanel(760f, 400f) {
         tiles.forEachIndexed { i, t ->
             val r = Rect2(pad + (i % cols) * (tileW + S.sm), y0 + (i / cols) * (tileH + S.sm), tileW, tileH)
             button(t.id, r, t.label)
-            Controls.tile(ctx, f, r, Controls.state(ctx, this, t.id), false, "window", t.label.take(24),
-                if (ownWindow) "Own window" else "Desktop", null)
+            Controls.tile(ctx, f, r, Controls.state(ctx, this, t.id), false, if (forPhone) "phone" else "window", t.label.take(24),
+                if (forPhone) "Phone screen" else if (ownWindow) "Own window" else "Desktop", null)
         }
         if (message.isNotEmpty()) b.text(f, message, pad, heightDp - pad - 6f, TextStyle.CAPTION, ctx.textSecondary, maxW = widthDp - 2 * pad)
     }

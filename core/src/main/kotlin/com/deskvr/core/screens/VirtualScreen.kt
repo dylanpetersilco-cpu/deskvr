@@ -1,8 +1,12 @@
 package com.deskvr.core.screens
 
 /** What a screen shows. */
-/** DEX_DESKTOP / DEX_APP: phone-only DeX mode, a phone virtual display with Android apps on it. */
-enum class ScreenKind { BROWSER, CLAUDE, YOUTUBE, PC_MONITOR, TEST_PATTERN, DEX_DESKTOP, DEX_APP }
+/**
+ * DEX_DESKTOP / DEX_APP: phone-only DeX mode, a phone virtual display with Android apps on it.
+ * PHONE: "your phone" as a phone-shaped screen (portrait, the phone's own size and density) in either
+ * mode: its home screen and apps, touched with a pinch. New kinds go at the end (saved layouts use the names).
+ */
+enum class ScreenKind { BROWSER, CLAUDE, YOUTUBE, PC_MONITOR, TEST_PATTERN, DEX_DESKTOP, DEX_APP, PHONE }
 
 /** Pure state of one floating screen (no GL or Android objects). */
 data class ScreenState(
@@ -30,7 +34,8 @@ data class ScreenState(
     // Always drawn straight: tilt and turn (from old saved layouts) are ignored (Dylan, 12 Dec: no rotating).
     val rect: WorldRect get() = WorldRect.forScreen(pose, size, curved)
     val isWeb: Boolean get() = kind == ScreenKind.BROWSER || kind == ScreenKind.CLAUDE || kind == ScreenKind.YOUTUBE
-    val isDex: Boolean get() = kind == ScreenKind.DEX_DESKTOP || kind == ScreenKind.DEX_APP
+    /** Shows one of the phone's own virtual displays (DeX desktop, DeX app window or the phone screen). */
+    val isDex: Boolean get() = kind == ScreenKind.DEX_DESKTOP || kind == ScreenKind.DEX_APP || kind == ScreenKind.PHONE
 }
 
 object ScreenLimits {
@@ -45,5 +50,7 @@ object ScreenLimits {
         // One DeX desktop; the rest of the phone's virtual displays are single-app windows.
         ScreenKind.DEX_DESKTOP -> existing.none { it.kind == ScreenKind.DEX_DESKTOP } && existing.count { it.isDex } < com.deskvr.core.dex.Dex.MAX_DISPLAYS
         ScreenKind.DEX_APP -> existing.count { it.isDex } < com.deskvr.core.dex.Dex.MAX_DISPLAYS
+        // One phone screen (it is "the" phone); it shares the phone's display budget with DeX mode.
+        ScreenKind.PHONE -> existing.none { it.kind == ScreenKind.PHONE } && existing.count { it.isDex } < com.deskvr.core.dex.Dex.MAX_DISPLAYS
     }
 }

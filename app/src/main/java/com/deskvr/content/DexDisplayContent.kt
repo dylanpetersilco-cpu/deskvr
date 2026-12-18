@@ -43,6 +43,8 @@ class DexDisplayContent(
     override val title: String,
     /** Called (helper thread) with a message for the person: an app didn't open, etc. */
     private val onNotice: (String) -> Unit,
+    /** The phone screen: shows the phone's home screen (Android's Home on this display) once it is made. */
+    private val phone: Boolean = false,
 ) : ScreenContent {
     override val topRowFirst = false
     override val texture: Int get() = if (hasFrame) copier?.texture ?: 0 else 0
@@ -110,6 +112,11 @@ class DexDisplayContent(
         if (released) return
         if (svc == null) {
             pending.clear()
+            if (phone) {
+                statusText = "Your phone screen needs the Shizuku helper: ${DexBridge.status}"
+                onNotice("The phone screen needs Shizuku running. Open Shizuku on the phone and start it (needed again after every phone restart).")
+                return
+            }
             statusText = "Android apps need the Shizuku helper: ${DexBridge.status}"
             onNotice("Android apps need Shizuku running. Browser, Claude and YouTube still open as DeskVR web screens.")
             return
@@ -122,16 +129,19 @@ class DexDisplayContent(
                 runPending(svc, existing)
                 return
             }
-            val id = svc.createDisplay(if (desktop) "DeskVR desktop" else "DeskVR $title", spec.width, spec.height, spec.dpi, s, desktop)
+            // The phone screen gets system decorations like the desktop: that is what gives it a home screen.
+            val id = svc.createDisplay(if (phone) "DeskVR phone" else if (desktop) "DeskVR desktop" else "DeskVR $title",
+                spec.width, spec.height, spec.dpi, s, desktop || phone)
             if (id < 0) { statusText = "The phone refused the display: ${svc.lastError()}"; return }
             if (released) { svc.releaseDisplay(id); return }
             live[screenId] = id
-            statusText = if (desktop) null else "Opening $title…"
+            statusText = if (desktop || phone) null else "Opening $title…"
             Log.i(TAG, "Screen $screenId shows phone display $id (${spec.width}x${spec.height}, desktop=$desktop)")
             if (component != null) {
                 val why = svc.launchApp(id, component, desktop && DexBridge.freeformSupported(context))
                 if (why.isNotEmpty()) { statusText = "$title didn't open: $why"; onNotice("$title didn't open: $why") }
             }
+            if (phone) pressHome(svc, id)
             runPending(svc, id)
         } catch (e: Exception) {
             statusText = "The DeX helper stopped (${e.message?.take(60)})"
@@ -209,6 +219,15 @@ class DexDisplayContent(
             svc.key(id, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK, 0, 0, t)
             svc.key(id, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK, 0, 0, t)
         }
+    }
+
+    /** Android's Home for this display: the phone's home screen, where the phone's launcher supports a second screen. */
+    fun goHome() = call { svc, id -> pressHome(svc, id) }
+
+    private fun pressHome(svc: IDexService, id: Int) {
+        val t = SystemClock.uptimeMillis()
+        svc.key(id, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_HOME, 0, 0, t)
+        svc.key(id, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_HOME, 0, 0, t)
     }
 
     override fun status(): String? = statusText

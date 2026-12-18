@@ -225,9 +225,9 @@ class VrActivity : ComponentActivity(), SceneHost {
         hands.close()
         dictation.release()
         glView.queueEvent { scene.release() }
-        // Leaving DeX mode: the helper removes its phone displays (and closes the apps on them), so
-        // nothing keeps drawing in the background.
-        if (dexMode && isFinishing) { com.deskvr.content.DexDisplayContent.forgetAll(); com.deskvr.dex.DexBridge.shutdown() }
+        // Leaving VR (DeX mode, or PC mode with the phone screen open): the helper removes its phone
+        // displays (and closes the apps on them), so nothing keeps drawing in the background.
+        if (isFinishing) { com.deskvr.content.DexDisplayContent.forgetAll(); com.deskvr.dex.DexBridge.shutdown() }
         super.onDestroy()
     }
 
