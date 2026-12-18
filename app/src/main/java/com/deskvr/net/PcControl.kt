@@ -84,6 +84,14 @@ class PcControl(private val api: PcApi, private val monitor: Int, private val co
         }
     }
 
+    /** A shortcut tapped on the PC with modifiers held (Wispr Flow's hands-free key). Returns false with no link. */
+    fun chord(key: String, ctrl: Boolean, alt: Boolean, shift: Boolean, win: Boolean): Boolean {
+        open()
+        if (socket == null) return false
+        send(PcInput.key(key, ctrl, alt, shift, win))
+        return true
+    }
+
     fun close() { socket?.close(1000, "bye"); socket = null }
 
     companion object {

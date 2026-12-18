@@ -917,3 +917,12 @@ Many phones give the microphone to one recorder only. While "Record what you see
 recorder hands each microphone chunk (48 kHz) to Jarvis, which downsamples it 3:1 to 16 kHz. Jarvis's own
 microphone is released when VR pauses (directly, not via the paused GL thread) and while Android dictation runs.
 
+## 135. Dictation through Wispr Flow (18 Dec)
+Dylan: integrate Wispr Flow so he can always dictate. Wispr Flow (his own copy, Windows) has no API; it is driven
+by a shortcut and types into the focused window. So Dictate (dock button, "Jarvis, dictate") on a PC screen
+focuses that display's window and taps Flow's hands-free shortcut (default ctrl+win+space, setting
+`wispr_hotkey`, parsed by core Hotkey; modifiers-only push-to-talk shortcuts are refused because they must be
+held) over the existing control link; Dictate again taps it again to stop. Jarvis stays silent while starting it
+(the PC microphone would hear it). Elsewhere, Jarvis asks for the sentence and types it (offline). The Android
+Wispr Flow app was not used: it types into real Android text fields, and DeskVR's screens are drawn in VR.
+

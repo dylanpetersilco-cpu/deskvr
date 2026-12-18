@@ -79,6 +79,10 @@ data class DeskVrSettings(
     val jarvisSpeaks: Boolean = true,
     /** Open palm toward you, swiped sideways: next / previous scene (18 Dec). */
     val sceneSwipe: Boolean = true,
+    /** Dictate (dock, "Jarvis, dictate") presses Wispr Flow's hands-free shortcut on the PC (18 Dec). */
+    val wisprFlow: Boolean = true,
+    /** That shortcut, as Wispr Flow shows it ("ctrl+win+space" is its Windows default for hands-free). */
+    val wisprHotkey: String = com.deskvr.core.input.Hotkey.WISPR_DEFAULT,
     /** Extra clockwise turn of the camera picture (0/90/180/270), only if it still looks wrong. */
     val cameraTurnDeg: Int = 0,
     /** Flip the camera picture left-to-right. */

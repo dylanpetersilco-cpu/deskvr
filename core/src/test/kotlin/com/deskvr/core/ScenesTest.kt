@@ -160,3 +160,17 @@ class ScenesTest {
         assertEquals(1, r)
     }
 }
+
+class HotkeyTest {
+    @org.junit.Test
+    fun parsesShortcutsAsAppsShowThem() {
+        val h = com.deskvr.core.input.Hotkey
+        org.junit.Assert.assertEquals(com.deskvr.core.input.Hotkey("space", ctrl = true, win = true), h.parse(h.WISPR_DEFAULT))
+        org.junit.Assert.assertEquals(com.deskvr.core.input.Hotkey("d", ctrl = true, alt = true), h.parse("Ctrl + Alt + D"))
+        org.junit.Assert.assertEquals(com.deskvr.core.input.Hotkey("f9", shift = true, win = true), h.parse("Windows+Shift+F9"))
+        org.junit.Assert.assertNull(h.parse("ctrl+win"))      // modifiers only: has to be held, can't be tapped
+        org.junit.Assert.assertNull(h.parse("a"))             // a bare letter would type it
+        org.junit.Assert.assertNull(h.parse("ctrl+a+b"))
+        org.junit.Assert.assertNull(h.parse(""))
+    }
+}

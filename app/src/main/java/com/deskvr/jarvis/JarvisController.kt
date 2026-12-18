@@ -6,6 +6,7 @@ import android.util.Log
 import com.deskvr.core.jarvis.JarvisCatalog
 import com.deskvr.core.jarvis.JarvisCommand
 import com.deskvr.core.jarvis.JarvisSession
+import com.deskvr.core.jarvis.TextSlot
 
 /**
  * Jarvis inside DeskVR: ears ([JarvisVoice]), voice ([JarvisSpeaker]), the conversation rules
@@ -133,6 +134,13 @@ class JarvisController(
         }
         voice.freeText = session.listenMode(now) == JarvisSession.Listen.FREE_TEXT
         if (!reply.isNullOrBlank()) say(reply)
+        refresh()
+    }
+
+    /** Jarvis asks for text itself (dictation fallback). Call from inside a command: the reply asks the question. */
+    fun ask(slot: TextSlot) {
+        session.ask(slot, SystemClock.uptimeMillis())
+        voice.freeText = true
         refresh()
     }
 

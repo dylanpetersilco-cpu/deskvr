@@ -58,6 +58,8 @@ class Dock(private val status: SystemStatus) : GlassPanel(800f, 76f) {
     /** The floating third-person camera is in the room (true) and recording (cameraRecording). */
     var cameraPlaced = false
     var cameraRecording = false
+    /** Wispr Flow is dictating on the PC (the Dictate button shows on). */
+    var dictating = false
 
     private fun slots(ctx: UiCtx): List<DockSlot> {
         val sw = statusWidth(ctx)
@@ -71,6 +73,7 @@ class Dock(private val status: SystemStatus) : GlassPanel(800f, 76f) {
             DockSlot.Divider("d1"),
             DockSlot.Button("layouts", "Layouts and scenes", "layouts", tool = true),
             DockSlot.Button("keyboard", "Keyboard", "keyboard", tool = true),
+            DockSlot.Button("dictate", if (dictating) "Stop dictating" else "Dictate (Wispr Flow)", "mic", tool = true),
             DockSlot.Button("passthrough", if (passthroughOn) "Passthrough on" else "Passthrough off", if (passthroughOn) "passthrough" else "passthroughOff", tool = true),
             DockSlot.Button("environment", "Environment", "environment", tool = true),
             DockSlot.Button("roompins", if (roomPinsOn) "Screens pinned to room: on" else "Pin screens to room: off", if (roomPinsOn) "pin" else "pinOff", tool = true),
@@ -109,7 +112,7 @@ class Dock(private val status: SystemStatus) : GlassPanel(800f, 76f) {
                     val st = Controls.state(ctx, this, slot.id)
                     val selected = when (slot.id) {
                         "passthrough" -> passthroughOn; "keyboard" -> keyboardOpen; "layouts" -> layoutsOpen; "record" -> recording; "environment" -> environmentsOpen; "roompins" -> roomPinsOn
-                        "cinema" -> cinemaOn; "tabletop" -> tabletopOpen; "camera" -> cameraPlaced; else -> false
+                        "cinema" -> cinemaOn; "tabletop" -> tabletopOpen; "camera" -> cameraPlaced; "dictate" -> dictating; else -> false
                     }
                     Controls.button(ctx, f, r, st, if (selected) ControlStyle.SELECTED else ControlStyle.GHOST, icon = slot.icon, iconSize = GlassTokens.Size.dockGlyph)
                     if (slot.id.removePrefix("app.") in running) ctx.batch.circle(f, r.cx, r.bottom + 5f, GlassTokens.Size.dockDot / 2f, C.textPrimary)

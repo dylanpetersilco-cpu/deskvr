@@ -89,6 +89,8 @@ sealed interface JarvisCommand {
     data object PlayPause : JarvisCommand
     data object FullScreen : JarvisCommand
     data class Type(val text: String) : JarvisCommand
+    /** Start (true) or stop dictation: Wispr Flow on the PC, or Jarvis's own one-sentence typing. */
+    data class Dictate(val on: Boolean) : JarvisCommand
     data object Enter : JarvisCommand
     data object DeleteWord : JarvisCommand
 

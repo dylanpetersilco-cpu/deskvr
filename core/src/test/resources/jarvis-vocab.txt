@@ -53,9 +53,12 @@ deep
 delete
 desk
 dictate
+dictating
+dictation
 did
 disney
 do
+done
 down
 earth
 eighty
@@ -75,10 +78,12 @@ film
 films
 find
 finish
+finished
 five
 fix
 flat
 flatten
+flow
 focus
 for
 forget
@@ -329,6 +334,7 @@ update
 use
 video
 view
+voice
 volume
 vr
 wake
@@ -342,6 +348,7 @@ what
 whats
 where
 which
+whisper
 wikipedia
 window
 windows

@@ -120,6 +120,16 @@ class PcScreenContent(
         }
     }
 
+    /**
+     * Taps [h] on the PC after bringing this display's window forward, so what it starts (Wispr Flow)
+     * types there. False when there is no control link (PC app not reachable).
+     */
+    fun hotkey(h: com.deskvr.core.input.Hotkey): Boolean {
+        val c = control ?: return false
+        c.focusDisplay()
+        return c.chord(h.key, h.ctrl, h.alt, h.shift, h.win)
+    }
+
     override fun pointer(action: PointerAction, u0: Float, v0: Float) {
         val c = control ?: return
         val (u, v) = fit(u0, v0, clamp = action != PointerAction.DOWN) ?: return

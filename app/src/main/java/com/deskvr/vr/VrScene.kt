@@ -1868,6 +1868,7 @@ class VrScene(
     }
 
     private fun closeScreen(e: ScreenEntity) {
+        if (wisprScreenId == e.id) { wisprDictating = false; wisprScreenId = null }
         for (h in hands.values) {
             if ((h.touching?.target as? Target.ScreenPart)?.entity === e) { h.touch.cancel(); h.touching = null }
         }
@@ -1973,6 +1974,7 @@ class VrScene(
                 id == "keyboard" -> showKeyboard(!keyboardPanel.visible)
                 id == "passthrough" -> setPassthrough(!settings.passthroughEnabled, nowMs)
                 id == "recenter" -> recenter(nowMs)
+                id == "dictate" -> dictate(!wisprDictating, nowMs, byVoice = false)?.let { if (it.isNotBlank()) jarvis.say(it) }
                 id == "record" -> toggleRecording(nowMs, thirdPerson = false)
                 id == "cinema" -> {
                     if (cinema.active) leaveCinema(nowMs)
@@ -2452,6 +2454,7 @@ class VrScene(
                 val e = focused()
                 if (e == null || e.state.kind == ScreenKind.JARVIS) "Pinch the box you want to type in first." else { typeText(cmd.text, nowMs); "Typed." }
             }
+            is JarvisCommand.Dictate -> dictate(cmd.on, nowMs, byVoice = true)
             JarvisCommand.Enter -> { typeKey(KeyEvent.KEYCODE_ENTER, nowMs); "Enter." }
             JarvisCommand.DeleteWord -> { typeKeyWith(KeyEvent.KEYCODE_DEL, KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON, nowMs); "Deleted." }
 
@@ -2583,6 +2586,49 @@ class VrScene(
         }
     }
     private var volumeBeforeMute = 0.5f
+
+    // ------------------------------------------------------------------ dictation (Wispr Flow, 18 Dec)
+
+    /** Wispr Flow is listening on the PC, started by us, for this screen. */
+    private var wisprDictating = false
+    private var wisprScreenId: Int? = null
+
+    /**
+     * Dictate into the screen you're looking at. On a PC screen (with "Dictate with Wispr Flow" on), DeskVR
+     * taps Wispr Flow's hands-free shortcut on the PC: Flow listens through the PC's microphone and types into
+     * that window; the same shortcut again stops it. Elsewhere (web, phone apps, DeX, no PC), Jarvis types the
+     * next sentence you say. Returns what Jarvis says ("" = stay quiet: the PC microphone would hear it).
+     */
+    private fun dictate(on: Boolean, nowMs: Long, byVoice: Boolean): String? {
+        if (!on) {
+            if (!wisprDictating) return "I wasn't dictating."
+            val e = screens.firstOrNull { it.id == wisprScreenId }
+            val pc = e?.content as? com.deskvr.content.PcScreenContent
+            val h = com.deskvr.core.input.Hotkey.parse(settings.wisprHotkey)
+            wisprDictating = false; wisprScreenId = null
+            if (pc == null || h == null || !pc.hotkey(h)) return "I couldn't reach the PC. Press Wispr Flow's shortcut there to stop it."
+            showMessage("Wispr Flow stopped: your words are going in", nowMs, icon = "mic")
+            return if (byVoice) "Done. Wispr Flow may have typed my name and \"stop dictating\" too: say \"delete that\" to remove the last word." else ""
+        }
+        val e = jarvisScreen(JarvisTarget.Focused, nowMs)?.takeIf { it.state.kind != ScreenKind.JARVIS && !it.state.minimized }
+            ?: return "Look at the box you want to type in first, then say dictate."
+        focus(e)
+        val pc = e.content as? com.deskvr.content.PcScreenContent
+        if (pc != null && settings.wisprFlow && !dexMode) {
+            val h = com.deskvr.core.input.Hotkey.parse(settings.wisprHotkey)
+                ?: return "Your Wispr Flow shortcut \"${settings.wisprHotkey}\" isn't one I can press. Set its hands-free shortcut in Settings, like ctrl+win+space."
+            if (!pc.hotkey(h)) return "I can't reach the PC to start Wispr Flow. Is the DeskVR PC app running, with mouse and keyboard control allowed?"
+            wisprDictating = true; wisprScreenId = e.id
+            feedback.click()
+            Log.i(TAG, "Dictate: Wispr Flow shortcut ${settings.wisprHotkey} on PC screen ${e.id}")
+            showMessage("Wispr Flow is listening on your PC. Talk, then press Dictate again to finish.", nowMs, icon = "mic")
+            return ""
+        }
+        // Jarvis's own dictation: the next sentence is typed into this screen.
+        if (!jarvis.enabled) { showKeyboard(true); return "Jarvis is off, so here's the keyboard." }
+        jarvis.ask(com.deskvr.core.jarvis.TextSlot.TYPE)
+        return com.deskvr.core.jarvis.TextSlot.TYPE.question
+    }
 
     /** "Jarvis, click": a tap where you are looking, as if you pinched there; buttons and keys press too. */
     private fun jarvisClick(nowMs: Long): String {
@@ -3143,6 +3189,7 @@ class VrScene(
         dock.running = screens.map { it.state.kind.name }.toSet()
         dock.passthroughOn = settings.passthroughEnabled
         dock.recording = recorder?.isStopping == false && !recordThirdPerson
+        dock.dictating = wisprDictating
         dock.cinemaOn = cinema.active
         dock.tabletopOpen = tabletop.open
         dock.cameraPlaced = tpCam.placed

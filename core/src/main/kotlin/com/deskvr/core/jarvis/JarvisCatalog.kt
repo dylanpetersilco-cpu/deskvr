@@ -253,7 +253,7 @@ class JarvisCatalog(sceneNames: List<String> = listOf("Work", "Film", "Gaming"))
                 slot(p, TextSlot.SEARCH_YOUTUBE)
             for (p in listOf("search for", "search", "look up", "google", "search the web for", "search google for")) slot(p, TextSlot.SEARCH)
             for (p in listOf("go to", "open website", "go to website", "open a website", "open the website")) slot(p, TextSlot.GO_TO)
-            for (p in listOf("type", "type this", "dictate", "start typing", "write")) slot(p, TextSlot.TYPE)
+            for (p in listOf("type", "type this", "start typing", "write")) slot(p, TextSlot.TYPE)
             for (p in listOf("save this scene as", "save scene as", "save this as", "save it as", "call this scene", "name this scene",
                 "save a new scene", "make a new scene", "new scene")) slot(p, TextSlot.SAVE_SCENE_AS)
 
@@ -316,6 +316,12 @@ class JarvisCatalog(sceneNames: List<String> = listOf("Work", "Film", "Gaming"))
             all(listOf("play", "pause", "play the video", "pause the video", "resume", "resume the video", "stop the video", "play pause",
                 "pause it", "play it"), JarvisCommand.PlayPause)
             all(listOf("full screen", "make the video full screen", "go full screen", "make it full screen", "exit full screen"), JarvisCommand.FullScreen)
+            // Dictation: Wispr Flow on the PC when it can type there, else Jarvis types one sentence itself.
+            all(listOf("dictate", "start dictating", "start dictation", "dictation", "dictation mode", "take dictation", "let me dictate",
+                "i want to dictate", "whisper flow", "open whisper flow", "start whisper flow", "use whisper flow", "voice typing",
+                "start voice typing"), JarvisCommand.Dictate(true))
+            all(listOf("stop dictating", "stop dictation", "end dictation", "done dictating", "finished dictating", "stop whisper flow",
+                "stop voice typing"), JarvisCommand.Dictate(false))
             all(listOf("press enter", "enter", "submit", "send it", "hit enter"), JarvisCommand.Enter)
             all(listOf("delete that", "delete the last word", "delete a word"), JarvisCommand.DeleteWord)
 

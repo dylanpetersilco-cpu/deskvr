@@ -47,6 +47,12 @@ class JarvisSession(var catalog: JarvisCatalog = JarvisCatalog()) {
 
     fun listenMode(nowMs: Long): Listen = if (pending != null && nowMs < pendingUntilMs) Listen.FREE_TEXT else Listen.COMMANDS
 
+    /** Jarvis asks for text itself (dictation without Wispr Flow): the next sentence is [slot]'s text. */
+    fun ask(slot: TextSlot, nowMs: Long) {
+        pending = slot
+        pendingUntilMs = nowMs + TEXT_WAIT_MS
+    }
+
     /** Something Jarvis said (kept for "repeat that"). */
     fun said(text: String) { if (text.isNotBlank()) lastSaid = text }
 

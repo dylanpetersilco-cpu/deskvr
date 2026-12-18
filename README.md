@@ -240,7 +240,8 @@ Desktop size: Settings > Samsung DeX mode > Desktop (**Bigger text** or **More s
 Say "Jarvis" and a command: "Jarvis, pull up Instagram", "Jarvis, run the scroll command", "Jarvis, switch to
 Film". Jarvis runs on the phone with no internet. Its screen is on the dock (microphone icon). Scenes save your
 whole setup (screens and place): dock > Layouts and scenes, or swipe an open palm sideways to switch. Every
-command, and how other programs can talk to Jarvis: [JARVIS.md](JARVIS.md).
+command, and how other programs can talk to Jarvis: [JARVIS.md](JARVIS.md). The dock's Dictate button uses
+Wispr Flow on your PC to type into PC screens (and Jarvis's own dictation elsewhere).
 
 ## 6. Calibration guide (the lenses in your case are unknown, so tune these)
 

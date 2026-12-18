@@ -26,10 +26,27 @@ Commands that need words of your own (search, type, save a scene under a new nam
 | All screens | close everything · show all · gather · row of three · two by two · tidy up · recenter · next screen · where are my screens |
 | Scenes | switch to Work / Film / Gaming (or any name you saved) · next scene · previous scene · save this scene · save this as Study · what scenes do I have |
 | World | take me to space / the mountaintop / the cinema ... · back to my room · show my room · hide my room · passthrough on / off · open the tabletop · show the keyboard · hide my hands · low power mode |
+| Dictation | dictate · start whisper flow · stop dictating (see "Dictation" below) |
 | Recording | start recording · stop recording · place the camera · remove the camera · show VR view (on the PC) · close VR view |
 | Other | volume up / down · mute · sound on · what time is it · battery · status · set a timer for five minutes · cancel the timer · help · repeat that · go to sleep / wake up · exit VR |
 
 "Go to sleep" stops Jarvis reacting until you say "Jarvis, wake up".
+
+## Dictation (Wispr Flow)
+
+Dock > **Dictate (Wispr Flow)**, or *"Jarvis, dictate"*, types what you say into the screen you're looking at:
+
+- **On a PC screen**: DeskVR brings that window forward and presses Wispr Flow's hands-free shortcut on the
+  PC (Windows default `ctrl+win+space`; change it in Settings > Jarvis and scenes if you set your own).
+  Wispr Flow listens through the **PC's microphone** and types into that window. Press **Dictate** again to
+  finish (that presses the shortcut again). Saying "Jarvis, stop dictating" also works, but Wispr Flow may
+  type those words too, so the button is cleaner. Needs Wispr Flow running on the PC and "Allow mouse and
+  keyboard control" ticked in the DeskVR PC app.
+- **Anywhere else** (web screens, phone apps, DeX mode, no PC, or the Wispr switch off): Jarvis types the
+  next sentence you say, using its own offline speech.
+
+Wispr Flow has no add-on interface, so pressing its shortcut is the supported way to drive it. Nothing
+else about Wispr Flow is changed, and no account or payment is involved on DeskVR's side.
 
 ## How it hears you
 
