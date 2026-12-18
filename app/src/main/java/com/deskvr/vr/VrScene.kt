@@ -1422,6 +1422,12 @@ class VrScene(
     /** A shortcut pressed on the PC keyboard (Ctrl+Alt+Shift + key; see deskvr_headset.py). Works with hands on or off. */
     fun onHeadsetCommand(wire: String) = post {
         val nowMs = SystemClock.uptimeMillis()
+        // The Jarvis plugin door: another program on the PC sent Jarvis a line (GET /jarvis?text=...).
+        if (wire.startsWith(JARVIS_PREFIX)) {
+            val text = wire.removePrefix(JARVIS_PREFIX).trim().take(300)
+            if (text.isNotEmpty()) jarvis.typed(text)
+            return@post
+        }
         val cmd = HeadsetCommand.of(wire) ?: return@post
         when (cmd) {
             HeadsetCommand.TOGGLE_HANDS -> {
@@ -3853,6 +3859,8 @@ class VrScene(
     companion object {
         /** How often the stream performance manager runs. */
         private const val PLAN_INTERVAL_MS = 250L
+        /** Events from the PC that start with this are lines for Jarvis (see JARVIS.md, "Plugin door"). */
+        private const val JARVIS_PREFIX = "jarvis:"
         /** A voice scroll: an eased drag over this long, then held still so the page doesn't fling on. */
         private const val VOICE_SCROLL_MS = 420L
         private const val VOICE_SCROLL_HOLD_MS = 120L

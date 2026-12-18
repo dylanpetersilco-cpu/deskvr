@@ -134,3 +134,16 @@ def test_encoder_settings_sent_on_their_own():
     hub.watch(True)
     assert hub.feed(first[:cut]) == 0
     assert sum(hub.feed(m) for m in [first[cut:]] + msgs[1:]) == len(msgs)
+
+
+def test_headset_can_ask_for_the_window():
+    hub = mirror.MirrorHub(decoder_factory=lambda: None)
+    assert hub.take_window_request() is None
+    mirror.handle_text(json.dumps({"type": "window", "open": True}), hub)
+    assert hub.take_window_request() is True
+    assert hub.take_window_request() is None  # once
+    mirror.handle_text(json.dumps({"type": "window", "open": False}), hub)
+    assert hub.take_window_request() is False
+    for junk in ("not json", "[]", json.dumps({"type": "hello", "version": 3}), None):
+        mirror.handle_text(junk, hub)
+    assert hub.take_window_request() is None

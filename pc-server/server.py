@@ -24,6 +24,7 @@ Endpoints (all need the token, as X-DeskVR-Token or ?token=..., except /pair, /h
   GET /display/modes?monitor=N -> current mode and the modes Windows lists for that display
   GET /display/set?monitor=N&next=1 | &aspect=1.78 | &w=..&h=..[&hz=..] -> change it (virtual displays by default)
   GET /display/count?n=4 -> ask for more/fewer virtual monitors; confirmed in the PC window (+ Windows UAC)
+  GET /jarvis?text=open%20youtube -> the headset's Jarvis runs that line as if you said it (plugin door)
   GET /health     -> "ok"
 UDP 47620: answers "DESKVR-FIND 1" so the headset can find this PC on Wi-Fi.
 USB: run with adb installed and the phone plugged in; ports are forwarded with adb reverse.
@@ -133,6 +134,14 @@ def list_monitors() -> list[dict]:
 
 # PC keyboard shortcuts waiting for the headset (GET /events).
 EVENTS = headset.EventBus()
+
+JARVIS_MAX_CHARS = 300
+
+
+def jarvis_text(raw: str) -> str:
+    """A line for the headset's Jarvis: one line, printable, at most JARVIS_MAX_CHARS."""
+    printable = "".join(ch if ch.isprintable() else " " for ch in (raw or ""))
+    return " ".join(printable.split())[:JARVIS_MAX_CHARS].strip()
 
 
 
@@ -303,6 +312,13 @@ class Handler(BaseHTTPRequestHandler):
                 after = -1
             seq, events = EVENTS.after(after, timeout=20.0)
             return self._json({"seq": seq, "events": events})
+        if url.path == "/jarvis":
+            # Jarvis plugin door: another program (your own assistant, a script, a Stream Deck) sends the
+            # headset's Jarvis a line, as if typed: GET /jarvis?text=open%20youtube&token=...
+            text = jarvis_text((q.get("text") or [""])[0])
+            if not text:
+                return self._deny(400, "need text")
+            return self._json({"queued": True, "seq": EVENTS.post({"command": "jarvis:" + text})})
         if url.path == "/pointer/to":
             # Keyboard-and-mouse mode: you looked at another screen, so the mouse pointer goes there
             # (unless it is already on it) and that display's top window takes the keyboard.
