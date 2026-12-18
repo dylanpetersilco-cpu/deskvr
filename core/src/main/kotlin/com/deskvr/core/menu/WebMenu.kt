@@ -11,7 +11,7 @@ import kotlin.math.atan2
 import kotlin.math.sqrt
 
 /** Simple original glyphs drawn by the renderer (no trademarked logos). */
-enum class Glyph { GLOBE, SPARK, PLAY, MONITOR, RECENTER, APPS, TV, CAMERA }
+enum class Glyph { GLOBE, SPARK, PLAY, MONITOR, RECENTER, APPS, TV, CAMERA, VOICE }
 
 /**
  * [kind] null = not a screen: an action (Recenter). [androidPackage]: in DeX mode the phone's own app is
@@ -28,6 +28,8 @@ object MenuConfig {
     // paired, so Disney+'s copy protection works), the phone apps in DeX mode. Original glyphs, no logos.
     val DISNEY_PLUS = MenuItem("Disney+", ScreenKind.BROWSER, "https://www.disneyplus.com/", Glyph.TV, "com.disney.disneyplus")
     val INSTAGRAM = MenuItem("Instagram", ScreenKind.BROWSER, "https://www.instagram.com/", Glyph.CAMERA, "com.instagram.android")
+    /** Jarvis's own screen (18 Dec): the eighth and last slot. */
+    val JARVIS = MenuItem("Jarvis", ScreenKind.JARVIS, "", Glyph.VOICE)
 
     val DEFAULT_ITEMS = listOf(
         MenuItem("Browser", ScreenKind.BROWSER, "https://www.google.com/", Glyph.GLOBE),
@@ -36,6 +38,7 @@ object MenuConfig {
         DISNEY_PLUS,
         INSTAGRAM,
         MenuItem("PC Screen", ScreenKind.PC_MONITOR, "", Glyph.MONITOR),
+        JARVIS,
         // Like a headset's quick menu: a button that always recenters, for when the palm hold doesn't read.
         MenuItem("Recenter", null, "", Glyph.RECENTER),
     )
@@ -52,6 +55,7 @@ object MenuConfig {
         DISNEY_PLUS,
         INSTAGRAM,
         MenuItem("Apps", ScreenKind.DEX_DESKTOP, "", Glyph.APPS),
+        JARVIS,
         MenuItem("Recenter", null, "", Glyph.RECENTER),
     )
 }

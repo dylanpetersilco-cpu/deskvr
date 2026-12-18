@@ -46,8 +46,20 @@ class MirrorHub:
         self._last_key_request = 0.0
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="deskvr-mirror-decode")
         self.last_error = ""
+        self._window_request: bool | None = None  # the headset asked to open (True) / close (False) the window
 
     # ------------------------------------------------------------------ window side
+
+    def request_window(self, open_: bool) -> None:
+        """The headset asked for the window ("Jarvis, show my view on the PC"). Any thread."""
+        with self._lock:
+            self._window_request = bool(open_)
+
+    def take_window_request(self) -> bool | None:
+        """The last open/close request from the headset, once (Tk thread); None when there is none."""
+        with self._lock:
+            r, self._window_request = self._window_request, None
+            return r
 
     def watch(self, on: bool) -> None:
         """The window opened (True) or closed (False). The phone encodes while at least one watches."""
@@ -191,6 +203,16 @@ def watch_message(on: bool) -> str:
                        "fps": MIRROR_FPS, "kbps": MIRROR_KBPS})
 
 
+def handle_text(text, hub: MirrorHub = HUB) -> None:
+    """Text from the phone: {"type": "window", "open": true/false} asks for the window. Others need no answer."""
+    try:
+        o = json.loads(text)
+    except (TypeError, ValueError):
+        return
+    if isinstance(o, dict) and o.get("type") == "window":
+        hub.request_window(bool(o.get("open")))
+
+
 async def serve_connection(ws, hub: MirrorHub = HUB, poll_s: float = 0.2) -> None:
     """One headset's /mirror link: tells it when to send, decodes what it sends."""
     hub.phone_joined()
@@ -220,7 +242,8 @@ async def serve_connection(ws, hub: MirrorHub = HUB, poll_s: float = 0.2) -> Non
         async for msg in ws:
             if isinstance(msg, (bytes, bytearray)):
                 await hub.decode(bytes(msg))
-            # Text from the phone ("hello" with its version) needs no answer.
+            else:
+                handle_text(msg, hub)
     finally:
         teller.cancel()
         hub.phone_left()

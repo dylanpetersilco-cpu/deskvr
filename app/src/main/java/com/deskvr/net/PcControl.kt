@@ -98,6 +98,8 @@ class PcControl(private val api: PcApi, private val monitor: Int, private val co
             KeyEvent.KEYCODE_MOVE_HOME -> "home"; KeyEvent.KEYCODE_MOVE_END -> "end"
             KeyEvent.KEYCODE_PAGE_UP -> "pageup"; KeyEvent.KEYCODE_PAGE_DOWN -> "pagedown"
             KeyEvent.KEYCODE_INSERT -> "insert"; KeyEvent.KEYCODE_SYSRQ -> "printscreen"
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> "playpause"
+            KeyEvent.KEYCODE_VOLUME_UP -> "volumeup"; KeyEvent.KEYCODE_VOLUME_DOWN -> "volumedown"; KeyEvent.KEYCODE_VOLUME_MUTE -> "volumemute"
             in KeyEvent.KEYCODE_F1..KeyEvent.KEYCODE_F12 -> "f${code - KeyEvent.KEYCODE_F1 + 1}"
             else -> null
         }

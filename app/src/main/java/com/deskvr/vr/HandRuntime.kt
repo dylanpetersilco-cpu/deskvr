@@ -82,6 +82,8 @@ class HandRuntime(val hand: Hand, cfg: GestureConfig) {
     /** Open palm turned up (the tabletop gesture), held: see core.screens.PalmUp. */
     val palmUpHold = HoldTimer(com.deskvr.core.screens.PalmUp.HOLD_MS, graceMs = 150L)
     var palmUp = false
+    /** Open palm toward you swiped sideways: next / previous scene (core PalmSwipe). */
+    val palmSwipe = com.deskvr.core.hand.PalmSwipe()
 
     var present = false
     var lastSeenMs = 0L
@@ -155,6 +157,7 @@ class HandRuntime(val hand: Hand, cfg: GestureConfig) {
         hoverTarget = null; shape = null; aim.clear()
         predictor.reset(); depth.reset(); classifier.reset(); hover.reset(); grabHover.reset()
         gesture = HandGesture.NONE; wasPinching = false; pinchLife.reset(); reach = 0f; palmOpen = false; palmUp = false
+        palmSwipe.reset()
     }
 
     private fun palmOf(w: Array<Vec3>): Vec3 =

@@ -116,6 +116,12 @@ class JarvisTest {
         assertNull(JarvisCatalog.stripWake("jarvisopen"))
     }
 
+    @Test fun spokenAddresses() {
+        assertEquals("github.com", JarvisCatalog.spokenAddress("github dot com"))
+        assertEquals("youtube.com/music", JarvisCatalog.spokenAddress("you tube dot com slash music"))
+        assertEquals("cute cats", JarvisCatalog.spokenAddress("cute cats"))
+    }
+
     @Test fun numbersAsTheModelWritesThem() {
         assertEquals("sixty", JarvisCatalog.numberWords(60))
         assertEquals("twenty five", JarvisCatalog.numberWords(25))
@@ -234,5 +240,31 @@ class JarvisTest {
         assertEquals(JarvisCommand.OpenApp(JarvisApp.INSTAGRAM), s.typed("pull up instagram", 0L).command)
         assertEquals(JarvisCommand.OpenApp(JarvisApp.INSTAGRAM), s.typed("Jarvis, pull up Instagram", 0L).command)
         assertEquals(JarvisCommand.Search("cats"), s.typed("search for cats", 0L).command)
+    }
+}
+
+class JarvisPcmTest {
+    @Test fun downsamplesAcrossChunkBoundaries() {
+        val d = com.deskvr.core.jarvis.Pcm.Down3()
+        val out = ShortArray(10)
+        val a = shortArrayOf(3, 3, 3, 6, 6)
+        assertEquals(1, d.process(a, a.size, out))
+        assertEquals(3, out[0].toInt())
+        val b = shortArrayOf(6, 9, 9, 9)
+        assertEquals(2, d.process(b, b.size, out))
+        assertEquals(6, out[0].toInt())
+        assertEquals(9, out[1].toInt())
+    }
+
+    @Test fun bytesLevelsAndVoskJson() {
+        val out = ShortArray(2)
+        assertEquals(2, com.deskvr.core.jarvis.Pcm.bytesToShorts(byteArrayOf(0x01, 0x00, 0xFF.toByte(), 0xFF.toByte()), 4, out))
+        assertEquals(1, out[0].toInt()); assertEquals(-1, out[1].toInt())
+        assertEquals(0f, com.deskvr.core.jarvis.Pcm.level(ShortArray(100), 100), 0f)
+        val json = """{"result":[{"conf":1.0,"word":"jarvis"},{"conf":0.5,"word":"open"}],"text":"jarvis open"}"""
+        assertEquals(0.75f, com.deskvr.core.jarvis.Pcm.averageConfidence(json), 1e-5f)
+        assertEquals("jarvis open", com.deskvr.core.jarvis.Pcm.text(json))
+        assertEquals("", com.deskvr.core.jarvis.Pcm.text("{\"partial\":\"x\"}"))
+        assertEquals(1f, com.deskvr.core.jarvis.Pcm.averageConfidence("{\"text\":\"hi\"}"), 0f)
     }
 }

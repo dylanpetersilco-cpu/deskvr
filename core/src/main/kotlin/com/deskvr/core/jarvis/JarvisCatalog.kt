@@ -136,6 +136,14 @@ class JarvisCatalog(sceneNames: List<String> = listOf("Work", "Film", "Gaming"))
                 .joinToString(" ") { w -> w.toIntOrNull()?.takeIf { it in 0..999 }?.let { numberWords(it) } ?: w }
         }
 
+        /** A web address as spoken: "github dot com" -> "github.com", "you tube dot com slash music" -> "youtube.com/music". */
+        fun spokenAddress(text: String): String {
+            var t = " " + text.trim().lowercase() + " "
+            t = t.replace(" dot ", ".").replace(" slash ", "/").replace(" colon ", ":")
+            t = t.trim()
+            return if (t.contains('.') && !t.contains("  ")) t.replace(" ", "") else t
+        }
+
         /** Removes a leading wake word ("hey jarvis, ..."). Returns null when [text] doesn't start with one. */
         fun stripWake(text: String): String? {
             val n = normalize(text)
