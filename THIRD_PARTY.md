@@ -42,6 +42,9 @@ encoder on its own thread into one MediaMuxer (`VideoEncoderCore`). Rewritten in
 | OkHttp | 5.5.1 | Apache-2.0 |
 | ZXing core (QR scanning) | 3.5.4 | Apache-2.0 |
 | Shizuku API + provider (DeX mode helper) | 13.1.5 | MIT (RikkaApps/Shizuku-API) |
+| Vosk Android (Jarvis speech recognition, offline) | 0.3.75 | Apache-2.0 (alphacep/vosk-api) |
+| Vosk English model (vosk-model-small-en-us-0.15, as com.alphacephei:vosk-model-en) | 0.3.32 | Apache-2.0 |
+| JNA (needed by Vosk) | 5.18.1 | Apache-2.0 OR LGPL-2.1 (used under Apache-2.0) |
 | Kotlin / Android Gradle Plugin (build only) | 2.4.21 / 9.5.3 | Apache-2.0 |
 | JUnit (tests only) | 4.13.2 | EPL-1.0 |
 

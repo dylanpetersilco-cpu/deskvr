@@ -80,6 +80,15 @@ class MirrorStreamer(private val api: PcApi, private val controlPort: () -> Int)
 
     fun resume() { enabled = true; lastAttemptMs = 0L }
 
+    /**
+     * Asks the PC app to open (or close) its "Show VR view" window ("Jarvis, show my view on the PC").
+     * Returns false when there is no link to the PC app (not running, no cable, or an older version).
+     */
+    fun requestWindow(open: Boolean): Boolean {
+        val s = socket ?: run { ensureConnected(); return false }
+        return s.send(JSONObject().put("type", "window").put("open", open).toString())
+    }
+
     private fun handle(text: String) {
         try {
             val o = JSONObject(text)

@@ -175,6 +175,9 @@ KEY_NAMES = {
     "left": "left", "right": "right", "up": "up", "down": "down", "delete": "delete",
     "home": "home", "end": "end", "pageup": "page_up", "pagedown": "page_down", "space": "space",
     "insert": "insert", "capslock": "caps_lock", "printscreen": "print_screen",
+    # Media keys (Jarvis: "pause the video", "louder"): Windows sends them to whatever is playing.
+    "playpause": "media_play_pause", "volumeup": "media_volume_up", "volumedown": "media_volume_down",
+    "volumemute": "media_volume_mute",
     **{f"f{i}": f"f{i}" for i in range(1, 13)},
 }
 

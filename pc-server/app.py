@@ -207,6 +207,11 @@ class App:
 
     def tick_mirror(self):
         hub = mirror.HUB
+        asked = hub.take_window_request()
+        if asked is True:
+            self.open_mirror()
+        elif asked is False and self.mirror_win is not None:
+            self.mirror_win.close()
         if hub.phone_connected:
             self.mirror_status.configure(text="Headset connected. " + (
                 "Showing its view." if self.mirror_win is not None else "Press Show VR view to watch it."))

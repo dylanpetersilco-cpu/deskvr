@@ -907,3 +907,42 @@ MediaPipe hand graph (Apache-2.0); no code copied.
 Pre-pinch aim rewind 120 -> 200 ms. From fingers starting to close to the pinch being recognised takes ~195-295 ms
 (70 ms debounce included); at 120 ms the saved aim was already mid-close and the click landed 2.3-2.7 degrees off.
 With 200 ms and the new smoothing it lands within 0.1 degree for 90, 150 and 250 ms pinches (HandTrackingBenchmarkTest).
+## 131. Scenes: the whole world in the workspace slots (18 Dec)
+Dylan's "number 3": save the whole world and switch with one gesture. The six workspace slots now hold scenes
+(name, place, screens; text format `deskvr-scene-v1`, old bare layouts still read). Switching plans moves rather
+than rebuilds: a screen showing the same source (or the same web site) glides to its place and size over
+0.65 s (cubic ease, shortest turn), so PC streams and web pages are not reloaded; the rest close or open.
+The gesture is an open palm swiped sideways (20 cm in under 0.45 s, mostly sideways, head-relative so turning
+your head is not a swipe, 0.9 s cooldown); a swipe cancels the palm-hold recenter until the hand opens again.
+Settings switch to turn it off. Pinch, two-finger scroll and grab paths are untouched.
+
+## 132. Jarvis built into DeskVR, offline (18 Dec)
+Dylan has another Jarvis (not for VR); he said do whichever is best, and the choice made was a native one:
+on the phone, free, offline, with a documented door (`GET /jarvis?text=`) so his existing assistant can drive
+it later. Speech: Vosk 0.3.75 + vosk-model-small-en-us-0.15 (both Apache-2.0; JNA 5.18.1 dual Apache-2.0/LGPL,
+used under Apache-2.0). Android's own SpeechRecognizer was rejected: it beeps, stops after each sentence, needs
+Google's servers on most phones and can't stay listening. Tested in the cloud against the real model with
+synthesized speech: every test command recognised exactly; random speech came out as word jumbles, which the
+conversation rejects (a follow-up without the name must be an exact command at confidence 0.85+).
+
+## 133. Jarvis command surface (18 Dec)
+Every hand control has a voice form, through the same functions the hands use, plus things voice does better:
+named screens ("close Netflix"), exact sizes ("sixty inches"), scenes and places by name, searches, scrolling
+by amount and "keep scrolling" (a slow eased drag that stops when your hand touches that screen), time,
+battery, status, timers, volume (phone and, through media keys, the PC). "Click" taps where you look.
+"Full screen" maximizes the VR screen only (a key like F would type into a text box). Full list in JARVIS.md.
+
+## 134. One microphone for Jarvis and the recording (18 Dec)
+Many phones give the microphone to one recorder only. While "Record what you see" records with sound, the
+recorder hands each microphone chunk (48 kHz) to Jarvis, which downsamples it 3:1 to 16 kHz. Jarvis's own
+microphone is released when VR pauses (directly, not via the paused GL thread) and while Android dictation runs.
+
+## 135. Dictation through Wispr Flow (18 Dec)
+Dylan: integrate Wispr Flow so he can always dictate. Wispr Flow (his own copy, Windows) has no API; it is driven
+by a shortcut and types into the focused window. So Dictate (dock button, "Jarvis, dictate") on a PC screen
+focuses that display's window and taps Flow's hands-free shortcut (default ctrl+win+space, setting
+`wispr_hotkey`, parsed by core Hotkey; modifiers-only push-to-talk shortcuts are refused because they must be
+held) over the existing control link; Dictate again taps it again to stop. Jarvis stays silent while starting it
+(the PC microphone would hear it). Elsewhere, Jarvis asks for the sentence and types it (offline). The Android
+Wispr Flow app was not used: it types into real Android text fields, and DeskVR's screens are drawn in VR.
+

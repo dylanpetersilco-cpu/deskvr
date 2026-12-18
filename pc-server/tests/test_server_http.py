@@ -5,6 +5,7 @@ import sys
 import threading
 import types
 import urllib.error
+import urllib.parse
 import urllib.request
 from http.server import ThreadingHTTPServer
 
@@ -331,3 +332,27 @@ def test_window_h264_refused_when_sharing_is_off(running):
     with pytest.raises(urllib.error.HTTPError) as e:
         urllib.request.urlopen(f"{base}/video?token=tok123&source=window:4242", timeout=10)
     assert e.value.code == 403
+
+
+def test_jarvis_plugin_door_sends_a_line_to_the_headset(running):
+    base, _ = running
+    seq = json.load(urllib.request.urlopen(f"{base}/events?token=tok123&after=-1", timeout=30))["seq"]
+    text = urllib.parse.quote("open   youtube\n\x07")
+    got = json.load(urllib.request.urlopen(f"{base}/jarvis?token=tok123&text={text}", timeout=10))
+    assert got["queued"] is True
+    data = json.load(urllib.request.urlopen(f"{base}/events?token=tok123&after={seq}", timeout=30))
+    assert [e["command"] for e in data["events"]] == ["jarvis:open youtube"]
+
+
+def test_jarvis_plugin_door_needs_token_and_text(running):
+    base, _ = running
+    for url in (f"{base}/jarvis?text=hello", f"{base}/jarvis?token=nope&text=hello", f"{base}/jarvis?token=tok123"):
+        with pytest.raises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(url, timeout=10)
+        assert e.value.code in (400, 401)
+
+
+def test_jarvis_text_is_one_short_printable_line():
+    assert server.jarvis_text(" a\tb\n c ") == "a b c"
+    assert server.jarvis_text("x" * 1000) == "x" * server.JARVIS_MAX_CHARS
+    assert server.jarvis_text("hi\x00\x1bthere") == "hi there"

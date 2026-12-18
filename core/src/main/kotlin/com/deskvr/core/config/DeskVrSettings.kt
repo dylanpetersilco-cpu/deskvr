@@ -73,6 +73,16 @@ data class DeskVrSettings(
     val twoFingerScroll: Boolean = true,
     /** Flip the two-finger scroll both ways (default: fingers up scrolls the page down, as Dylan asked). */
     val twoFingerScrollReversed: Boolean = false,
+    /** Jarvis, the voice assistant (18 Dec): listens for "Jarvis, ..." while VR runs. Offline, on the phone. */
+    val jarvisEnabled: Boolean = true,
+    /** Jarvis answers out loud (the phone's own text-to-speech). Off: answers only on its screen. */
+    val jarvisSpeaks: Boolean = true,
+    /** Open palm toward you, swiped sideways: next / previous scene (18 Dec). */
+    val sceneSwipe: Boolean = true,
+    /** Dictate (dock, "Jarvis, dictate") presses Wispr Flow's hands-free shortcut on the PC (18 Dec). */
+    val wisprFlow: Boolean = true,
+    /** That shortcut, as Wispr Flow shows it ("ctrl+win+space" is its Windows default for hands-free). */
+    val wisprHotkey: String = com.deskvr.core.input.Hotkey.WISPR_DEFAULT,
     /** Extra clockwise turn of the camera picture (0/90/180/270), only if it still looks wrong. */
     val cameraTurnDeg: Int = 0,
     /** Flip the camera picture left-to-right. */

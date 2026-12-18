@@ -74,7 +74,19 @@ import com.deskvr.core.screens.ScreenState
 import com.deskvr.core.screens.SizePresets
 import com.deskvr.core.screens.SnapLayout
 import com.deskvr.core.screens.ContentFit
-import com.deskvr.core.screens.Workspaces
+import com.deskvr.core.screens.Scene
+import com.deskvr.core.screens.SceneCodec
+import com.deskvr.core.screens.SceneTransition
+import com.deskvr.core.screens.Scenes
+import com.deskvr.core.jarvis.Direction as JDirection
+import com.deskvr.core.jarvis.JarvisApp
+import com.deskvr.core.jarvis.JarvisCatalog
+import com.deskvr.core.jarvis.JarvisCommand
+import com.deskvr.core.jarvis.JarvisTarget
+import com.deskvr.core.jarvis.ScrollAmount
+import com.deskvr.core.jarvis.VolumeChange
+import com.deskvr.jarvis.JarvisContent
+import com.deskvr.jarvis.JarvisController
 import com.deskvr.core.screens.WindowOps
 import com.deskvr.core.screens.ScreenOrientation
 import com.deskvr.core.stream.LowPowerAdvisor
@@ -211,7 +223,14 @@ class VrScene(
     private val roomPins = com.deskvr.room.RoomPinning(context.filesDir) { text, icon -> showMessage(text, SystemClock.uptimeMillis(), icon = icon) }
     /** State before Maximize, per screen id, so the button can put it back. Not saved. */
     private val maximizedFrom = HashMap<Int, ScreenState>()
-    private val workspaceSummaries = Array(Workspaces.SLOTS) { "Empty" }
+    // Scenes (18 Dec): whole worlds in the save slots. Names, which slots hold one, and the one you're in.
+    private val sceneNames = Array(Scenes.SLOTS) { Scenes.defaultName(it) }
+    private val sceneEmpty = BooleanArray(Scenes.SLOTS) { true }
+    private val sceneSummaries = Array(Scenes.SLOTS) { "Empty" }
+    private var activeScene = -1
+    /** Screens gliding to their place in the scene just opened, by id. */
+    private val sceneMoves = HashMap<Int, SceneTransition.Move>()
+    private var sceneMoveStartMs = 0L
     private val pcPicker = PcPickerPanel()
     private val dexApps = DexAppsPanel()
     /** DeX mode: the phone's apps in Apps-panel order (loaded off the GL thread when the panel opens). */
@@ -332,6 +351,14 @@ class VrScene(
     /** True while the PC's view is drawn: it shows what you see, so the floating camera is in it. */
     private var mirrorPass = false
 
+    // Jarvis, the voice assistant (18 Dec). Commands arrive on the GL thread via runJarvis.
+    private val jarvis = JarvisController(context, { task -> post(task) }, { cmd -> runJarvis(cmd) }, { text -> onJarvisSaid(text) })
+    /** A voice scroll in progress (an eased drag, so pages scroll smoothly and don't fling). */
+    private var voiceScroll: VoiceScroll? = null
+    /** "Keep scrolling": the screen being scrolled slowly, or null. */
+    private var autoScrollId: Int? = null
+    private var autoScroll: VoiceScroll? = null
+
     // matrices
     private val proj = FloatArray(16)
     private val view = FloatArray(16)
@@ -366,7 +393,7 @@ class VrScene(
             // PC mode starts with the PC's own screens only (16 Dec, Dylan: "I just want the four blank screens so I
             // can put whatever I want on them"): web pages left open on the phone last time are not brought back.
             val saved = LayoutCodec.decode(host.loadLayout(), nextId).filter { fitsMode(it) }
-                .filter { dexMode || it.kind == ScreenKind.PC_MONITOR }
+                .filter { dexMode || it.kind == ScreenKind.PC_MONITOR || it.kind == ScreenKind.JARVIS }
             if (!saved.isEmpty()) {
                 for (s in saved) addEntity(s.copy(id = nextId++), animate = false)
                 focusedId = screens.firstOrNull()?.id
@@ -443,6 +470,7 @@ class VrScene(
     }
 
     fun release() {
+        jarvis.release()
         stopRecording("VR closed")
         releaseEncoderSurface()
         mirror.pause()
@@ -500,7 +528,10 @@ class VrScene(
         // Menu follows the hand holding the pose.
         val owner = menu.ownerHand?.let { hands[it] }
         if (menu.state == WebMenuController.State.FOLLOWING && owner != null) owner.palmCenter()?.let { menu.follow(it, headYaw, dt, headPos) }
+        updateSceneMoves(nowMs)
         updateGrabs(nowMs, dt)
+        updateVoiceScroll(nowMs)
+        if (jarvis.tick(nowMs)) feedback.toast()
         if (!settings.handTrackingEnabled) updateGaze(nowMs)
         for (h in hands.values) interact(h, nowMs)
         for (s in screens) {
@@ -621,6 +652,17 @@ class VrScene(
                 h.palmOpen = palmOpen
                 h.palmProgress = h.palmHold.update(palmOpen, nowMs)
                 if (h.palmHold.consumeFired(h.palmProgress)) { Log.i(TAG, "Palm hold: recenter (${h.hand.name})"); recenter(nowMs) }
+                // The same palm swiped sideways: next / previous scene (18 Dec). Head-relative, so turning
+                // your head isn't a swipe. A swipe never also recenters (the hold is cancelled until you let go).
+                if (settings.sceneSwipe) {
+                    val rel = h.palmCenter()?.let { headQ.conjugate().rotate(it - headPos) }
+                    val swipe = h.palmSwipe.update(palmOpen && rel != null, rel?.x ?: Float.NaN, rel?.y ?: Float.NaN, nowMs)
+                    if (swipe != 0) {
+                        h.palmHold.suppressUntilRelease()
+                        Log.i(TAG, "Palm swipe ${if (swipe > 0) "right: next" else "left: previous"} scene (${h.hand.name})")
+                        cycleScene(swipe, nowMs)
+                    }
+                }
             }
             // Both open palms toward you for half a second: a quicker recenter (new hand control, DECISIONS 116).
             val l = hands[Hand.LEFT]; val r = hands[Hand.RIGHT]
@@ -1380,6 +1422,12 @@ class VrScene(
     /** A shortcut pressed on the PC keyboard (Ctrl+Alt+Shift + key; see deskvr_headset.py). Works with hands on or off. */
     fun onHeadsetCommand(wire: String) = post {
         val nowMs = SystemClock.uptimeMillis()
+        // The Jarvis plugin door: another program on the PC sent Jarvis a line (GET /jarvis?text=...).
+        if (wire.startsWith(JARVIS_PREFIX)) {
+            val text = wire.removePrefix(JARVIS_PREFIX).trim().take(300)
+            if (text.isNotEmpty()) jarvis.typed(text)
+            return@post
+        }
         val cmd = HeadsetCommand.of(wire) ?: return@post
         when (cmd) {
             HeadsetCommand.TOGGLE_HANDS -> {
@@ -1420,6 +1468,7 @@ class VrScene(
 
     /** Listens for PC keyboard shortcuts while the headset is running (a long poll, so it works over USB too). */
     fun startEventPolling() {
+        startJarvis()
         if (!dexMode) mirror.resume()
         if (eventsRunning || dexMode) return
         eventsRunning = true
@@ -1443,7 +1492,11 @@ class VrScene(
         }, "deskvr-pc-events").apply { isDaemon = true }.start()
     }
 
-    fun stopEventPolling() { eventsRunning = false; eventsGeneration.incrementAndGet(); mirror.pause() }
+    fun stopEventPolling() {
+        eventsRunning = false; eventsGeneration.incrementAndGet(); mirror.pause()
+        // Right away, not on the GL thread (it may already be paused): the microphone is never kept in the background.
+        jarvis.stopForBackground()
+    }
 
     /** Control port of the PC app (hand tracking and input), as the PC reported it. */
     fun pcControlPort(): Int = pcInfo?.controlPort ?: knownControlPort()
@@ -1511,9 +1564,15 @@ class VrScene(
         Log.i(TAG, "Menu: ${item.label} selected")
         feedback.click()
         menu.close()
+        openItem(item, nowMs)
+    }
+
+    /** Opens what a menu item (or Jarvis) names, the way the hand menu does: on the PC, in DeX, or on the phone. */
+    private fun openItem(item: MenuItem, nowMs: Long) {
         val kind = item.kind
         when {
             kind == null -> recenter(nowMs)
+            kind == ScreenKind.JARVIS -> openJarvisScreen(nowMs)
             kind == ScreenKind.DEX_DESKTOP -> openDexApps(nowMs)
             dexMode && item.androidPackage.isNotEmpty() && openPhoneAppOnDex(item, nowMs) -> Unit
             dexMode && item.url.isNotEmpty() -> openWebOnDex(item.label, kind, item.url, nowMs)
@@ -1567,6 +1626,7 @@ class VrScene(
                 info?.titleOf(src) ?: PcInfo(emptyList(), false, 0).titleOf(src))
         }
         ScreenKind.TEST_PATTERN -> TestPatternContent()
+        ScreenKind.JARVIS -> JarvisContent(jarvis)
         ScreenKind.DEX_DESKTOP, ScreenKind.DEX_APP -> {
             val desktop = s.kind == ScreenKind.DEX_DESKTOP
             val comp = Dex.componentOf(s.source)
@@ -1808,6 +1868,7 @@ class VrScene(
     }
 
     private fun closeScreen(e: ScreenEntity) {
+        if (wisprScreenId == e.id) { wisprDictating = false; wisprScreenId = null }
         for (h in hands.values) {
             if ((h.touching?.target as? Target.ScreenPart)?.entity === e) { h.touch.cancel(); h.touching = null }
         }
@@ -1816,6 +1877,9 @@ class VrScene(
         roomPins.forget(e.id)
         if (cinema.shownId == e.id) cinema.reset()
         if (tabletop.draggingId == e.id) tabletop.endDrag()
+        sceneMoves.remove(e.id)
+        if (autoScrollId == e.id) stopAutoScroll()
+        if (voiceScroll?.id == e.id) voiceScroll = null
         e.content.releaseGl(); e.releaseChrome()
         screens.remove(e)
         if (focusedId == e.id) focusedId = screens.lastOrNull()?.id
@@ -1898,20 +1962,19 @@ class VrScene(
                 id.startsWith("app.") -> {
                     val kind = ScreenKind.entries.firstOrNull { it.name == id.removePrefix("app.") } ?: return
                     if (kind == ScreenKind.PC_MONITOR) spawnPcScreen(nowMs)
+                    else if (kind == ScreenKind.JARVIS) openJarvisScreen(nowMs)
                     else if (kind == ScreenKind.DEX_DESKTOP) openDexApps(nowMs)
                     else if (dexMode) menuItems.firstOrNull { it.kind == kind }?.let { openWebOnDex(it.label, kind, it.url, nowMs) }
                     else MenuConfig.DEFAULT_ITEMS.firstOrNull { it.kind == kind }?.let { spawnScreen(kind, it.url) }
                 }
                 id == "layouts" -> {
-                    if (!layoutsPanel.visible) {
-                        for (i in 0 until Workspaces.SLOTS) workspaceSummaries[i] = Workspaces.summary(host.loadWorkspace(i))
-                        layoutsPanel.summaries = workspaceSummaries.toList()
-                    }
+                    if (!layoutsPanel.visible) refreshSceneList()
                     togglePopover(layoutsPanel)
                 }
                 id == "keyboard" -> showKeyboard(!keyboardPanel.visible)
                 id == "passthrough" -> setPassthrough(!settings.passthroughEnabled, nowMs)
                 id == "recenter" -> recenter(nowMs)
+                id == "dictate" -> dictate(!wisprDictating, nowMs, byVoice = false)?.let { if (it.isNotBlank()) jarvis.say(it) }
                 id == "record" -> toggleRecording(nowMs, thirdPerson = false)
                 id == "cinema" -> {
                     if (cinema.active) leaveCinema(nowMs)
@@ -1940,9 +2003,9 @@ class VrScene(
                 id == "tt.done" -> closeTabletop(commit = true, nowMs = nowMs)
                 id == "tt.cancel" -> undoTabletopMoves(nowMs)
                 id.startsWith("tt.load.") -> id.removePrefix("tt.load.").toIntOrNull()?.let { slot ->
-                    if (openWorkspace(slot, nowMs)) { tabletop.rebase(screens.map { it.state }); refreshWorkspaceSummaries() }
+                    if (switchScene(slot, nowMs)) { finishSceneMoves(); tabletop.rebase(screens.map { it.state }) }
                 }
-                id.startsWith("tt.save.") -> id.removePrefix("tt.save.").toIntOrNull()?.let { saveWorkspace(it, nowMs) }
+                id == "tt.save" -> saveScene(if (activeScene >= 0) activeScene else firstEmptyScene() ?: 0, nowMs)
             }
             cameraPanel -> when (id) {
                 "cam.rec" -> toggleRecording(nowMs, thirdPerson = true)
@@ -1960,11 +2023,11 @@ class VrScene(
             layoutsPanel -> when {
                 id.startsWith("ws.save.") -> {
                     val slot = id.removePrefix("ws.save.").toIntOrNull() ?: return
-                    saveWorkspace(slot, nowMs)
+                    saveScene(slot, nowMs)
                 }
                 id.startsWith("ws.load.") -> {
                     val slot = id.removePrefix("ws.load.").toIntOrNull() ?: return
-                    openWorkspace(slot, nowMs)
+                    switchScene(slot, nowMs)
                     layoutsPanel.visible = false
                 }
                 id == "showall" -> { showAllScreens(); layoutsPanel.visible = false }
@@ -2034,36 +2097,635 @@ class VrScene(
         }
     }
 
-    private fun saveWorkspace(slot: Int, nowMs: Long) {
-        host.saveWorkspace(slot, LayoutCodec.encode(screens.map { it.state.copy(source = sourceFor(it)) }))
-        workspaceSummaries[slot] = Workspaces.summary(LayoutCodec.encode(screens.map { it.state }))
-        layoutsPanel.summaries = workspaceSummaries.toList()
-        tabletopPanel.summaries = workspaceSummaries.toList()
-        showMessage("Saved as ${Workspaces.slotName(slot)}", nowMs, icon = "save")
+    // ------------------------------------------------------------------ scenes (18 Dec)
+
+    /** Reads every slot's name and contents, and updates the panels and Jarvis's list of scene names. */
+    private fun refreshSceneList() {
+        val before = sceneNames.toList()
+        for (i in 0 until Scenes.SLOTS) {
+            val scene = SceneCodec.decode(host.loadWorkspace(i), i)
+            sceneNames[i] = scene.name
+            sceneEmpty[i] = scene.screens.none { fitsMode(it) }
+            sceneSummaries[i] = Scenes.summary(scene.copy(screens = scene.screens.filter { fitsMode(it) }))
+        }
+        layoutsPanel.names = sceneNames.toList(); layoutsPanel.summaries = sceneSummaries.toList(); layoutsPanel.active = activeScene
+        tabletopPanel.names = sceneNames.toList(); tabletopPanel.summaries = sceneSummaries.toList(); tabletopPanel.active = activeScene
+        if (sceneNames.toList() != before || !sceneNamesSent) { sceneNamesSent = true; jarvis.setSceneNames(sceneNames.toList()) }
+    }
+    private var sceneNamesSent = false
+
+    private fun firstEmptyScene(): Int? = sceneEmpty.indexOfFirst { it }.takeIf { it >= 0 }
+
+    /**
+     * Saves the whole world into [slot]: every screen (where, how big, what it shows) and the environment.
+     * [name] renames the slot ("save this as Study"). Returns what was said.
+     */
+    private fun saveScene(slot: Int, nowMs: Long, name: String? = null): String {
+        if (slot !in 0 until Scenes.SLOTS) return "There's no scene slot ${slot + 1}."
+        if (screens.isEmpty()) {
+            val msg = "Open some screens first, then save them as a scene."
+            showMessage(msg, nowMs, icon = "alert"); return msg
+        }
+        finishSceneMoves()
+        // Cinema mode moves screens about: save where they really live.
+        if (cinema.active) leaveCinema(nowMs)
+        val n = Scenes.cleanName(name ?: sceneNames[slot]).ifEmpty { Scenes.defaultName(slot) }
+        val scene = Scene(n, screens.map { it.state.copy(source = sourceFor(it)) }, roomFade.environment)
+        host.saveWorkspace(slot, SceneCodec.encode(scene))
+        // The host saves in the background: show the new state now instead of reading it back.
+        sceneNames[slot] = n; sceneEmpty[slot] = false; sceneSummaries[slot] = Scenes.summary(scene)
+        activeScene = slot
+        layoutsPanel.names = sceneNames.toList(); layoutsPanel.summaries = sceneSummaries.toList(); layoutsPanel.active = slot
+        tabletopPanel.names = sceneNames.toList(); tabletopPanel.summaries = sceneSummaries.toList(); tabletopPanel.active = slot
+        jarvis.setSceneNames(sceneNames.toList())
+        Log.i(TAG, "Scene saved: slot $slot \"$n\" (${scene.screens.size} screens, ${scene.environment})")
+        val msg = "Saved as the $n scene."
+        showMessage(msg, nowMs, icon = "save")
+        return msg
     }
 
-    /** Opens a saved workspace in place of the open screens. Returns false if the slot is empty. */
-    private fun openWorkspace(slot: Int, nowMs: Long): Boolean {
+    /**
+     * Switches to the scene in [slot]: screens showing the same thing glide to their new place and size,
+     * the rest close or open, and the scene's environment fades in. Returns false if the slot is empty.
+     */
+    private fun switchScene(slot: Int, nowMs: Long): Boolean {
+        if (slot !in 0 until Scenes.SLOTS) return false
+        val scene = SceneCodec.decode(host.loadWorkspace(slot), slot, nextId)
         // PC screens only in PC mode, phone (DeX) screens only in DeX mode.
-        val saved = LayoutCodec.decode(host.loadWorkspace(slot), nextId).filter { fitsMode(it) }
-        if (saved.isEmpty()) {
-            showMessage("${Workspaces.slotName(slot)} is empty. Arrange your screens, then Save.", nowMs, icon = "alert")
+        val target = scene.screens.filter { fitsMode(it) }
+        if (target.isEmpty()) {
+            showMessage("The ${scene.name} scene is empty. Arrange your screens, then save it.", nowMs, icon = "alert")
             return false
         }
-        if (cinema.visible) { cinema.reset() }
-        for (e in screens.toList()) closeScreen(e)
+        if (cinema.active) leaveCinema(nowMs)
+        finishSceneMoves()
         maximizedFrom.clear()
-        for (s in saved) addEntity(s.copy(id = nextId++), animate = true)
+        fun key(st: ScreenState) = if (st.kind == ScreenKind.PC_MONITOR) PcInfo.normalizeSource(st.source) else st.source
+        val plan = SceneTransition.plan(screens.map { it.state.copy(source = sourceFor(it)) }, target) { key(it) }
+        for (id in plan.close) screens.firstOrNull { it.id == id }?.let { closeScreen(it) }
+        for (m in plan.moves) {
+            val e = screens.firstOrNull { it.id == m.id } ?: continue
+            for (hand in Hand.entries) if (grabs.held(hand) == e.id) grabs.machine(hand).cancel()
+            // A pinned screen leaves its spot for the scene's place (the scene's own pin comes back at the end).
+            if (e.state.pinned) { roomPins.forget(e.id); e.state = e.state.copy(pinned = false, roomPos = null) }
+            if (SceneTransition.same(e.state, m.to.copy(id = e.id))) applySceneTarget(e, m.to)
+            else sceneMoves[e.id] = SceneTransition.Move(e.id, e.state, m.to)
+        }
+        sceneMoveStartMs = nowMs
+        for (st in plan.open) addEntity(st.copy(id = nextId++), animate = true)
         focusedId = screens.firstOrNull { !it.state.minimized }?.id
+        scene.environment?.let { env -> if (env != roomFade.environment || roomFade.peek) chooseEnvironment(env, nowMs) }
+        activeScene = slot
+        layoutsPanel.active = slot; tabletopPanel.active = slot
         layoutDirty = true
-        showMessage("Opened ${Workspaces.slotName(slot)}", nowMs, icon = "open")
+        feedback.panelOpened()
+        Log.i(TAG, "Scene: \"${scene.name}\" (slot $slot): ${plan.moves.size} moved, ${plan.open.size} opened, ${plan.close.size} closed")
+        showMessage("${scene.name} scene", nowMs, icon = "layouts")
         return true
     }
 
-    private fun refreshWorkspaceSummaries() {
-        for (i in 0 until Workspaces.SLOTS) workspaceSummaries[i] = Workspaces.summary(host.loadWorkspace(i))
-        layoutsPanel.summaries = workspaceSummaries.toList()
-        tabletopPanel.summaries = workspaceSummaries.toList()
+    /** Palm swipe or "next scene": the next saved scene to the right (+1) or left (-1). */
+    private fun cycleScene(step: Int, nowMs: Long): String {
+        val slot = Scenes.cycle(activeScene, step, sceneEmpty.toList())
+        if (slot == null) {
+            val msg = "No scenes saved yet. Arrange your screens and say \"Jarvis, save this as Work\", or use Layouts > Save."
+            showMessage(msg, nowMs, icon = "alert"); return msg
+        }
+        if (slot == activeScene && sceneEmpty.count { !it } == 1) {
+            val msg = "${sceneNames[slot]} is your only scene."
+            showMessage(msg, nowMs, icon = "layouts"); return msg
+        }
+        return if (switchScene(slot, nowMs)) "${sceneNames[slot]}." else "That scene is empty."
+    }
+
+    /** Puts [e] exactly where the scene says (end of the glide, or straight away). */
+    private fun applySceneTarget(e: ScreenEntity, to: ScreenState) {
+        val sizeChanged = e.state.size != to.size
+        e.state = to.copy(id = e.id, source = e.state.source, resolution = e.state.resolution,
+            roomPos = if (to.pinned) to.roomPos else null)
+        if (sizeChanged) applyResolutionAfterResize(e)
+        layoutDirty = true
+    }
+
+    /** Once a frame: screens glide toward their places. A screen you grab mid-glide stays in your hand. */
+    private fun updateSceneMoves(nowMs: Long) {
+        if (sceneMoves.isEmpty()) return
+        val t = ((nowMs - sceneMoveStartMs).toFloat() / SceneTransition.DURATION_MS).coerceIn(0f, 1f)
+        for (m in sceneMoves.values.toList()) {
+            val e = screens.firstOrNull { it.id == m.id }
+            if (e == null || grabs.isHeld(m.id)) { sceneMoves.remove(m.id); continue }
+            if (t >= 1f) { applySceneTarget(e, m.to); sceneMoves.remove(m.id) }
+            else e.state = SceneTransition.at(m.from, m.to, t)
+        }
+    }
+
+    private fun finishSceneMoves() {
+        for (m in sceneMoves.values.toList()) screens.firstOrNull { it.id == m.id }?.let { applySceneTarget(it, m.to) }
+        sceneMoves.clear()
+    }
+
+    // ------------------------------------------------------------------ Jarvis (18 Dec)
+
+    /** Opens Jarvis's screen in front of you, or brings the open one back. Returns what to say. */
+    private fun openJarvisScreen(nowMs: Long): String {
+        screens.firstOrNull { it.state.kind == ScreenKind.JARVIS }?.let { e ->
+            if (e.state.minimized) e.state = e.state.copy(minimized = false)
+            focus(e)
+            return if (e.inView) "I'm right here." else "I'm ${whereIs(e)}."
+        }
+        val size = ScreenSize.fromDiagonal(26f, 16f / 9f)
+        val e = spawnScreen(ScreenKind.JARVIS, "", size, "") ?: return "I couldn't open my screen."
+        // A little to the left and low, so it sits beside your work instead of over it.
+        e.state = e.state.copy(pose = e.state.pose.copy(yaw = e.state.pose.yaw + 0.5f, pitch = e.state.pose.pitch - 0.15f).clamped())
+        if (!jarvis.enabled) showMessage("Jarvis is off: turn it on in Settings > Jarvis and scenes", nowMs, icon = "alert")
+        return "At your service."
+    }
+
+    /** VR resumed: Jarvis listens (if switched on). */
+    private fun startJarvis() = post {
+        refreshSceneList() // scene names first, so "switch to Film" is understood from the first sentence
+        jarvis.speaks = settings.jarvisSpeaks
+        jarvis.setEnabled(settings.jarvisEnabled)
+    }
+
+    /** Jarvis said [text]: shown as a notice unless its screen is in front of you. GL thread. */
+    private fun onJarvisSaid(text: String) {
+        val screenShown = screens.any { it.state.kind == ScreenKind.JARVIS && it.inView && !it.state.minimized }
+        if (!screenShown) showMessage("Jarvis: $text", SystemClock.uptimeMillis(), icon = "mic")
+    }
+
+    /** A line for Jarvis from another program on the PC (the plugin door, "jarvis:" events). Any thread. */
+    fun jarvisTyped(text: String) = post { jarvis.typed(text) }
+
+    /** Where [e] is from where you look now: "in front of you", "to your left", "behind you". */
+    private fun whereIs(e: ScreenEntity): String {
+        if (e.state.minimized) return "minimized"
+        val d = PositionFusion.wrap(e.state.pose.yaw - headYaw)
+        val up = e.state.pose.pitch - headPitch
+        return when {
+            kotlin.math.abs(d) > 2.4f -> "behind you"
+            d > 0.6f -> "to your left"
+            d < -0.6f -> "to your right"
+            up > 0.45f -> "above you"
+            up < -0.45f -> "below you"
+            else -> "in front of you"
+        }
+    }
+
+    private fun nameOf(e: ScreenEntity): String = when (e.state.kind) {
+        ScreenKind.JARVIS -> "my screen"
+        ScreenKind.PC_MONITOR -> e.content.title.ifBlank { "the PC screen" }
+        else -> JarvisApp.entries.firstOrNull { it.matches(sourceFor(e)) }?.label ?: e.content.title.ifBlank { "that screen" }
+    }
+
+    /** The screen a command names: the one you look at, or the one showing an app. */
+    private fun jarvisScreen(t: JarvisTarget, nowMs: Long): ScreenEntity? = when (t) {
+        JarvisTarget.Focused -> commandTarget(nowMs)?.takeIf { !it.state.minimized } ?: commandTarget(nowMs)
+        JarvisTarget.Jarvis -> screens.firstOrNull { it.state.kind == ScreenKind.JARVIS }
+        JarvisTarget.PcScreen -> screens.firstOrNull { it.id == focusedId && it.state.kind == ScreenKind.PC_MONITOR }
+            ?: screens.firstOrNull { it.state.kind == ScreenKind.PC_MONITOR }
+        is JarvisTarget.App -> screens.firstOrNull { t.app.matches(sourceFor(it)) }
+            ?: if (t.app.kind != ScreenKind.BROWSER) screens.firstOrNull { it.state.kind == t.app.kind } else null
+    }
+
+    private fun noScreen(t: JarvisTarget): String = when (t) {
+        is JarvisTarget.App -> "I don't see ${t.app.label} on its own screen." + if (settings.appsOnPc && !dexMode) " It may be open inside a PC screen." else ""
+        JarvisTarget.Jarvis -> "My screen isn't open. Say \"Jarvis, show yourself\"."
+        JarvisTarget.PcScreen -> "No PC screen is open."
+        JarvisTarget.Focused -> "Look at a screen first, then tell me."
+    }
+
+    /** Runs [action] on the screen [t] names, or says why it can't. */
+    private inline fun onScreen(t: JarvisTarget, nowMs: Long, action: (ScreenEntity) -> String): String {
+        val e = jarvisScreen(t, nowMs) ?: return noScreen(t)
+        focus(e)
+        return action(e)
+    }
+
+    private fun resize(e: ScreenEntity, size: ScreenSize) {
+        maximizedFrom.remove(e.id)
+        e.state = e.state.copy(size = ScreenSize.clamp(size, lockAspect = true), minimized = false)
+        applyResolutionAfterResize(e)
+    }
+
+    private fun movePose(e: ScreenEntity, pose: ScreenPose) {
+        e.state = e.state.copy(pose = pose.clamped(), minimized = false)
+        if (e.state.pinned) roomPins.moved(arCamera, positionFusion, e)
+        layoutDirty = true
+    }
+
+    private fun item(app: JarvisApp, url: String = app.url) =
+        MenuItem(app.label, app.kind, url, com.deskvr.core.menu.Glyph.GLOBE, app.androidPackage)
+
+    /**
+     * Carries out one Jarvis command (GL thread) and returns what Jarvis says. Every command goes through
+     * the same functions the hands, dock and menu use, so voice can never do something the hands can't undo.
+     */
+    private fun runJarvis(cmd: JarvisCommand): String? {
+        val nowMs = SystemClock.uptimeMillis()
+        Log.i(TAG, "Jarvis: $cmd")
+        return when (cmd) {
+            // ---- opening things
+            is JarvisCommand.OpenApp -> {
+                val open = jarvisScreen(JarvisTarget.App(cmd.app), nowMs)
+                if (open != null) {
+                    if (open.state.minimized) open.state = open.state.copy(minimized = false)
+                    focus(open); layoutDirty = true
+                    "${cmd.app.label} is ${whereIs(open)}."
+                } else { openItem(item(cmd.app), nowMs); "Opening ${cmd.app.label}." }
+            }
+            JarvisCommand.OpenPcScreen -> if (dexMode) { openDexApps(nowMs); "Here are your phone's apps." }
+                else { spawnPcScreen(nowMs); "Here's what your PC can show. Pick one, or say \"open all monitors\"." }
+            JarvisCommand.OpenAllMonitors -> when {
+                dexMode -> "That's for PC mode. In phone mode, say \"open\" and an app name."
+                !pcApi.configured -> "Pair with your PC in Settings first."
+                else -> { refreshPcInfo { info, err -> if (info != null) addAllMonitors(SystemClock.uptimeMillis()) else jarvis.say("I can't reach the PC: ${err ?: "no answer"}.") }; "Opening all your monitors." }
+            }
+            JarvisCommand.OpenJarvis -> openJarvisScreen(nowMs)
+            is JarvisCommand.Search -> {
+                val q = java.net.URLEncoder.encode(cmd.query, "UTF-8")
+                if (cmd.onYouTube) {
+                    val url = "https://m.youtube.com/results?search_query=$q"
+                    val yt = jarvisScreen(JarvisTarget.App(JarvisApp.YOUTUBE), nowMs)?.takeIf { it.state.isWeb || it.state.isDex }
+                    if (yt != null) { focus(yt); yt.content.navigate(url) } else openItem(item(JarvisApp.YOUTUBE, url), nowMs)
+                    "Looking for ${cmd.query} on YouTube."
+                } else {
+                    val url = "https://www.google.com/search?q=$q"
+                    val web = jarvisScreen(JarvisTarget.Focused, nowMs)?.takeIf { it.state.isWeb }
+                    if (web != null) web.content.navigate(url) else openItem(item(JarvisApp.BROWSER, url), nowMs)
+                    "Searching for ${cmd.query}."
+                }
+            }
+            is JarvisCommand.GoTo -> {
+                val address = JarvisCatalog.spokenAddress(cmd.address)
+                val url = com.deskvr.content.UrlInput.toUrl(address)
+                val web = jarvisScreen(JarvisTarget.Focused, nowMs)?.takeIf { it.state.isWeb }
+                if (web != null) web.content.navigate(url) else openItem(item(JarvisApp.BROWSER, url), nowMs)
+                "Going to $address."
+            }
+
+            // ---- one screen
+            is JarvisCommand.Bigger -> onScreen(cmd.target, nowMs) { e -> resize(e, ScreenSize(e.state.size.widthIn * 1.25f, e.state.size.heightIn * 1.25f)); "Bigger: ${e.state.size.diagonalIn.toInt()} inches." }
+            is JarvisCommand.Smaller -> onScreen(cmd.target, nowMs) { e -> resize(e, ScreenSize(e.state.size.widthIn / 1.25f, e.state.size.heightIn / 1.25f)); "Smaller: ${e.state.size.diagonalIn.toInt()} inches." }
+            is JarvisCommand.SetSize -> onScreen(cmd.target, nowMs) { e ->
+                resize(e, ScreenSize.fromDiagonal(cmd.diagonalIn.toFloat(), e.state.size.aspect))
+                val got = e.state.size.diagonalIn.toInt()
+                if (kotlin.math.abs(got - cmd.diagonalIn) > 1) "That's as far as it goes: $got inches." else "$got inches."
+            }
+            is JarvisCommand.Move -> onScreen(cmd.target, nowMs) { e ->
+                val p = e.state.pose
+                val turn = Math.toRadians(15.0).toFloat(); val lift = Math.toRadians(8.0).toFloat()
+                movePose(e, when (cmd.direction) {
+                    JDirection.LEFT -> p.copy(yaw = p.yaw + turn); JDirection.RIGHT -> p.copy(yaw = p.yaw - turn)
+                    JDirection.UP -> p.copy(pitch = p.pitch + lift); JDirection.DOWN -> p.copy(pitch = p.pitch - lift)
+                })
+                "Moved ${cmd.direction.name.lowercase()}."
+            }
+            is JarvisCommand.Nearer -> onScreen(cmd.target, nowMs) { e -> movePose(e, e.state.pose.copy(distance = e.state.pose.distance / 1.25f)); "Closer." }
+            is JarvisCommand.Further -> onScreen(cmd.target, nowMs) { e -> movePose(e, e.state.pose.copy(distance = e.state.pose.distance * 1.25f)); "Further away." }
+            is JarvisCommand.BringHere -> onScreen(cmd.target, nowMs) { e ->
+                movePose(e, LayoutEngine.spawnPose(headYaw, headPitch, settings.defaultDistanceM)); "Here it is."
+            }
+            is JarvisCommand.Maximize -> onScreen(cmd.target, nowMs) { e -> onScreenButton(e, "max", nowMs); if (WindowOps.isMaximized(e.state)) "Maximized." else "Back to its size." }
+            is JarvisCommand.Minimize -> onScreen(cmd.target, nowMs) { e -> val n = nameOf(e); onScreenButton(e, "min", nowMs); "Minimized $n." }
+            is JarvisCommand.Close -> onScreen(cmd.target, nowMs) { e -> val n = nameOf(e); closeScreen(e); "Closed $n." }
+            is JarvisCommand.Focus -> onScreen(cmd.target, nowMs) { e ->
+                if (e.state.minimized) { e.state = e.state.copy(minimized = false); layoutDirty = true }
+                "${nameOf(e).replaceFirstChar { it.uppercaseChar() }} is ${whereIs(e)}."
+            }
+            is JarvisCommand.Curve -> onScreen(cmd.target, nowMs) { e -> onScreenButton(e, "curve", nowMs); if (e.state.curved) "Curved." else "Flat." }
+            is JarvisCommand.Pin -> onScreen(cmd.target, nowMs) { e ->
+                if (e.state.pinned == cmd.on) (if (cmd.on) "It's already pinned." else "It isn't pinned.")
+                else { val (msg, icon) = roomPins.toggle(arCamera, positionFusion, e, screens); showMessage(msg, nowMs, icon = icon); layoutDirty = true; msg }
+            }
+            is JarvisCommand.Cinema -> when {
+                cmd.on && !cinema.active -> { onPanelButton(dock, "cinema", nowMs); if (cinema.active) "Enjoy the show." else "Open a screen first." }
+                !cmd.on && cinema.active -> { leaveCinema(nowMs); "Lights up." }
+                else -> if (cmd.on) "Already in cinema mode." else "Cinema mode is already off."
+            }
+            JarvisCommand.NextScreen -> {
+                val shown = screens.filter { !it.state.minimized }.sortedByDescending { it.state.pose.yaw }
+                if (shown.isEmpty()) "No screens are open." else {
+                    val i = shown.indexOfFirst { it.id == focusedId }
+                    val next = shown[(i + 1) % shown.size]
+                    focus(next)
+                    "${nameOf(next).replaceFirstChar { it.uppercaseChar() }}, ${whereIs(next)}."
+                }
+            }
+            JarvisCommand.WhereIs -> {
+                if (screens.isEmpty()) "No screens are open." else
+                    screens.take(6).joinToString("; ") { "${nameOf(it)} ${whereIs(it)}" }.replaceFirstChar { it.uppercaseChar() } + "."
+            }
+
+            // ---- the page you're looking at
+            is JarvisCommand.Scroll -> {
+                val e = jarvisScreen(JarvisTarget.Focused, nowMs)?.takeIf { it.state.kind != ScreenKind.JARVIS && it.state.kind != ScreenKind.TEST_PATTERN }
+                if (e == null) "Look at a page first, then tell me to scroll." else {
+                    focus(e)
+                    if (cmd.amount == ScrollAmount.END) {
+                        typeKey(if (cmd.direction == JDirection.UP) KeyEvent.KEYCODE_MOVE_HOME else KeyEvent.KEYCODE_MOVE_END, nowMs)
+                        if (cmd.direction == JDirection.UP) "Top of the page." else "Bottom of the page."
+                    } else {
+                        val f = when (cmd.amount) { ScrollAmount.LITTLE -> 0.12f; ScrollAmount.PAGE -> 0.6f; else -> 0.3f }
+                        startVoiceScroll(e, cmd.direction, f, nowMs)
+                        "Scrolling ${cmd.direction.name.lowercase()}."
+                    }
+                }
+            }
+            is JarvisCommand.AutoScroll -> if (!cmd.on) { if (autoScrollId != null) { stopAutoScroll(); "Stopped scrolling." } else "I wasn't scrolling." } else {
+                val e = jarvisScreen(JarvisTarget.Focused, nowMs)?.takeIf { it.state.kind != ScreenKind.JARVIS && it.state.kind != ScreenKind.TEST_PATTERN }
+                if (e == null) "Look at a page first." else { focus(e); autoScrollId = e.id; autoScroll = null; "Scrolling slowly. Say \"stop\" when you want me to stop." }
+            }
+            JarvisCommand.Click -> jarvisClick(nowMs)
+            JarvisCommand.Back -> onScreen(JarvisTarget.Focused, nowMs) { e -> if (e.state.isWeb) e.content.goBack() else typeKeyWith(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.META_ALT_ON or KeyEvent.META_ALT_LEFT_ON, nowMs); "Back." }
+            JarvisCommand.Forward -> onScreen(JarvisTarget.Focused, nowMs) { _ -> typeKeyWith(KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.META_ALT_ON or KeyEvent.META_ALT_LEFT_ON, nowMs); "Forward." }
+            JarvisCommand.Reload -> onScreen(JarvisTarget.Focused, nowMs) { e -> if (e.state.isWeb) e.content.reload() else typeKey(KeyEvent.KEYCODE_F5, nowMs); "Reloading." }
+            JarvisCommand.PlayPause -> onScreen(JarvisTarget.Focused, nowMs) { e ->
+                // PC: the media key (Windows hands it to whatever plays). Web: the space bar, which toggles most players.
+                typeKey(if (e.state.kind == ScreenKind.PC_MONITOR || e.state.isDex) KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE else KeyEvent.KEYCODE_SPACE, nowMs)
+                "Okay."
+            }
+            // The VR screen fills your view. (A key like F would type into a text box, so the page is left alone.)
+            JarvisCommand.FullScreen -> onScreen(JarvisTarget.Focused, nowMs) { e ->
+                if (!WindowOps.isMaximized(e.state)) onScreenButton(e, "max", nowMs)
+                "Full screen."
+            }
+            is JarvisCommand.Type -> {
+                val e = focused()
+                if (e == null || e.state.kind == ScreenKind.JARVIS) "Pinch the box you want to type in first." else { typeText(cmd.text, nowMs); "Typed." }
+            }
+            is JarvisCommand.Dictate -> dictate(cmd.on, nowMs, byVoice = true)
+            JarvisCommand.Enter -> { typeKey(KeyEvent.KEYCODE_ENTER, nowMs); "Enter." }
+            JarvisCommand.DeleteWord -> { typeKeyWith(KeyEvent.KEYCODE_DEL, KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON, nowMs); "Deleted." }
+
+            // ---- every screen
+            JarvisCommand.CloseAll -> {
+                val n = screens.count { it.state.kind != ScreenKind.JARVIS }
+                for (e in screens.filter { it.state.kind != ScreenKind.JARVIS }) closeScreen(e)
+                if (n == 0) "Nothing to close." else "Closed $n screen${if (n == 1) "" else "s"}."
+            }
+            JarvisCommand.ShowAll -> { showAllScreens(); "Everything's back." }
+            JarvisCommand.Gather -> { applyLayout("gather"); "Here they are." }
+            is JarvisCommand.Layout -> { applyLayout(cmd.layout.name); cmd.layout.label + "." }
+            JarvisCommand.Recenter -> { recenter(nowMs); "Recentered." }
+            JarvisCommand.Tidy -> { finishSceneMoves(); keepPinned { tidyNow() }; "All tidy." }
+
+            // ---- scenes
+            is JarvisCommand.SwitchScene -> {
+                val slot = Scenes.slotNamed(cmd.name, sceneNames.toList())
+                when {
+                    slot == null -> "I don't have a scene called ${cmd.name}."
+                    sceneEmpty[slot] -> "The ${sceneNames[slot]} scene is empty. Set it up and say \"Jarvis, save this as ${sceneNames[slot]}\"."
+                    switchScene(slot, nowMs) -> "${sceneNames[slot]} scene."
+                    else -> "I couldn't open that scene."
+                }
+            }
+            is JarvisCommand.SaveScene -> {
+                val name = cmd.name
+                if (name == null) saveScene(if (activeScene >= 0) activeScene else firstEmptyScene() ?: 0, nowMs)
+                else {
+                    val slot = Scenes.slotForNewName(name, sceneNames.toList(), sceneEmpty.toList())
+                    if (slot == null) "All ${Scenes.SLOTS} scene slots are full. Say \"save this as\" and the name of one to replace."
+                    else saveScene(slot, nowMs, name)
+                }
+            }
+            JarvisCommand.NextScene -> cycleScene(1, nowMs)
+            JarvisCommand.PreviousScene -> cycleScene(-1, nowMs)
+            JarvisCommand.ListScenes -> {
+                refreshSceneList()
+                if (!layoutsPanel.visible) togglePopover(layoutsPanel)
+                val saved = (0 until Scenes.SLOTS).filter { !sceneEmpty[it] }.map { sceneNames[it] }
+                if (saved.isEmpty()) "No scenes saved yet." else "Your scenes: ${saved.joinToString(", ")}."
+            }
+
+            // ---- the world around you
+            is JarvisCommand.SetEnvironment -> {
+                chooseEnvironment(cmd.environment, nowMs)
+                if (cmd.environment.isVirtual) "Welcome to ${cmd.environment.label}." else "Back in your room."
+            }
+            is JarvisCommand.PeekRoom -> when {
+                !roomFade.environment.isVirtual -> "You're already in your room."
+                cmd.on == roomFade.peek -> if (cmd.on) "Your room is showing." else "Your room is already hidden."
+                else -> { roomFade.togglePeek(); if (roomFade.peek) "Here's your room." else roomFade.environment.label + "." }
+            }
+            is JarvisCommand.Passthrough -> { setPassthrough(cmd.on, nowMs); if (cmd.on) "Camera view on." else "Camera view off." }
+            is JarvisCommand.Tabletop -> when {
+                cmd.on && !tabletop.open -> { openTabletop(null, nowMs); if (tabletop.open) "Here's your setup on the table." else "Open a screen first." }
+                !cmd.on && tabletop.open -> { closeTabletop(commit = true, nowMs = nowMs); "Closed the tabletop." }
+                else -> "Okay."
+            }
+            is JarvisCommand.Keyboard -> { showKeyboard(cmd.on); if (cmd.on) "Keyboard's up." else "Keyboard away." }
+            is JarvisCommand.Hands -> {
+                if (cmd.shown && settings.handLook == HandLook.OFF) updateSettings(settings.copy(handLook = lookBeforeHiding), persist = true)
+                else if (!cmd.shown && settings.handLook != HandLook.OFF) { lookBeforeHiding = settings.handLook; updateSettings(settings.copy(handLook = HandLook.OFF), persist = true) }
+                if (cmd.shown) "Hands shown." else "Hands hidden. They still work."
+            }
+            is JarvisCommand.LowPower -> { setLowPower(cmd.on, nowMs); if (cmd.on) "Low power mode on." else "Low power mode off." }
+
+            // ---- recording and the laptop view
+            is JarvisCommand.Record -> {
+                val running = recorder?.isStopping == false
+                when {
+                    cmd.on && running -> "Already recording."
+                    !cmd.on && !running -> "Nothing is recording."
+                    else -> { toggleRecording(nowMs, thirdPerson = if (running) recordThirdPerson else false); if (cmd.on) (if (recorder != null) "Recording." else "I couldn't start recording.") else "Stopped. It's in your Gallery under Movies, DeskVR." }
+                }
+            }
+            is JarvisCommand.ThirdPersonCamera -> when {
+                cmd.on && !tpCam.placed -> { placeCamera(nowMs); "Camera's behind your right shoulder. Say \"start recording\" to film from your eyes, or press its Record." }
+                !cmd.on && tpCam.placed -> { removeCamera(nowMs); "Camera removed." }
+                else -> "Okay."
+            }
+            is JarvisCommand.ShowVrView -> when {
+                dexMode -> "Show VR view needs the PC."
+                mirror.requestWindow(cmd.on) -> if (cmd.on) "Showing your view on the PC." else "Closed the view on the PC."
+                else -> "I can't reach the PC app. Is it running, with the cable in?"
+            }
+
+            // ---- sound and status
+            is JarvisCommand.Volume -> {
+                val v = host.mediaVolume()
+                val next = when (cmd.change) {
+                    VolumeChange.UP -> (v + 0.15f).coerceAtMost(1f); VolumeChange.DOWN -> (v - 0.15f).coerceAtLeast(0f)
+                    VolumeChange.MUTE -> { volumeBeforeMute = v; 0f }; VolumeChange.UNMUTE -> volumeBeforeMute.coerceAtLeast(0.3f); VolumeChange.MAX -> 1f
+                }
+                host.setMediaVolume(next)
+                quick.set("volume", next)
+                // PC screens play their sound on the PC: its volume follows (media keys), if one is open.
+                screens.firstOrNull { it.state.kind == ScreenKind.PC_MONITOR }?.let { pc ->
+                    val key = when (cmd.change) { VolumeChange.UP, VolumeChange.MAX -> KeyEvent.KEYCODE_VOLUME_UP; VolumeChange.DOWN -> KeyEvent.KEYCODE_VOLUME_DOWN; else -> KeyEvent.KEYCODE_VOLUME_MUTE }
+                    val t = SystemClock.uptimeMillis()
+                    repeat(if (cmd.change == VolumeChange.MAX) 10 else if (key == KeyEvent.KEYCODE_VOLUME_MUTE) 1 else 3) {
+                        pc.content.key(KeyEvent(t, t, KeyEvent.ACTION_DOWN, key, 0)); pc.content.key(KeyEvent(t, t, KeyEvent.ACTION_UP, key, 0))
+                    }
+                }
+                if (next <= 0f) "Muted." else "Volume ${(next * 100).toInt()} percent."
+            }
+            JarvisCommand.Time -> "It's " + android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date()) + "."
+            JarvisCommand.Battery -> {
+                val (pct, charging) = host.battery()
+                if (pct < 0) "I can't read the battery." else "$pct percent${if (charging) ", charging" else ""}."
+            }
+            JarvisCommand.Status -> {
+                val (pct, _) = host.battery()
+                val pc = if (dexMode) "phone mode" else if (pcInfo != null) "PC connected" else if (pcApi.configured) "PC not answering" else "no PC paired"
+                "${screens.size} screen${if (screens.size == 1) "" else "s"}, $pc, battery ${if (pct >= 0) "$pct percent" else "unknown"}, phone ${ThermalStatus.name(lastThermal).lowercase()}" +
+                    (if (recorder != null) ", recording" else "") + "."
+            }
+            is JarvisCommand.Timer -> { jarvis.startTimer(cmd.minutes, nowMs); "Timer set for ${cmd.minutes} minute${if (cmd.minutes == 1) "" else "s"}." }
+            JarvisCommand.CancelTimer -> if (jarvis.cancelTimer()) "Timer cancelled." else "There's no timer running."
+
+            // ---- Jarvis itself
+            JarvisCommand.Help -> { openJarvisScreen(nowMs); "Here's what I can do. Say \"Jarvis\" and then: open an app, move or resize a screen, scroll, switch scenes or places, record, and more." }
+            JarvisCommand.Hello -> "Hello. What can I do for you?"
+            JarvisCommand.Thanks -> "Anytime."
+            JarvisCommand.Cancel -> { val was = autoScrollId != null; stopAutoScroll(); voiceScroll = null; if (was) "Stopped." else "Okay." }
+            JarvisCommand.ExitVr -> { confirmExit(); "Press Exit VR to leave." }
+            // Handled by the conversation itself (JarvisSession): never reach here.
+            JarvisCommand.Sleep, JarvisCommand.Wake, JarvisCommand.Repeat -> null
+        }
+    }
+    private var volumeBeforeMute = 0.5f
+
+    // ------------------------------------------------------------------ dictation (Wispr Flow, 18 Dec)
+
+    /** Wispr Flow is listening on the PC, started by us, for this screen. */
+    private var wisprDictating = false
+    private var wisprScreenId: Int? = null
+
+    /**
+     * Dictate into the screen you're looking at. On a PC screen (with "Dictate with Wispr Flow" on), DeskVR
+     * taps Wispr Flow's hands-free shortcut on the PC: Flow listens through the PC's microphone and types into
+     * that window; the same shortcut again stops it. Elsewhere (web, phone apps, DeX, no PC), Jarvis types the
+     * next sentence you say. Returns what Jarvis says ("" = stay quiet: the PC microphone would hear it).
+     */
+    private fun dictate(on: Boolean, nowMs: Long, byVoice: Boolean): String? {
+        if (!on) {
+            if (!wisprDictating) return "I wasn't dictating."
+            val e = screens.firstOrNull { it.id == wisprScreenId }
+            val pc = e?.content as? com.deskvr.content.PcScreenContent
+            val h = com.deskvr.core.input.Hotkey.parse(settings.wisprHotkey)
+            wisprDictating = false; wisprScreenId = null
+            if (pc == null || h == null || !pc.hotkey(h)) return "I couldn't reach the PC. Press Wispr Flow's shortcut there to stop it."
+            showMessage("Wispr Flow stopped: your words are going in", nowMs, icon = "mic")
+            return if (byVoice) "Done. Wispr Flow may have typed my name and \"stop dictating\" too: say \"delete that\" to remove the last word." else ""
+        }
+        val e = jarvisScreen(JarvisTarget.Focused, nowMs)?.takeIf { it.state.kind != ScreenKind.JARVIS && !it.state.minimized }
+            ?: return "Look at the box you want to type in first, then say dictate."
+        focus(e)
+        val pc = e.content as? com.deskvr.content.PcScreenContent
+        if (pc != null && settings.wisprFlow && !dexMode) {
+            val h = com.deskvr.core.input.Hotkey.parse(settings.wisprHotkey)
+                ?: return "Your Wispr Flow shortcut \"${settings.wisprHotkey}\" isn't one I can press. Set its hands-free shortcut in Settings, like ctrl+win+space."
+            if (!pc.hotkey(h)) return "I can't reach the PC to start Wispr Flow. Is the DeskVR PC app running, with mouse and keyboard control allowed?"
+            wisprDictating = true; wisprScreenId = e.id
+            feedback.click()
+            Log.i(TAG, "Dictate: Wispr Flow shortcut ${settings.wisprHotkey} on PC screen ${e.id}")
+            showMessage("Wispr Flow is listening on your PC. Talk, then press Dictate again to finish.", nowMs, icon = "mic")
+            return ""
+        }
+        // Jarvis's own dictation: the next sentence is typed into this screen.
+        if (!jarvis.enabled) { showKeyboard(true); return "Jarvis is off, so here's the keyboard." }
+        jarvis.ask(com.deskvr.core.jarvis.TextSlot.TYPE)
+        return com.deskvr.core.jarvis.TextSlot.TYPE.question
+    }
+
+    /** "Jarvis, click": a tap where you are looking, as if you pinched there; buttons and keys press too. */
+    private fun jarvisClick(nowMs: Long): String {
+        val ray = gazeRay()
+        if (menu.isOpen) { val i = menu.hitTest(ray); if (i >= 0) { selectMenuItem(i, nowMs); return "Okay." } }
+        val hit = findHit(null, ray, nowMs) ?: return "Look at what you want me to click."
+        val t = hit.target
+        if (t is Target.ScreenPart && t.part is ChromeHit.Content && t.entity.state.kind != ScreenKind.JARVIS) {
+            val e = t.entity
+            val h = (t.part as ChromeHit.Content).hit
+            focus(e)
+            feedback.click()
+            ripples += Ripple(h.point, e.rect.normal, nowMs, strong = true)
+            e.content.touch(TouchEvent.Click(TouchPoint(h.u, h.v)))
+            return "Clicked."
+        }
+        gazeSelect(nowMs)
+        return "Okay."
+    }
+
+    private fun typeKeyWith(code: Int, meta: Int, nowMs: Long) {
+        val now = SystemClock.uptimeMillis()
+        onKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, code, 0, meta))
+        onKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, code, 0, meta))
+    }
+
+    // ------------------------------------------------------------------ voice scrolling
+
+    /**
+     * A scroll made by voice: an eased drag across the screen's middle, then a still moment before letting
+     * go, so the page moves smoothly and doesn't fling on. PC screens get the mouse wheel directly.
+     */
+    private class VoiceScroll(val id: Int, val du: Float, val dv: Float, val startMs: Long, val durationMs: Long) {
+        var started = false
+        var lastU = 0.5f - du / 2f
+        var lastV = 0.5f - dv / 2f
+    }
+
+    private fun startVoiceScroll(e: ScreenEntity, dir: JDirection, fraction: Float, nowMs: Long) {
+        voiceScroll?.let { endVoiceDrag(it) }
+        // "Scroll down" moves the page up under a finger dragging up (like a touchscreen), so the drag goes the other way.
+        val (du, dv) = when (dir) { JDirection.DOWN -> 0f to -fraction; JDirection.UP -> 0f to fraction; JDirection.RIGHT -> -fraction to 0f; JDirection.LEFT -> fraction to 0f }
+        voiceScroll = VoiceScroll(e.id, du, dv, nowMs, VOICE_SCROLL_MS)
+    }
+
+    /** Once a frame: moves a voice scroll and the slow "keep scrolling". */
+    private fun updateVoiceScroll(nowMs: Long) {
+        voiceScroll?.let { vs -> if (stepVoiceScroll(vs, nowMs)) voiceScroll = null }
+        val id = autoScrollId ?: return
+        val e = screens.firstOrNull { it.id == id }
+        // Your hand takes over: a pinch or two-finger scroll on that screen stops the slow scroll.
+        if (e == null || e.state.minimized || hands.values.any { (it.touching?.target as? Target.ScreenPart)?.entity === e || (it.scrolling?.target as? Target.ScreenPart)?.entity === e }) {
+            stopAutoScroll(); return
+        }
+        val a = autoScroll
+        if (a == null || stepVoiceScroll(a, nowMs)) autoScroll = VoiceScroll(id, 0f, -AUTO_SCROLL_STEP, nowMs, AUTO_SCROLL_MS)
+    }
+
+    /** Returns true when [vs] has finished. */
+    private fun stepVoiceScroll(vs: VoiceScroll, nowMs: Long): Boolean {
+        val e = screens.firstOrNull { it.id == vs.id } ?: return true
+        val pc = e.content as? PcScreen
+        val t = ((nowMs - vs.startMs).toFloat() / vs.durationMs).coerceIn(0f, 1f)
+        val k = SceneTransition.ease(t)
+        val u = 0.5f - vs.du / 2f + vs.du * k
+        val v = 0.5f - vs.dv / 2f + vs.dv * k
+        if (pc != null) {
+            if (u != vs.lastU || v != vs.lastV) pc.scrollDrag(u, v, u - vs.lastU, v - vs.lastV)
+            vs.lastU = u; vs.lastV = v
+            if (t >= 1f) { pc.endScroll(); return true }
+            return false
+        }
+        if (!vs.started) {
+            vs.started = true
+            e.content.touch(TouchEvent.DragStart(TouchPoint(vs.lastU, vs.lastV), afterLongPress = false))
+        }
+        if (t < 1f) {
+            if (u != vs.lastU || v != vs.lastV) e.content.touch(TouchEvent.DragMove(TouchPoint(u, v)))
+            vs.lastU = u; vs.lastV = v
+            return false
+        }
+        // Hold still a moment at the end so the page stops instead of flinging, then let go.
+        if (nowMs - vs.startMs < vs.durationMs + VOICE_SCROLL_HOLD_MS) { e.content.touch(TouchEvent.DragMove(TouchPoint(u, v))); return false }
+        e.content.touch(TouchEvent.DragEnd(TouchPoint(u, v)))
+        return true
+    }
+
+    private fun endVoiceDrag(vs: VoiceScroll) {
+        val e = screens.firstOrNull { it.id == vs.id } ?: return
+        val pc = e.content as? PcScreen
+        if (pc != null) pc.endScroll() else if (vs.started) e.content.touch(TouchEvent.DragEnd(TouchPoint(vs.lastU, vs.lastV)))
+    }
+
+    private fun stopAutoScroll() {
+        autoScroll?.let { endVoiceDrag(it) }
+        autoScroll = null
+        autoScrollId = null
     }
 
     private fun confirmExit() {
@@ -2253,6 +2915,8 @@ class VrScene(
 
     fun setListening(listening: Boolean, message: String?) {
         this.listening = listening
+        // Android dictation needs the microphone: Jarvis lets go of it meanwhile.
+        jarvis.setMicPaused(listening)
         if (message != null) showMessage(message, SystemClock.uptimeMillis(), icon = if (listening) "mic" else null)
     }
 
@@ -2525,6 +3189,7 @@ class VrScene(
         dock.running = screens.map { it.state.kind.name }.toSet()
         dock.passthroughOn = settings.passthroughEnabled
         dock.recording = recorder?.isStopping == false && !recordThirdPerson
+        dock.dictating = wisprDictating
         dock.cinemaOn = cinema.active
         dock.tabletopOpen = tabletop.open
         dock.cameraPlaced = tpCam.placed
@@ -2798,7 +3463,7 @@ class VrScene(
         tabletop.show(at, headPos, states, fromHand = palm != null)
         tabletopHand = if (palm != null) h?.hand else null
         tabletopHandSeenMs = nowMs
-        refreshWorkspaceSummaries()
+        refreshSceneList()
         tabletopPanel.hint = if (palm != null) "Pinch a little screen with your other hand and drag it. Close this hand to keep it."
             else "Pinch a little screen and drag it. Press Done to keep it."
         tabletopPanel.visible = true
@@ -3023,7 +3688,10 @@ class VrScene(
         if (thirdPerson && !tpCam.placed) tpCam.placeDefault(headPos, headYaw)
         releaseEncoderSurface()
         val withMic = ViewRecorder.micAllowed(context)
-        val rec = try { ViewRecorder.create(context, withMic) } catch (e: Exception) {
+        // Two apps can't both own the microphone on many phones: Jarvis listens through the recording's.
+        if (withMic) jarvis.useRecordingMic(true)
+        val rec = try { ViewRecorder.create(context, withMic, audioTap = { b, n -> jarvis.feedRecordingAudio(b, n) }) } catch (e: Exception) {
+            jarvis.useRecordingMic(false)
             Log.e(TAG, "Recording didn't start", e)
             showMessage("Couldn't start recording: ${e.message}", nowMs, icon = "alert"); return
         }
@@ -3031,10 +3699,12 @@ class VrScene(
             Log.e(TAG, "Encoder surface refused", e)
             rec.onFinished = { _, _ -> }
             rec.stop()
+            jarvis.useRecordingMic(false)
             showMessage("Couldn't start recording: this phone's graphics refused the video surface.", nowMs, icon = "alert"); return
         }
         rec.onFinished = { uri, why ->
             // Background thread. The EGL surface is released on the GL thread.
+            jarvis.useRecordingMic(false)
             post {
                 if (recorder === rec) recorder = null
                 releaseEncoderSurface()
@@ -3046,6 +3716,7 @@ class VrScene(
         }
         synchronized(recordLock) { recorder = rec; encoderSurface = surf; recordThirdPerson = thirdPerson }
         recordPacer.reset()
+        if (!rec.hasAudio) jarvis.useRecordingMic(false)
         Log.i(TAG, "Recording ${rec.width}x${rec.height}, sound=${rec.hasAudio} -> ${rec.fileName}")
         feedback.click()
         Log.i(TAG, "Recording view: ${if (thirdPerson) "third-person camera" else "your eyes"}")
@@ -3249,6 +3920,14 @@ class VrScene(
     companion object {
         /** How often the stream performance manager runs. */
         private const val PLAN_INTERVAL_MS = 250L
+        /** Events from the PC that start with this are lines for Jarvis (see JARVIS.md, "Plugin door"). */
+        private const val JARVIS_PREFIX = "jarvis:"
+        /** A voice scroll: an eased drag over this long, then held still so the page doesn't fling on. */
+        private const val VOICE_SCROLL_MS = 420L
+        private const val VOICE_SCROLL_HOLD_MS = 120L
+        /** "Keep scrolling": a slow, reading-pace drag of this much of the screen per step. */
+        private const val AUTO_SCROLL_STEP = 0.10f
+        private const val AUTO_SCROLL_MS = 1400L
         private const val TAG = "DeskVR-Scene"
         private val FOCUS_COLOR = Draw.rgba(0x409CFFFFL)
         private val GAZE_COLOR = Draw.rgba(0xF2F6FFD9L)

@@ -157,6 +157,23 @@ fun SettingsScreen(
                     update(cur.copy(twoFingerScrollReversed = it))
                 }
             }
+            GlassSection("Jarvis and scenes") {
+                // The voice assistant: say "Jarvis, ..." (offline speech on the phone, nothing is sent anywhere).
+                SwitchRow("Jarvis voice assistant (say \"Jarvis, ...\")", cur.jarvisEnabled) {
+                    update(cur.copy(jarvisEnabled = it))
+                }
+                SwitchRow("Jarvis answers out loud", cur.jarvisSpeaks) {
+                    update(cur.copy(jarvisSpeaks = it))
+                }
+                SwitchRow("Swipe an open palm sideways to change scene", cur.sceneSwipe) {
+                    update(cur.copy(sceneSwipe = it))
+                }
+                // Dictate on PC screens with Wispr Flow (your own copy, on the PC). Off: Jarvis types what you say.
+                SwitchRow("Dictate with Wispr Flow on the PC", cur.wisprFlow) {
+                    update(cur.copy(wisprFlow = it))
+                }
+                if (cur.wisprFlow) TextRow("Wispr Flow hands-free shortcut", cur.wisprHotkey) { update(cur.copy(wisprHotkey = it)) }
+            }
             GlassSection("Screens") {
                 SliderRow("Default size (diagonal)", cur.defaultDiagonalIn, 5f..55f, "%.0f in") { update(cur.copy(defaultDiagonalIn = it)) }
                 ChoiceRow("Default aspect", AspectPreset.entries.filter { it.ratio != null }.map { it.label to it }, cur.defaultAspect) {

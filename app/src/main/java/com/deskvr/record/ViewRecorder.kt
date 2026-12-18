@@ -42,6 +42,8 @@ class ViewRecorder private constructor(
     private val audio: MediaCodec?,
     private val audioRecord: AudioRecord?,
     val fileName: String,
+    /** Gets every microphone chunk too (48 kHz 16-bit mono), so Jarvis keeps hearing you while recording. */
+    private val audioTap: ((ByteArray, Int) -> Unit)? = null,
 ) {
     /** Called once, on a background thread, when the file is complete (uri) or abandoned (null, reason). */
     var onFinished: ((Uri?, String) -> Unit)? = null
@@ -127,6 +129,7 @@ class ViewRecorder private constructor(
                         val micGone = got < 0
                         if (micGone) Log.w(TAG, "microphone read failed ($got): rest of the video is silent")
                         val n = got.coerceAtLeast(0)
+                        if (n > 0) audioTap?.let { tap -> try { tap(chunk, n) } catch (e: Exception) { Log.w(TAG, "audio tap", e) } }
                         if (startUs < 0) startUs = System.nanoTime() / 1000
                         val ptsUs = startUs + framesRead * 1_000_000L / RecordingSpec.AUDIO_SAMPLE_RATE
                         framesRead += n / 2 // 16-bit mono
@@ -251,7 +254,7 @@ class ViewRecorder private constructor(
 
         /** Opens the file and encoders. Throws with a plain reason when the phone can't record. */
         @SuppressLint("MissingPermission")
-        fun create(context: Context, withMic: Boolean): ViewRecorder {
+        fun create(context: Context, withMic: Boolean, audioTap: ((ByteArray, Int) -> Unit)? = null): ViewRecorder {
             val c = Calendar.getInstance()
             val name = RecordingSpec.fileName(c.get(Calendar.YEAR), c.get(Calendar.MONTH) + 1, c.get(Calendar.DAY_OF_MONTH),
                 c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE), c.get(Calendar.SECOND))
@@ -315,7 +318,7 @@ class ViewRecorder private constructor(
                         rec?.release(); rec = null; audio?.release(); audio = null
                     }
                 }
-                return ViewRecorder(context, w, h, uri, pfd, muxer, video, surface, audio, rec, name).also { it.startThreads() }
+                return ViewRecorder(context, w, h, uri, pfd, muxer, video, surface, audio, rec, name, audioTap).also { it.startThreads() }
             } catch (e: Exception) {
                 video?.release(); audio?.release(); rec?.release()
                 try { pfd?.close() } catch (_: Exception) {}
