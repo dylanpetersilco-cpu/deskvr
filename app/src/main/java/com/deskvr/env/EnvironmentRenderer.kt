@@ -36,6 +36,13 @@ class EnvironmentRenderer(private val context: Context) {
     private var drawCube = -1
     private var drawFloor = -1
     private var drawTime = -1
+    private var drawWave = -1
+    private var drawWaveMode = -1
+    private var drawWaveTint = -1
+    /** The wave between your room and the place (see core RoomFade): set once a frame by [setWave]. */
+    private val wave = FloatArray(4)
+    private var waveActive = false
+    private var wavePlaceInside = true
     /** Place the draw program was built for (each place may add its own live, moving layer). */
     private var drawEnv: Environment? = null
     private val particles = EnvParticles()
@@ -125,6 +132,22 @@ class EnvironmentRenderer(private val context: Context) {
     }
 
     /**
+     * The wave of light between your room and the place, for this frame. [ox],[oy],[oz] = where it starts (the
+     * way you were facing, world, unit length); [front] = RoomFade.front 0..1; [placeInside] = the place is
+     * behind the front (coming in) rather than ahead of it (going away). While [active], [draw] draws only the
+     * place's part, with the glowing front, OVER whatever was drawn before it (your room's camera picture).
+     */
+    fun setWave(active: Boolean, ox: Float, oy: Float, oz: Float, front: Float, placeInside: Boolean) {
+        waveActive = active
+        wave[0] = ox; wave[1] = oy; wave[2] = oz
+        // The front's angle from where it started: from just behind it (nothing yet) to past the back of your
+        // head, with room for its ragged edge at both ends. Raised to a power so the opening straight ahead of
+        // you (the part you actually see) takes about half the time, and the rest sweeps round behind you faster.
+        wave[3] = -0.3f + Math.pow(front.toDouble(), 1.3).toFloat() * (Math.PI.toFloat() + 0.9f)
+        wavePlaceInside = placeInside
+    }
+
+    /**
      * Draws the place over the whole eye view (no depth written), then its floating particles.
      * [viewProj] = the eye's view-projection (with head position), [invViewProj] its inverse.
      */
@@ -135,9 +158,17 @@ class EnvironmentRenderer(private val context: Context) {
         // loop in the shaders and particles is short, so the wrap is one jump, once in a long while).
         val t = ((android.os.SystemClock.uptimeMillis() - startMs) % 1_200_000L) / 1000f
         GLES30.glDisable(GLES30.GL_DEPTH_TEST)
-        GLES30.glDisable(GLES30.GL_BLEND)
+        if (waveActive) {
+            // Premultiplied: the place (and the front's glow) over your room.
+            GLES30.glEnable(GLES30.GL_BLEND)
+            GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA)
+        } else GLES30.glDisable(GLES30.GL_BLEND)
         GLES30.glUseProgram(drawProg)
         GLES30.glUniformMatrix4fv(drawInv, 1, false, invViewProj, 0)
+        GLES30.glUniform4f(drawWave, wave[0], wave[1], wave[2], wave[3])
+        GLES30.glUniform2f(drawWaveMode, if (waveActive) 1f else 0f, if (wavePlaceInside) 1f else 0f)
+        val tint = waveTint(env)
+        GLES30.glUniform3f(drawWaveTint, tint[0], tint[1], tint[2])
         GLES30.glUniform3f(drawFloor, if (env.hasFloor) 1f else 0f, if (env.hasFloor) env.floorY else 0f, env.floorRadius)
         GLES30.glUniform1f(drawTime, t)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
@@ -150,7 +181,8 @@ class EnvironmentRenderer(private val context: Context) {
         GLES30.glDisableVertexAttribArray(drawPos)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_CUBE_MAP, 0)
         GLES30.glEnable(GLES30.GL_BLEND)
-        particles.draw(env, viewProj, invViewProj, t)
+        GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
+        particles.draw(env, viewProj, invViewProj, t, if (waveActive) wave else null, wavePlaceInside)
     }
 
     /** Frees the GPU memory (about 32 MB for the cube map and its mipmaps). */
@@ -188,6 +220,9 @@ class EnvironmentRenderer(private val context: Context) {
         drawCube = GLES30.glGetUniformLocation(drawProg, "uCube")
         drawFloor = GLES30.glGetUniformLocation(drawProg, "uFloor")
         drawTime = GLES30.glGetUniformLocation(drawProg, "uTime")
+        drawWave = GLES30.glGetUniformLocation(drawProg, "uWave")
+        drawWaveMode = GLES30.glGetUniformLocation(drawProg, "uWaveMode")
+        drawWaveTint = GLES30.glGetUniformLocation(drawProg, "uWaveTint")
     }
 
     private fun allocCube() {
@@ -251,6 +286,24 @@ class EnvironmentRenderer(private val context: Context) {
         const val SIZE = 1024
         private const val STRIP = 64
         private const val STRIPS_PER_FRAME = 1
+        /** Colour of the wave's glowing front: each place's own light. */
+        fun waveTint(env: Environment): FloatArray = when (env) {
+            Environment.MOUNTAIN -> floatArrayOf(1f, 0.82f, 0.6f)
+            Environment.SPACE -> floatArrayOf(0.5f, 0.75f, 1f)
+            Environment.CINEMA -> floatArrayOf(1f, 0.78f, 0.5f)
+            Environment.AURORA -> floatArrayOf(0.3f, 1f, 0.6f)
+            Environment.OCEAN -> floatArrayOf(0.3f, 0.85f, 1f)
+            Environment.NEON -> floatArrayOf(1f, 0.3f, 0.85f)
+            Environment.BLACK_HOLE -> floatArrayOf(1f, 0.6f, 0.25f)
+            Environment.ALIEN -> floatArrayOf(0.4f, 1f, 0.9f)
+            Environment.VOLCANO -> floatArrayOf(1f, 0.45f, 0.1f)
+            Environment.STORM -> floatArrayOf(0.7f, 0.8f, 1f)
+            Environment.WARP -> floatArrayOf(0.55f, 0.7f, 1f)
+            Environment.CRYSTAL -> floatArrayOf(0.55f, 0.5f, 1f)
+            Environment.BLOSSOM -> floatArrayOf(1f, 0.7f, 0.8f)
+            Environment.ROOM -> floatArrayOf(1f, 1f, 1f)
+        }
+
         private const val PASS_LIVE = "vec3 live(vec3 col, vec3 d, vec3 eye, float t) { return col; }\n"
 
         /** Per face: major axis, direction of +s, direction of +t (OpenGL cube map convention). */
@@ -298,6 +351,9 @@ in vec3 vNear;
 uniform samplerCube uCube;
 uniform vec3 uFloor;
 uniform float uTime;
+uniform vec4 uWave;       // where the wave started (xyz), the front's angle from there (w, radians)
+uniform vec2 uWaveMode;   // x: a wave is under way; y: the place is behind the front (coming in)
+uniform vec3 uWaveTint;
 out vec4 o;
 void main() {
     vec3 d = normalize(vDir);
@@ -311,7 +367,26 @@ void main() {
     c = live(c, d, vNear, uTime);
     // A touch of dither so the dark cinema and space don't band.
     float n = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
-    o = vec4(clamp(c, 0.0, 1.0) + (n - 0.5) / 255.0, 1.0);
+    c = clamp(c, 0.0, 1.0) + (n - 0.5) / 255.0;
+    if (uWaveMode.x < 0.5) { o = vec4(c, 1.0); return; }
+    // The wave: a ragged, glowing front sweeping out from where you were looking and closing behind you.
+    float ang = acos(clamp(dot(d, uWave.xyz), -1.0, 1.0));
+    float rag = snoise(d * 2.3 + vec3(0.0, uTime * 0.5, 0.0)) * 0.22 + snoise(d * 7.0 - vec3(uTime * 0.9)) * 0.06;
+    float e = ang + rag - uWave.w;              // < 0: the front has passed here
+    float passed = 1.0 - smoothstep(-0.12, 0.03, e);
+    bool placeIn = uWaveMode.y > 0.5;
+    float a = placeIn ? passed : 1.0 - passed;  // how much of the place shows here
+    // Just behind the front, the new world arrives bright and settles; just ahead of it, the old one dims.
+    float fresh = exp(-max(-e, 0.0) * 4.0) * passed;
+    float before = smoothstep(0.0, 0.08, e) * exp(-max(e, 0.0) * 2.5) * 0.45;
+    if (placeIn) c *= 1.0 + 0.9 * fresh;
+    else c *= 1.0 - before;
+    float rim = exp(-e * e / 0.004);
+    float sparkle = 0.6 + 0.8 * max(snoise(d * 38.0 + vec3(uTime * 3.0)), 0.0);
+    vec3 glow = uWaveTint * rim * sparkle * 0.9 + vec3(1.0) * pow(rim, 6.0) * 0.35;
+    // Premultiplied over your room: where the room shows it is dimmed ahead of the front, never covered.
+    float dim = placeIn ? before : 0.0;
+    o = vec4(c * a + glow, clamp(a + (1.0 - a) * dim, 0.0, 1.0));
 }"""
     }
 }

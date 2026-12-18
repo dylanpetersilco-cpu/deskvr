@@ -206,6 +206,8 @@ class VrScene(
     /** How much of your real room shows over a virtual environment (smooth fade, double-tap peek). */
     private val roomFade = com.deskvr.core.env.RoomFade()
     private var envRenderer: com.deskvr.env.EnvironmentRenderer? = null
+    /** Where the wave between your room and a place starts (world direction you faced when it began). */
+    private val waveOrigin = floatArrayOf(0f, 0f, -1f)
     /** Screens pinned to real places in the room (ARCore anchors + saved landmarks). */
     private val roomPins = com.deskvr.room.RoomPinning(context.filesDir) { text, icon -> showMessage(text, SystemClock.uptimeMillis(), icon = icon) }
     /** State before Maximize, per screen id, so the button can put it back. Not saved. */
@@ -517,7 +519,18 @@ class VrScene(
 
         // Environment: bake a strip of the cube map if one is being made; fade only once it can be drawn.
         envRenderer?.let { r -> if (r.bakeStep()) environmentsPanel.preparing = null }
+        val linearBefore = roomFade.linear
         if (!roomFade.environment.isVirtual || envRenderer?.ready == true) roomFade.step(dt * 1000f)
+        // One place waved out to make room for the next: prepare the next one now (it waves in once baked).
+        roomFade.takeSwitch()?.let { prepareEnvironment(it, nowMs) }
+        // The wave starts where you are looking, and keeps that start while it runs.
+        if (!roomFade.inTransition) {
+            val f = headQ.forward()
+            waveOrigin[0] = f.x; waveOrigin[1] = f.y; waveOrigin[2] = f.z
+        }
+        if (linearBefore >= 1f && roomFade.linear < 1f) feedback.placeEnter()
+        else if (linearBefore <= 0f && roomFade.linear > 0f) feedback.placeLeave()
+        envRenderer?.setWave(roomFade.inTransition, waveOrigin[0], waveOrigin[1], waveOrigin[2], roomFade.front, roomFade.placeInside)
 
         composeUi(nowMs, dt)
         render(nowMs)
@@ -2038,22 +2051,31 @@ class VrScene(
 
     private fun chooseEnvironment(env: com.deskvr.core.env.Environment, nowMs: Long) {
         environmentsPanel.chosen = env.name
-        if (env == roomFade.environment && !roomFade.peek) return
+        if (env == roomFade.environment && !roomFade.peek && roomFade.pending == null) return
         roomFade.choose(env)
+        // A place that is still on screen waves out first; the next one is prepared when it has gone (see frame()).
+        if (roomFade.pending == null && !prepareEnvironment(env, nowMs)) return
+        updateSettings(settings.copy(environment = env.name), persist = true)
+        Log.i(TAG, "Environment: $env${roomFade.pending?.let { " (after the current place waves out)" } ?: ""}")
+        showMessage(if (env.isVirtual) "${env.label}. Double-tap your goggles to see your room." else "Back in your room",
+            nowMs, icon = env.icon)
+    }
+
+    /** Bakes [env] (or frees the old place for ROOM). False, back in the room and said so, if the phone refused it. */
+    private fun prepareEnvironment(env: com.deskvr.core.env.Environment, nowMs: Long): Boolean {
         val r = envRenderer
         r?.prepare(env)
         if (env.isVirtual && r?.baked != env) {
             // The phone's graphics refused the place (logged as DeskVR-Env): stay in the room and say so.
-            roomFade.choose(com.deskvr.core.env.Environment.ROOM)
+            roomFade.choose(com.deskvr.core.env.Environment.ROOM, instant = true)
             environmentsPanel.chosen = com.deskvr.core.env.Environment.ROOM.name
+            environmentsPanel.preparing = null
+            updateSettings(settings.copy(environment = com.deskvr.core.env.Environment.ROOM.name), persist = true)
             showMessage("Couldn't prepare ${env.label} on this phone", nowMs, icon = "alert")
-            return
+            return false
         }
         environmentsPanel.preparing = if (env.isVirtual && r?.ready != true) env.name else null
-        updateSettings(settings.copy(environment = env.name), persist = true)
-        Log.i(TAG, "Environment: $env")
-        showMessage(if (env.isVirtual) "${env.label}. Double-tap your goggles to see your room." else "Back in your room",
-            nowMs, icon = env.icon)
+        return true
     }
 
     /** Double-tap on the goggles (sensor thread -> GL thread): fade your real room in, or back out to the place. */
@@ -2618,16 +2640,27 @@ class VrScene(
         GLES30.glDisable(GLES30.GL_DEPTH_TEST)
         val showPass = settings.passthroughEnabled && passthrough.hasFrame
         val env = envShown()
-        if (env) {
+        val wave = env && roomFade.inTransition
+        if (wave) {
+            // The wave between your room and the place: your room first (camera, or the void without one),
+            // then the place over it wherever the front has brought it, with the front's glow.
+            Matrix.invertM(invVP, 0, draw.viewProj, 0)
+            if (!passthrough.hasFrame) g?.drawBackground(invVP)
+            drawPassthrough(overEnvironment = true)
+            envRenderer?.draw(invVP, draw.viewProj)
+        } else if (env) {
             // A virtual place instead of your room (behind everything; screens and hands draw over it).
             Matrix.invertM(invVP, 0, draw.viewProj, 0)
             envRenderer?.draw(invVP, draw.viewProj)
-        } else if (g != null && (!showPass || settings.passthroughOpacity < 0.99f)) {
-            // The void shows when passthrough is off, and behind a partly transparent passthrough.
-            Matrix.invertM(invVP, 0, draw.viewProj, 0)
-            g.drawBackground(invVP)
+            drawPassthrough(env)
+        } else {
+            if (g != null && (!showPass || settings.passthroughOpacity < 0.99f)) {
+                // The void shows when passthrough is off, and behind a partly transparent passthrough.
+                Matrix.invertM(invVP, 0, draw.viewProj, 0)
+                g.drawBackground(invVP)
+            }
+            drawPassthrough(env)
         }
-        drawPassthrough(env)
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
         GLES30.glDepthFunc(GLES30.GL_LEQUAL)
 
@@ -2908,10 +2941,11 @@ class VrScene(
         GLES30.glEnable(GLES30.GL_BLEND)
         GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
         GLES30.glDisable(GLES30.GL_DEPTH_TEST)
-        if (envShown()) envRenderer?.draw(tpInv, draw.viewProj)
+        if (envShown() && !roomFade.inTransition) envRenderer?.draw(tpInv, draw.viewProj)
         else {
             g?.drawBackground(tpInv)
             roomPano.draw(tpInv)
+            if (envShown()) envRenderer?.draw(tpInv, draw.viewProj)   // the wave, over your room
         }
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
         GLES30.glDepthFunc(GLES30.GL_LEQUAL)
@@ -3079,7 +3113,10 @@ class VrScene(
     private fun drawPassthrough(overEnvironment: Boolean = false) {
         val s = settings
         if (!passthrough.hasFrame) return
-        val alpha = if (overEnvironment) roomFade.roomVisibility else if (s.passthroughEnabled) s.passthroughOpacity else 0f
+        // During the wave the room is drawn solid and the place covers it; otherwise the place is either all there
+        // (room hidden) or the room is.
+        val alpha = if (overEnvironment) (if (roomFade.inTransition) 1f else roomFade.roomVisibility)
+            else if (s.passthroughEnabled) s.passthroughOpacity else 0f
         if (alpha <= 0.003f) return
         val pr = FloatArray(4).also { computePassRect(it) }
         val rect = WorldRect(Vec3(pr[0], pr[1], -20f), Vec3.RIGHT, Vec3.UP, pr[2] / 2f, pr[3] / 2f)

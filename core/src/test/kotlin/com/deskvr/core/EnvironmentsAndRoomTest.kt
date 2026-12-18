@@ -35,31 +35,85 @@ class EnvironmentsAndRoomTest {
         assertFalse(f.environmentVisible)
     }
 
-    @Test fun choosingAnEnvironmentFadesSmoothlyNotACut() {
-        val f = RoomFade(fadeInMs = 300f, fadeOutMs = 600f)
+    @Test fun choosingAnEnvironmentIsAWaveNotACut() {
+        val f = RoomFade(enterMs = 600f)
         f.choose(Environment.MOUNTAIN)
+        assertTrue(f.placeInside)
         f.step(16f)
-        val first = f.roomVisibility
-        assertTrue("first frame barely changes ($first)", first > 0.99f)
-        assertTrue(f.environmentVisible)
-        var last = first
-        repeat(30) { f.step(10f); assertTrue(f.roomVisibility <= last); last = f.roomVisibility }
-        assertTrue(last > 0f && last < 1f) // 316 ms of 600: half way
+        assertTrue("first frame barely changes (${f.roomVisibility})", f.roomVisibility > 0.99f)
+        assertTrue(f.environmentVisible && f.inTransition)
+        var last = f.front
+        repeat(30) { f.step(10f); assertTrue(f.front >= last); last = f.front }
+        assertTrue(last > 0.2f && last < 0.8f) // 316 ms of 600: about half way round
         repeat(40) { f.step(10f) }
-        assertEquals(0f, f.roomVisibility, 1e-6f)
+        assertEquals(1f, f.front, 1e-6f)
+        assertTrue(f.roomHidden)
+        assertFalse(f.inTransition)
+    }
+
+    @Test fun enteringIsSlowAndGrandLeavingQuicker() {
+        val f = RoomFade()
+        assertTrue(f.enterMs >= 2000f)
+        assertTrue(f.leaveMs < f.enterMs)
+        assertTrue(f.peekInMs < f.leaveMs)
+    }
+
+    @Test fun goingBackToTheRoomKeepsDrawingThePlaceUntilTheWaveHasPassed() {
+        // The old code switched to ROOM at once, so the place vanished in one frame.
+        val f = RoomFade(leaveMs = 400f)
+        f.choose(Environment.VOLCANO, instant = true)
+        f.choose(Environment.ROOM)
+        assertEquals(Environment.VOLCANO, f.environment)
+        assertEquals(Environment.ROOM, f.pending)
+        assertFalse(f.placeInside) // the room comes in behind the front
+        f.step(100f)
+        assertTrue(f.environmentVisible && f.inTransition)
+        assertTrue(f.front > 0f && f.front < 1f)
+        repeat(40) { f.step(10f) }
+        assertEquals(Environment.ROOM, f.environment)
+        assertEquals(Environment.ROOM, f.takeSwitch())
+        assertNull(f.takeSwitch())
+        assertFalse(f.environmentVisible)
+    }
+
+    @Test fun placeToPlaceWavesOutThenIn() {
+        val f = RoomFade(switchOutMs = 200f, enterMs = 400f)
+        f.choose(Environment.AURORA, instant = true)
+        f.choose(Environment.WARP)
+        assertEquals(Environment.AURORA, f.environment)
+        assertEquals(200f, f.durationMs, 0f)
+        repeat(25) { f.step(10f) }
+        assertEquals(Environment.WARP, f.environment)
+        assertEquals(Environment.WARP, f.takeSwitch())
+        assertTrue(f.placeInside)
+        assertEquals(400f, f.durationMs, 0f)
+        repeat(45) { f.step(10f) }
         assertTrue(f.roomHidden)
     }
 
-    @Test fun peekBringsTheRoomBackFasterAndTogglesBack() {
-        val f = RoomFade(fadeInMs = 300f, fadeOutMs = 600f)
+    @Test fun changingYourMindMidWaveRunsTheFrontBack() {
+        val f = RoomFade(switchOutMs = 400f)
+        f.choose(Environment.SPACE, instant = true)
+        f.choose(Environment.STORM)
+        repeat(10) { f.step(10f) }
+        val mid = f.front
+        f.choose(Environment.SPACE)   // back to where you are
+        assertNull(f.pending)
+        f.step(10f)
+        assertTrue("front ran back without a jump", kotlin.math.abs(f.front - mid) < 0.1f && f.front < mid)
+    }
+
+    @Test fun peekBringsTheRoomBackFastAndTogglesBack() {
+        val f = RoomFade(peekInMs = 300f, peekOutMs = 600f)
         f.choose(Environment.SPACE, instant = true)
         assertEquals(0f, f.roomVisibility, 0f)
         assertTrue(f.togglePeek())
         repeat(31) { f.step(10f) }
         assertEquals(1f, f.roomVisibility, 1e-6f) // 300 ms in
         assertTrue(f.togglePeek())
+        assertEquals(600f, f.durationMs, 0f)
         repeat(31) { f.step(10f) }
-        assertTrue(f.roomVisibility > 0.2f) // still fading out
+        assertTrue(f.roomVisibility > 0.2f) // still going back
         repeat(40) { f.step(10f) }
         assertEquals(0f, f.roomVisibility, 1e-6f)
     }
@@ -77,7 +131,8 @@ class EnvironmentsAndRoomTest {
         assertEquals(Environment.BLACK_HOLE, Environment.parse("BLACK_HOLE"))
         assertEquals(
             listOf(Environment.MOUNTAIN, Environment.SPACE, Environment.CINEMA, Environment.AURORA, Environment.OCEAN,
-                Environment.NEON, Environment.BLACK_HOLE, Environment.ALIEN),
+                Environment.NEON, Environment.BLACK_HOLE, Environment.ALIEN, Environment.VOLCANO, Environment.STORM,
+                Environment.WARP, Environment.CRYSTAL, Environment.BLOSSOM),
             Environment.virtual,
         )
     }

@@ -269,7 +269,7 @@ class LayoutsPanel : GlassPanel(860f, 300f) {
 // Environments popover
 // =====================================================================================================
 
-/** Pick where you are: your real room (camera) or a virtual place. One row of four cards. */
+/** Pick where you are: your real room (camera) or a virtual place. Rows of five cards. */
 class EnvironmentsPanel : GlassPanel(1000f, 230f) {
     /** core.env.Environment name of the chosen place. */
     var chosen: String = "ROOM"
@@ -280,7 +280,7 @@ class EnvironmentsPanel : GlassPanel(1000f, 230f) {
     private val pad = S.md
     private val hintH = 34f
     private val cardH = 124f
-    /** Cards per row: 5, so the nine places sit in two rows and every card stays big enough to pinch. */
+    /** Cards per row: 5, so the places sit in three rows and every card stays big enough to pinch. */
     private val perRow = 5
 
     init {

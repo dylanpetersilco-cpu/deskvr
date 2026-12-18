@@ -43,6 +43,7 @@ ICONS = {
     "pin": "pin", "pinOff": "pin-off",
     "film": "film", "tabletop": "hand-platter", "camera3p": "video",
     "aurora": "sparkles", "ocean": "fish", "neon": "sunset", "blackHole": "aperture", "alien": "orbit",
+    "volcano": "flame", "storm": "cloud-lightning", "warp": "rocket", "crystal": "gem", "blossom": "flower-2",
 }
 
 def fmt(v):
