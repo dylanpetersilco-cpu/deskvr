@@ -2,7 +2,8 @@ package com.deskvr.core.screens
 
 /** What a screen shows. */
 /** DEX_DESKTOP / DEX_APP: phone-only DeX mode, a phone virtual display with Android apps on it. */
-enum class ScreenKind { BROWSER, CLAUDE, YOUTUBE, PC_MONITOR, TEST_PATTERN, DEX_DESKTOP, DEX_APP }
+/** JARVIS = the voice assistant's own screen (18 Dec): what it heard, what it did, what you can say. */
+enum class ScreenKind { BROWSER, CLAUDE, YOUTUBE, PC_MONITOR, TEST_PATTERN, DEX_DESKTOP, DEX_APP, JARVIS }
 
 /** Pure state of one floating screen (no GL or Android objects). */
 data class ScreenState(
@@ -42,6 +43,8 @@ object ScreenLimits {
         ScreenKind.BROWSER, ScreenKind.CLAUDE, ScreenKind.YOUTUBE -> existing.count { it.isWeb } < MAX_WEB_SCREENS
         ScreenKind.PC_MONITOR -> existing.count { it.kind == ScreenKind.PC_MONITOR } < MAX_PC_SCREENS
         ScreenKind.TEST_PATTERN -> true
+        // One Jarvis screen: asking for it again brings the open one forward.
+        ScreenKind.JARVIS -> existing.none { it.kind == ScreenKind.JARVIS }
         // One DeX desktop; the rest of the phone's virtual displays are single-app windows.
         ScreenKind.DEX_DESKTOP -> existing.none { it.kind == ScreenKind.DEX_DESKTOP } && existing.count { it.isDex } < com.deskvr.core.dex.Dex.MAX_DISPLAYS
         ScreenKind.DEX_APP -> existing.count { it.isDex } < com.deskvr.core.dex.Dex.MAX_DISPLAYS
