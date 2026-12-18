@@ -20,6 +20,8 @@ enum class HandGesture {
     WEB,
     /** Open palm facing the camera (toward your face): hold to recenter. */
     PALM,
+    /** Index and middle finger out and held together, ring and pinky curled: two-finger scroll (DECISIONS 129). */
+    SCROLL,
 }
 
 /**
@@ -34,6 +36,8 @@ data class HandShape(
     val pinchRatio: Float,
     val thumbOut: Boolean,
     val palmFacesCamera: Boolean,
+    /** Index tip to middle tip / palm scale: ~0.2-0.3 when the two fingers are held together. Large by default (apart). */
+    val tipGap: Float = 9f,
 ) {
     val index get() = reach[0]
     val middle get() = reach[1]
@@ -41,7 +45,8 @@ data class HandShape(
     val pinky get() = reach[3]
 
     override fun equals(other: Any?) = other is HandShape && reach.contentEquals(other.reach) &&
-        pinchRatio == other.pinchRatio && thumbOut == other.thumbOut && palmFacesCamera == other.palmFacesCamera
+        pinchRatio == other.pinchRatio && thumbOut == other.thumbOut && palmFacesCamera == other.palmFacesCamera &&
+        tipGap == other.tipGap
     override fun hashCode() = reach.contentHashCode() * 31 + pinchRatio.hashCode()
 }
 
@@ -72,7 +77,8 @@ object HandShapes {
             sqrt(dx * dx + dy * dy + dz * dz) / palm
         }
         val thumbOut = dist3(h, LM.THUMB_TIP, LM.INDEX_MCP) > cfg.thumbExtendPalmRatio * palm
-        return HandShape(reach, dist3(h, LM.THUMB_TIP, LM.INDEX_TIP) / palm, thumbOut, HandGeometry.palmFacesCamera(h))
+        return HandShape(reach, dist3(h, LM.THUMB_TIP, LM.INDEX_TIP) / palm, thumbOut, HandGeometry.palmFacesCamera(h),
+            dist3(h, LM.INDEX_TIP, LM.MIDDLE_TIP) / palm)
     }
 }
 
@@ -86,6 +92,8 @@ object HandShapes {
  *  - FIST: middle and ring below [GestureConfig.fistCurlBelow], index below fistIndexBelow, pinky below
  *    fistPinkyBelow. A held fist stays a fist until middle and ring open past fistReleaseAbove.
  * All limits come from Dylan's logged hands (RealHandThresholdsTest).
+ *  - SCROLL: index and middle out and held together (tip gap under [GestureConfig.twoFingerGapMax]), ring and
+ *    pinky curled. A V sign (fingers apart) is not a scroll. Checked after pinch and fist, so neither changes.
  *  - WEB: index and pinky out, middle and ring curled, thumb out.
  *  - PALM: all five out with the palm facing the camera.
  *  - OPEN: four fingers out, palm away from the camera.
@@ -129,6 +137,11 @@ class GestureClassifier(var config: GestureConfig = GestureConfig()) {
         if (fist) return HandGesture.FIST
         val ext = c.fingerOutReach
         val idx = s.index > ext; val mid = s.middle > ext; val ring = s.ring > ext; val pinky = s.pinky > ext - PINKY_SHORTER
+        // Two-finger scroll. Once scrolling, the fingers may part a little and straighten a little less before it ends.
+        val wasScroll = current == HandGesture.SCROLL || raw == HandGesture.SCROLL
+        val outAt = if (wasScroll) ext - 0.10f else ext
+        if (s.index > outAt && s.middle > outAt && s.ring < c.twoFingerCurlBelow && s.pinky < c.twoFingerCurlBelow &&
+            s.tipGap < (if (wasScroll) c.twoFingerGapRelease else c.twoFingerGapMax)) return HandGesture.SCROLL
         val midCurled = s.middle < c.webCurlBelow; val ringCurled = s.ring < c.webCurlBelow
         if (idx && pinky && midCurled && ringCurled && s.thumbOut) return HandGesture.WEB
         if (idx && mid && ring && pinky) return if (s.palmFacesCamera && s.thumbOut) HandGesture.PALM else HandGesture.OPEN
@@ -144,6 +157,7 @@ class GestureClassifier(var config: GestureConfig = GestureConfig()) {
         HandGesture.FIST -> config.fistDebounceMs
         HandGesture.PINCH -> config.pinchCloseDebounceMs
         HandGesture.WEB, HandGesture.PALM -> 60L
+        HandGesture.SCROLL -> config.twoFingerDebounceMs
         // Leaving a fist or pinch (to OPEN/NONE) uses the release debounce.
         HandGesture.OPEN, HandGesture.NONE -> if (current == HandGesture.FIST) config.fistReleaseDebounceMs else config.pinchOpenDebounceMs
     }

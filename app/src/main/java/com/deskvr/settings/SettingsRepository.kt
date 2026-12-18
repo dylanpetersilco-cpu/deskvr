@@ -88,6 +88,8 @@ class SettingsRepository(private val context: Context) {
         val handCompute = stringPreferencesKey("hand_compute")
         val environment = stringPreferencesKey("environment")
         val doubleTapRoom = booleanPreferencesKey("double_tap_room")
+        val twoFingerScroll = booleanPreferencesKey("two_finger_scroll")
+        val twoFingerReversed = booleanPreferencesKey("two_finger_scroll_reversed")
         val ghostFill = floatPreferencesKey("ghost_fill")
         val appsOnPc = booleanPreferencesKey("apps_on_pc")
         val mouseGaze = booleanPreferencesKey("mouse_follows_gaze")
@@ -141,7 +143,7 @@ class SettingsRepository(private val context: Context) {
             p[K.uiScale] = c.uiScale; p[K.reduceMotion] = c.reduceMotion; p[K.highContrast] = c.highContrast
             p[K.uiVolume] = c.uiSoundVolume; p[K.haptics] = c.haptics; p[K.blur] = c.glassBlur
             p[K.handLook] = c.handLook.name; p[K.hoverGlow] = c.hoverGlow
-            p[K.handsOn] = c.handTrackingEnabled; p[K.positionTracking] = c.positionTracking; p[K.environment] = c.environment; p[K.doubleTapRoom] = c.doubleTapRoom; p[K.handCompute] = c.handCompute.name; p[K.ghostFill] = c.ghostHandOpacity
+            p[K.handsOn] = c.handTrackingEnabled; p[K.positionTracking] = c.positionTracking; p[K.environment] = c.environment; p[K.doubleTapRoom] = c.doubleTapRoom; p[K.twoFingerScroll] = c.twoFingerScroll; p[K.twoFingerReversed] = c.twoFingerScrollReversed; p[K.handCompute] = c.handCompute.name; p[K.ghostFill] = c.ghostHandOpacity
             p[K.appsOnPc] = c.appsOnPc; p[K.mouseGaze] = c.mouseFollowsGaze
             p[K.maskSize] = c.handMaskSize; p[K.maskSoft] = c.handMaskSoftness
             p[K.calX] = c.touchCalOffsetX; p[K.calY] = c.touchCalOffsetY; p[K.calScale] = c.touchCalScale
@@ -245,6 +247,8 @@ class SettingsRepository(private val context: Context) {
             positionTracking = this[K.positionTracking] ?: d.positionTracking,
             environment = this[K.environment] ?: d.environment,
             doubleTapRoom = this[K.doubleTapRoom] ?: d.doubleTapRoom,
+            twoFingerScroll = this[K.twoFingerScroll] ?: d.twoFingerScroll,
+            twoFingerScrollReversed = this[K.twoFingerReversed] ?: d.twoFingerScrollReversed,
             handCompute = enumOr(this[K.handCompute], d.handCompute),
             ghostHandOpacity = this[K.ghostFill] ?: d.ghostHandOpacity,
             appsOnPc = this[K.appsOnPc] ?: d.appsOnPc,

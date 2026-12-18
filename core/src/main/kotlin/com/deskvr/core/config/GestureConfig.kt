@@ -46,6 +46,18 @@ data class GestureConfig(
     /** Web pose: middle and ring count as curled below this reach. */
     val webCurlBelow: Float = 0.65f,
 
+    // Two-finger scroll (DECISIONS 129): index and middle out and held together, ring and pinky curled.
+    /** Index tip to middle tip, in palm widths, below which the two fingers count as "together" (side by side ~0.2-0.3; a V sign ~0.6+). */
+    val twoFingerGapMax: Float = 0.40f,
+    /** Once scrolling, the fingers may part up to this far before it ends (hysteresis, so a wobble doesn't drop the scroll). */
+    val twoFingerGapRelease: Float = 0.55f,
+    /** Ring and pinky count as curled below this reach. */
+    val twoFingerCurlBelow: Float = 0.70f,
+    /** The pose must hold this long before scrolling starts (stops passing hand shapes from scrolling). */
+    val twoFingerDebounceMs: Long = 100,
+    /** How far (fraction of the screen) the fingers move before the page starts to move, so a held hand's jitter doesn't scroll. */
+    val twoFingerSlop: Float = 0.012f,
+
     // Legacy 2D finger tests (debug view only).
     val fingerExtendRatio: Float = 1.10f,
     /** Thumb out: thumb tip farther than this many palm widths from the index knuckle. */

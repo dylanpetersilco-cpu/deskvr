@@ -148,6 +148,15 @@ fun SettingsScreen(
                     update(cur.copy(doubleTapRoom = it))
                 }
             }
+            GlassSection("Two-finger scroll") {
+                // Index and middle finger held together, pointed at any screen, then moved (DECISIONS 129).
+                SwitchRow("Scroll with two fingers held together (index + middle)", cur.twoFingerScroll) {
+                    update(cur.copy(twoFingerScroll = it))
+                }
+                SwitchRow("Reverse direction (off: fingers up scrolls the page down)", cur.twoFingerScrollReversed) {
+                    update(cur.copy(twoFingerScrollReversed = it))
+                }
+            }
             GlassSection("Screens") {
                 SliderRow("Default size (diagonal)", cur.defaultDiagonalIn, 5f..55f, "%.0f in") { update(cur.copy(defaultDiagonalIn = it)) }
                 ChoiceRow("Default aspect", AspectPreset.entries.filter { it.ratio != null }.map { it.label to it }, cur.defaultAspect) {

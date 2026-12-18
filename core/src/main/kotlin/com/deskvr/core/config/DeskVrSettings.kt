@@ -69,6 +69,10 @@ data class DeskVrSettings(
     val environment: String = "ROOM",
     /** Double-tap the goggles to fade the real room in and out while an environment is chosen. */
     val doubleTapRoom: Boolean = true,
+    /** Two-finger scroll: index and middle together, pointed at a screen, then moved (DECISIONS 129). */
+    val twoFingerScroll: Boolean = true,
+    /** Flip the two-finger scroll both ways (default: fingers up scrolls the page down, as Dylan asked). */
+    val twoFingerScrollReversed: Boolean = false,
     /** Extra clockwise turn of the camera picture (0/90/180/270), only if it still looks wrong. */
     val cameraTurnDeg: Int = 0,
     /** Flip the camera picture left-to-right. */
