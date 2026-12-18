@@ -6,7 +6,7 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
-import com.deskvr.core.filter.LandmarkFilter
+import com.deskvr.core.filter.HandSmoother
 import com.deskvr.core.hand.Hand
 import com.deskvr.core.hand.HandLandmarks
 import com.deskvr.core.hand.HandTrackAssigner
@@ -38,9 +38,9 @@ class HandFrame(
  */
 class HandTracker(private val context: Context) : ImageAnalysis.Analyzer {
     @Volatile var targetFps = 30
-    @Volatile var filterMinCutoff = 1.5f
-    @Volatile var filterBeta = 0.02f
-    @Volatile var filterDCutoff = 1.0f
+    @Volatile var filterMinCutoff = HandSmoother.DEFAULT_MIN_CUTOFF.toFloat()
+    @Volatile var filterBeta = HandSmoother.DEFAULT_BETA.toFloat()
+    @Volatile var filterDCutoff = HandSmoother.DEFAULT_D_CUTOFF.toFloat()
 
     val latest = AtomicReference<HandFrame?>(null)
     @Volatile var delegateName = "none"
@@ -79,9 +79,10 @@ class HandTracker(private val context: Context) : ImageAnalysis.Analyzer {
     private var lastSubmitMs = 0L
     private var lastTimestampMs = 0L
     private val pending = java.util.concurrent.ConcurrentHashMap<Long, FrameMeta>()
+    /** One smoother per hand slot: position and finger shape each follow fast when moving, steady when still. */
     private val filters = mapOf(
-        Hand.LEFT to LandmarkFilter(1.5, 0.02, 1.0),
-        Hand.RIGHT to LandmarkFilter(1.5, 0.02, 1.0),
+        Hand.LEFT to HandSmoother(),
+        Hand.RIGHT to HandSmoother(),
     )
     private var resultCount = 0
     private var resultWindowStart = 0L
@@ -273,12 +274,14 @@ class HandTracker(private val context: Context) : ImageAnalysis.Analyzer {
             val (xyz, cat) = raws[i]
             seen += slot
             val f = filters.getValue(slot)
-            f.configure(filterMinCutoff.toDouble(), filterBeta.toDouble(), filterDCutoff.toDouble())
-            f.filter(xyz, tSec)
+            f.minCutoff = filterMinCutoff.toDouble(); f.beta = filterBeta.toDouble(); f.dCutoff = filterDCutoff.toDouble()
+            f.filter(xyz, tSec, uw, uh)
             hands += HandLandmarks(xyz, slot, uw, uh, cat.score)
         }
         if (hands.isNotEmpty()) framesWithHands++
-        for (h in Hand.entries) if (h !in seen) filters.getValue(h).reset()
+        // A hand missing from one result keeps its smoothing (restarting from a raw sample made it jump);
+        // it is forgotten after a real gap (HandSmoother.keepThroughGapMs).
+        for (h in Hand.entries) if (h !in seen) filters.getValue(h).missing(tSec)
         latest.set(HandFrame(hands, meta.captureNs, latencyMs, uw, uh))
 
         resultCount++

@@ -14,8 +14,13 @@ import com.deskvr.core.math.Ray
  * @param T the hovered thing (a target id or object).
  */
 class PrePinchAim<T : Any>(
-    /** How far back to look: about the time from "fingers start closing" to "pinch recognised". */
-    var rewindMs: Long = 120L,
+    /**
+     * How far back to look: about the time from "fingers start closing" to "pinch recognised" (~195-295 ms with
+     * the 70 ms pinch debounce, HandTrackingBenchmark). 200, not 120 (18 Dec, DECISIONS 130): at 120 the aim
+     * was taken while the fingers were already closing and the click landed ~2.3-2.7 degrees off where you
+     * pointed; at 200 it lands within ~0.1 degree for quick and slow pinches alike.
+     */
+    var rewindMs: Long = 200L,
     /** Never use an aim older than this. */
     var maxAgeMs: Long = 450L,
 ) {

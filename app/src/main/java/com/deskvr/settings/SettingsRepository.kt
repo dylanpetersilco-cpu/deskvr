@@ -69,8 +69,10 @@ class SettingsRepository(private val context: Context) {
         val webHold = longPreferencesKey("g_web_hold")
         val webDrop = longPreferencesKey("g_web_drop")
         val webRearm = longPreferencesKey("g_web_rearm")
-        val euroMin = floatPreferencesKey("g_euro_min")
-        val euroBeta = floatPreferencesKey("g_euro_beta")
+        // _v2 (18 Dec): the hand smoother's beta is now per palm width a second (HandSmoother), so values saved
+        // for the old per-number filter (1.5 Hz / 0.02) must not be read back.
+        val euroMin = floatPreferencesKey("g_hand_smooth_min_v2")
+        val euroBeta = floatPreferencesKey("g_hand_smooth_beta_v2")
         val palmWidth = floatPreferencesKey("g_palm_width")
         val layout = stringPreferencesKey("saved_layout")
         /** DeX mode keeps its own screens (phone apps), separate from the PC layout. */

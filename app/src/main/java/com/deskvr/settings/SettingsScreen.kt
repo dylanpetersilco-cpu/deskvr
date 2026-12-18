@@ -225,8 +225,8 @@ fun SettingsScreen(
                 SliderRow("Web pose hold", g.webPoseHoldMs.toFloat(), 100f..800f, "%.0f ms") { update(cur.copy(gestures = g.copy(webPoseHoldMs = it.toLong()))) }
                 SliderRow("Web pose drop", g.webPoseDropMs.toFloat(), 50f..500f, "%.0f ms") { update(cur.copy(gestures = g.copy(webPoseDropMs = it.toLong()))) }
                 SliderRow("Web pose re-arm", g.webPoseRearmMs.toFloat(), 100f..1500f, "%.0f ms") { update(cur.copy(gestures = g.copy(webPoseRearmMs = it.toLong()))) }
-                SliderRow("Smoothing (min cutoff)", g.oneEuroMinCutoff, 0.2f..5f, "%.2f Hz") { update(cur.copy(gestures = g.copy(oneEuroMinCutoff = it))) }
-                SliderRow("Smoothing (speed beta)", g.oneEuroBeta, 0f..0.2f, "%.3f") { update(cur.copy(gestures = g.copy(oneEuroBeta = it))) }
+                SliderRow("Hand smoothing when still (lower = steadier)", g.oneEuroMinCutoff, 0.2f..3f, "%.2f Hz") { update(cur.copy(gestures = g.copy(oneEuroMinCutoff = it))) }
+                SliderRow("Hand follow speed when moving (higher = less lag)", g.oneEuroBeta, 0f..10f, "%.1f") { update(cur.copy(gestures = g.copy(oneEuroBeta = it))) }
                 SliderRow("Your palm width", g.palmWidthMeters * 100f, 6f..11f, "%.1f cm") { update(cur.copy(gestures = g.copy(palmWidthMeters = it / 100f))) }
                 SliderRow("Camera position offset (sideways)", cur.cameraOffsetX, -0.08f..0.08f, "%.3f m") { update(cur.copy(cameraOffsetX = it)) }
                 SliderRow("Camera position offset (up)", cur.cameraOffsetY, -0.08f..0.08f, "%.3f m") { update(cur.copy(cameraOffsetY = it)) }
