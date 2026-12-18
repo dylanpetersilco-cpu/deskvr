@@ -2574,7 +2574,7 @@ class VrScene(
 
             // ---- Jarvis itself
             JarvisCommand.Help -> { openJarvisScreen(nowMs); "Here's what I can do. Say \"Jarvis\" and then: open an app, move or resize a screen, scroll, switch scenes or places, record, and more." }
-            JarvisCommand.Hello -> "Hello, Dylan. What can I do for you?"
+            JarvisCommand.Hello -> "Hello. What can I do for you?"
             JarvisCommand.Thanks -> "Anytime."
             JarvisCommand.Cancel -> { val was = autoScrollId != null; stopAutoScroll(); voiceScroll = null; if (was) "Stopped." else "Okay." }
             JarvisCommand.ExitVr -> { confirmExit(); "Press Exit VR to leave." }

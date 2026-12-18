@@ -235,6 +235,13 @@ Browser, Claude and YouTube open in your phone's browser on the desktop. Hands a
 every screen, as in PC mode. **Exit VR closes the apps on these screens.**
 Desktop size: Settings > Samsung DeX mode > Desktop (**Bigger text** or **More space**).
 
+## 5f. Jarvis (voice) and scenes
+
+Say "Jarvis" and a command: "Jarvis, pull up Instagram", "Jarvis, run the scroll command", "Jarvis, switch to
+Film". Jarvis runs on the phone with no internet. Its screen is on the dock (microphone icon). Scenes save your
+whole setup (screens and place): dock > Layouts and scenes, or swipe an open palm sideways to switch. Every
+command, and how other programs can talk to Jarvis: [JARVIS.md](JARVIS.md).
+
 ## 6. Calibration guide (the lenses in your case are unknown, so tune these)
 
 Do these in order, inside the headset, using **quick settings** (the clock and battery pill on the dock, live sliders) or the full settings screen.

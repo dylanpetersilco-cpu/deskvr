@@ -886,3 +886,34 @@ Dylan: "some false clicks happening". The pinch now has to close a bit tighter (
 read closed for 70 ms (was 35, about two hand results instead of one). Both values are the strictest that still
 turn every recorded real pinch of his into a click (GestureRegressionTest, RealHandThresholdsTest,
 PinchScenariosTest: 0.36 already misses some). Saved gesture settings are reset to these (GESTURE_VERSION 8).
+
+## 131. Scenes: the whole world in the workspace slots (18 Dec)
+Dylan's "number 3": save the whole world and switch with one gesture. The six workspace slots now hold scenes
+(name, place, screens; text format `deskvr-scene-v1`, old bare layouts still read). Switching plans moves rather
+than rebuilds: a screen showing the same source (or the same web site) glides to its place and size over
+0.65 s (cubic ease, shortest turn), so PC streams and web pages are not reloaded; the rest close or open.
+The gesture is an open palm swiped sideways (20 cm in under 0.45 s, mostly sideways, head-relative so turning
+your head is not a swipe, 0.9 s cooldown); a swipe cancels the palm-hold recenter until the hand opens again.
+Settings switch to turn it off. Pinch, two-finger scroll and grab paths are untouched.
+
+## 132. Jarvis built into DeskVR, offline (18 Dec)
+Dylan has another Jarvis (not for VR); he said do whichever is best, and the choice made was a native one:
+on the phone, free, offline, with a documented door (`GET /jarvis?text=`) so his existing assistant can drive
+it later. Speech: Vosk 0.3.75 + vosk-model-small-en-us-0.15 (both Apache-2.0; JNA 5.18.1 dual Apache-2.0/LGPL,
+used under Apache-2.0). Android's own SpeechRecognizer was rejected: it beeps, stops after each sentence, needs
+Google's servers on most phones and can't stay listening. Tested in the cloud against the real model with
+synthesized speech: every test command recognised exactly; random speech came out as word jumbles, which the
+conversation rejects (a follow-up without the name must be an exact command at confidence 0.85+).
+
+## 133. Jarvis command surface (18 Dec)
+Every hand control has a voice form, through the same functions the hands use, plus things voice does better:
+named screens ("close Netflix"), exact sizes ("sixty inches"), scenes and places by name, searches, scrolling
+by amount and "keep scrolling" (a slow eased drag that stops when your hand touches that screen), time,
+battery, status, timers, volume (phone and, through media keys, the PC). "Click" taps where you look.
+"Full screen" maximizes the VR screen only (a key like F would type into a text box). Full list in JARVIS.md.
+
+## 134. One microphone for Jarvis and the recording (18 Dec)
+Many phones give the microphone to one recorder only. While "Record what you see" records with sound, the
+recorder hands each microphone chunk (48 kHz) to Jarvis, which downsamples it 3:1 to 16 kHz. Jarvis's own
+microphone is released when VR pauses (directly, not via the paused GL thread) and while Android dictation runs.
+

@@ -49,7 +49,6 @@ class JarvisController(
     var speaks = true
     @Volatile var enabled = false
         private set
-        private set
 
     /** Microphone loudness 0..1 (any thread writes, the screen reads). */
     @Volatile var level = 0f
@@ -177,7 +176,7 @@ class JarvisController(
 
     private fun refresh() { view = makeView() }
 
-    private fun makeView() = View(voiceState, voiceDetail, session.asleep, session.waitingFor?.question, partial,
+    private fun makeView() = View(voiceState, voiceDetail, session.asleep, session.waitingForText?.question, partial,
         lines.toList(), session.catalog.examples(), timerEndsAtMs, enabled)
 
     private companion object {
