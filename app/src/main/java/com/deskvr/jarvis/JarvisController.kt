@@ -49,7 +49,12 @@ class JarvisController(
     private var timerMinutes = 0
     var speaks = true
     /** Gemini voice settings (the key itself is in GeminiKey, never in the settings). */
-    fun setVoice(useGemini: Boolean, model: String, voice: String) { speaker.useGemini = useGemini; speaker.setGeminiVoice(model, voice) }
+    fun setVoice(useGemini: Boolean, model: String, voice: String) {
+        speaker.useGemini = useGemini; speaker.setGeminiVoice(model, voice)
+        Log.i(TAG, "Jarvis voice: ${speaker.describe()}")
+    }
+    /** Last reason the Gemini voice was not used, already told to Dylan once (so it isn't repeated every line). */
+    private var toldProblem: String? = null
     @Volatile var enabled = false
         private set
 
@@ -73,12 +78,22 @@ class JarvisController(
     /** Microphone is open and listening. */
     val listening: Boolean get() = enabled && voiceState == JarvisVoice.State.LISTENING
 
-    private val speaker = JarvisSpeaker(context) { talking ->
+    private val speaker = JarvisSpeaker(context, onSpeaking = { talking ->
         this.talking = talking
         // Stop listening while talking, and a little after (the room echoes).
         if (talking) voice.muted = true
         else post { mutedUntilMs = SystemClock.uptimeMillis() + 250L }
-    }
+    }, onGeminiResult = { problem ->
+        // Falling back to the phone's voice used to be silent (18 Dec: "I still hear the old voice"): say why, once.
+        post {
+            if (problem != null && problem != toldProblem) {
+                toldProblem = problem
+                add(true, "(Gemini voice not used: $problem. Using the phone's voice.)", SystemClock.uptimeMillis())
+                onSay("Gemini voice not used: $problem")
+                refresh()
+            } else if (problem == null) toldProblem = null
+        }
+    })
     private var mutedUntilMs = 0L
 
     /** Turns listening on or off (settings switch, VR paused or resumed). */

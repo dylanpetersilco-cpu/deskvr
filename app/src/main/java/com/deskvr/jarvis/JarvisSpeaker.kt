@@ -14,8 +14,17 @@ import java.util.Locale
  * With a Gemini API key saved (Settings > Jarvis and scenes), Jarvis speaks with a Gemini voice instead
  * ([GeminiVoice]); the phone's voice remains the backup whenever Gemini can't answer in time.
  */
-class JarvisSpeaker(context: Context, private val onSpeaking: (Boolean) -> Unit) {
-    private val gemini = GeminiVoice(context, onSpeaking)
+class JarvisSpeaker(
+    context: Context,
+    private val onSpeaking: (Boolean) -> Unit,
+    /** Why the Gemini voice was not used for a line (null when it was). Worker thread. */
+    private val onGeminiResult: (String?) -> Unit = {},
+) {
+    private val app = context.applicationContext
+    private val gemini = GeminiVoice(context, onSpeaking, onGeminiResult)
+    /** "Gemini (Charon)" or "phone", for logs and Jarvis's screen. */
+    fun describe(): String = if (useGemini && GeminiKey.get(app).isNotEmpty()) "Gemini (${gemini.voice}, ${gemini.model})"
+        else if (!useGemini) "phone (Gemini voice switched off in Settings)" else "phone (no Gemini key saved on this phone)"
     /** Use the Gemini voice when a key is saved (Settings switch). */
     @Volatile var useGemini = true
     fun setGeminiVoice(model: String, voice: String) { gemini.model = model; gemini.voice = voice }
@@ -54,6 +63,7 @@ class JarvisSpeaker(context: Context, private val onSpeaking: (Boolean) -> Unit)
             gemini.say(text) { phoneSay(it) }
             return
         }
+        if (useGemini) onGeminiResult("no Gemini key is saved on this phone (Settings > Jarvis and scenes)")
         phoneSay(text)
     }
 

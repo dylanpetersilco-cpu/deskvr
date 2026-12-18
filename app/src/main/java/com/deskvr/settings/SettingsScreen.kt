@@ -341,6 +341,22 @@ private fun GeminiVoiceRows(cur: DeskVrSettings, update: (DeskVrSettings) -> Uni
         }) { Text("Save key") }
         if (saved.isNotEmpty()) OutlinedButton(onClick = { com.deskvr.jarvis.GeminiKey.set(ctx, ""); saved = "" }) { Text("Remove key") }
     }
+    // Try it right here, before VR: says a line in the Gemini voice, or tells you exactly why it can't.
+    var testResult by remember { mutableStateOf("") }
+    val tester = remember {
+        com.deskvr.jarvis.GeminiVoice(ctx, onSpeaking = {}, onResult = { problem ->
+            testResult = if (problem == null) "Working: that was the Gemini voice." else "Not working: $problem."
+        })
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { tester.release() } }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        OutlinedButton(onClick = {
+            testResult = "Asking Google..."
+            tester.model = cur.jarvisGeminiModel; tester.voice = cur.jarvisVoiceName
+            tester.say("Hello. This is Jarvis, speaking with my Gemini voice.") { }
+        }) { Text("Test the voice") }
+        if (testResult.isNotEmpty()) Text(testResult, style = MaterialTheme.typography.bodyMedium)
+    }
     ChoiceRow("Jarvis's Gemini voice", com.deskvr.core.jarvis.GeminiTts.VOICES.map { (n, d) -> "$n ($d)" to n }, cur.jarvisVoiceName) {
         update(cur.copy(jarvisVoiceName = it))
     }

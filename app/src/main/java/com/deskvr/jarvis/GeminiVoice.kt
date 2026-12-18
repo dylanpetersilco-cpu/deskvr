@@ -35,7 +35,12 @@ object GeminiKey {
  * phone's own voice, so Jarvis is never silent. Recent lines are remembered, so "Done." or "Yes?" is instant the
  * second time and costs nothing.
  */
-class GeminiVoice(context: Context, private val onSpeaking: (Boolean) -> Unit) {
+class GeminiVoice(
+    context: Context,
+    private val onSpeaking: (Boolean) -> Unit,
+    /** Why a line fell back to the phone's voice (plain words for Dylan), or null after a line Gemini spoke. Worker thread. */
+    private val onResult: (String?) -> Unit = {},
+) {
     private val app = context.applicationContext
     private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "jarvis-gemini").apply { isDaemon = true } }
     private val http = OkHttpClient.Builder()
@@ -62,12 +67,27 @@ class GeminiVoice(context: Context, private val onSpeaking: (Boolean) -> Unit) {
         stopPlayback()
         worker.execute {
             if (gen != generation.get()) return@execute
-            val audio = try { fetch(text) } catch (e: Exception) { Log.w(TAG, "Gemini voice failed (${e.javaClass.simpleName}: ${e.message}); phone voice"); null }
+            lastProblem = null
+            val audio = try { fetch(text) } catch (e: Exception) {
+                Log.w(TAG, "Gemini voice failed (${e.javaClass.simpleName}: ${e.message}); phone voice")
+                lastProblem = if (e is java.io.InterruptedIOException) "Google took too long to answer" else "no internet connection to Google (${e.javaClass.simpleName})"
+                null
+            }
             if (gen != generation.get()) return@execute
-            if (audio == null) { fallback(text); return@execute }
+            if (audio == null) {
+                val why = lastProblem ?: "no audio came back"
+                Log.w(TAG, "Jarvis voice: phone voice used because $why")
+                onResult(why)
+                fallback(text); return@execute
+            }
+            onResult(null)
             play(audio, gen)
         }
     }
+
+    /** Why the last line could not use Gemini (null = it did, or nothing tried yet). */
+    @Volatile var lastProblem: String? = null
+        private set
 
     fun stop() { generation.incrementAndGet(); stopPlayback() }
 
@@ -75,7 +95,7 @@ class GeminiVoice(context: Context, private val onSpeaking: (Boolean) -> Unit) {
 
     private fun fetch(text: String): GeminiTts.Audio? {
         val key = GeminiKey.get(app)
-        if (key.isEmpty()) return null
+        if (key.isEmpty()) { lastProblem = "no Gemini key is saved on the phone"; return null }
         val cacheKey = "$model|$voice|$text"
         synchronized(cache) { cache[cacheKey] }?.let { return it }
         val t0 = System.currentTimeMillis()
@@ -104,10 +124,12 @@ class GeminiVoice(context: Context, private val onSpeaking: (Boolean) -> Unit) {
             val body = r.body.string()
             if (!r.isSuccessful) {
                 // The message is Google's (it never repeats the key); the key itself is never logged.
-                Log.w(TAG, "Gemini voice refused: HTTP ${r.code} ${GeminiTts.errorMessage(body) ?: ""}")
+                val msg = GeminiTts.errorMessage(body) ?: ""
+                Log.w(TAG, "Gemini voice refused: HTTP ${r.code} $msg")
+                lastProblem = "Google refused it (${r.code}${if (msg.isNotEmpty()) ": " + msg.take(120) else ""})"
                 return null
             }
-            return GeminiTts.parse(body).also { if (it == null) Log.w(TAG, "Gemini voice: answer had no audio") }
+            return GeminiTts.parse(body).also { if (it == null) { Log.w(TAG, "Gemini voice: answer had no audio"); lastProblem = "Google's answer had no audio" } }
         }
     }
 
