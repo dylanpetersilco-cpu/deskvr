@@ -108,6 +108,7 @@ object WindowChrome {
                     "back" -> "back"; "reload" -> "reload"; "rotate" -> "rotate"; "size" -> "size"; "curve" -> "curve"
                     "lock" -> if (e.state.aspectLocked) "lock" else "unlock"
                     "orient" -> "orient"; "min" -> "minimize"; "max" -> "maximize"; "res" -> "pc"; "pin" -> "pin"; "cinema" -> "film"
+                    "home" -> "home"; "apps" -> "grid2x2"
                     else -> "more"
                 }
                 val st = Controls.State(ctx.anim.hover(key + id, e.hoveredButton == id, nowMs), 0f, false, false)
@@ -121,7 +122,7 @@ object WindowChrome {
 
 /** The web-pose menu as glass discs on an arc, with a springy pop-in. */
 object MenuGlass {
-    private fun iconFor(g: Glyph) = when (g) { Glyph.GLOBE -> "browser"; Glyph.SPARK -> "assistant"; Glyph.PLAY -> "video"; Glyph.MONITOR -> "pc"; Glyph.RECENTER -> "recenter"; Glyph.APPS -> "grid2x2"; Glyph.TV -> "tv"; Glyph.CAMERA -> "camera"; Glyph.VOICE -> "mic" }
+    private fun iconFor(g: Glyph) = when (g) { Glyph.GLOBE -> "browser"; Glyph.SPARK -> "assistant"; Glyph.PLAY -> "video"; Glyph.MONITOR -> "pc"; Glyph.RECENTER -> "recenter"; Glyph.APPS -> "grid2x2"; Glyph.TV -> "tv"; Glyph.CAMERA -> "camera"; Glyph.VOICE -> "mic"; Glyph.PHONE -> "phone" }
 
     /** Ease-out with a little overshoot (a spring feel without per-button state). */
     private fun pop(t: Float, reduce: Boolean): Float {

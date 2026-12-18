@@ -30,6 +30,7 @@ object Dex {
 
     /** Source strings stored in a screen's state. */
     const val DESKTOP_SOURCE = "dex:desktop"
+    const val PHONE_SOURCE = "dex:phone"
     fun appSource(component: String) = "dex:app:$component"
     fun componentOf(source: String): String? = source.removePrefix("dex:app:").takeIf { source.startsWith("dex:app:") && isComponent(it) }
 
@@ -55,6 +56,24 @@ data class DexDisplaySpec(val width: Int, val height: Int, val dpi: Int) {
         fun desktop(size: DexDesktopSize) = DexDisplaySpec(size.width, size.height, size.dpi)
         /** An app in its own floating window: tablet-like 16:10 landscape at the desktop's density. */
         fun appWindow(size: DexDesktopSize) = DexDisplaySpec(1280, 800, size.dpi)
+
+        /** Used when the phone's own screen size can't be read. Galaxy S23: 1080 x 2340. */
+        val PHONE_FALLBACK = DexDisplaySpec(1080, 2340, 420)
+        /** The phone screen's short side, at most (sharp in the headset without costing a QHD+ display's GPU time). */
+        const val PHONE_MAX_SHORT = 1080
+
+        /**
+         * The phone screen: the phone's own shape held upright (portrait), at its own density so apps lay
+         * out exactly as on the phone, scaled down to [PHONE_MAX_SHORT] across when the phone runs at a
+         * higher resolution. [w], [h] and [dpi] are the phone's real screen in any orientation.
+         */
+        fun phone(w: Int, h: Int, dpi: Int): DexDisplaySpec {
+            val short = minOf(w, h); val long = maxOf(w, h)
+            if (short < 320 || long < short || long > short * 4 || dpi !in 120..800) return PHONE_FALLBACK
+            val k = if (short > PHONE_MAX_SHORT) PHONE_MAX_SHORT.toFloat() / short else 1f
+            fun even(v: Float) = (v.roundToInt() / 2) * 2
+            return DexDisplaySpec(even(short * k), even(long * k), (dpi * k).roundToInt().coerceIn(120, 640))
+        }
     }
 }
 

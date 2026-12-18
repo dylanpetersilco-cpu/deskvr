@@ -40,7 +40,7 @@ ICONS = {
     "save": "save", "open": "folder-open",
     "tv": "tv-minimal-play", "camera": "camera", "record": "circle-dot", "stop": "square",
     "environment": "mountain-snow", "mountain": "mountain-snow", "earth": "earth", "cinema": "clapperboard", "room": "sofa",
-    "pin": "pin", "pinOff": "pin-off",
+    "pin": "pin", "pinOff": "pin-off", "phone": "smartphone",
     "film": "film", "tabletop": "hand-platter", "camera3p": "video",
     "aurora": "sparkles", "ocean": "fish", "neon": "sunset", "blackHole": "aperture", "alien": "orbit",
     "volcano": "flame", "storm": "cloud-lightning", "warp": "rocket", "crystal": "gem", "blossom": "flower-2",

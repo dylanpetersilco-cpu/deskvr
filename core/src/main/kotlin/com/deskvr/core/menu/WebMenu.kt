@@ -11,7 +11,7 @@ import kotlin.math.atan2
 import kotlin.math.sqrt
 
 /** Simple original glyphs drawn by the renderer (no trademarked logos). */
-enum class Glyph { GLOBE, SPARK, PLAY, MONITOR, RECENTER, APPS, TV, CAMERA, VOICE }
+enum class Glyph { GLOBE, SPARK, PLAY, MONITOR, RECENTER, APPS, TV, CAMERA, VOICE, PHONE }
 
 /**
  * [kind] null = not a screen: an action (Recenter). [androidPackage]: in DeX mode the phone's own app is
@@ -21,7 +21,7 @@ data class MenuItem(val label: String, val kind: ScreenKind?, val url: String, v
 
 object MenuConfig {
     /** More than [ROW_LIMIT] buttons are laid out in two rows. */
-    const val MAX_SLOTS = 8
+    const val MAX_SLOTS = 10 // 18 Dec: Jarvis and Phone both added (9 items, two rows of 5 + 4)
     const val ROW_LIMIT = 5
 
     // Disney+ and Instagram (Dylan, 13 Dec): web pages on a browser screen (on the PC's own browser when
@@ -30,6 +30,8 @@ object MenuConfig {
     val INSTAGRAM = MenuItem("Instagram", ScreenKind.BROWSER, "https://www.instagram.com/", Glyph.CAMERA, "com.instagram.android")
     /** Jarvis's own screen (18 Dec): the eighth and last slot. */
     val JARVIS = MenuItem("Jarvis", ScreenKind.JARVIS, "", Glyph.VOICE)
+    /** Your phone (Dylan, 18 Dec: "mirror my phone into the VR headset"): its home screen and apps on a phone-shaped screen. */
+    val PHONE = MenuItem("Phone", ScreenKind.PHONE, "", Glyph.PHONE)
 
     val DEFAULT_ITEMS = listOf(
         MenuItem("Browser", ScreenKind.BROWSER, "https://www.google.com/", Glyph.GLOBE),
@@ -39,6 +41,7 @@ object MenuConfig {
         INSTAGRAM,
         MenuItem("PC Screen", ScreenKind.PC_MONITOR, "", Glyph.MONITOR),
         JARVIS,
+        PHONE,
         // Like a headset's quick menu: a button that always recenters, for when the palm hold doesn't read.
         MenuItem("Recenter", null, "", Glyph.RECENTER),
     )
@@ -56,6 +59,7 @@ object MenuConfig {
         INSTAGRAM,
         MenuItem("Apps", ScreenKind.DEX_DESKTOP, "", Glyph.APPS),
         JARVIS,
+        PHONE,
         MenuItem("Recenter", null, "", Glyph.RECENTER),
     )
 }

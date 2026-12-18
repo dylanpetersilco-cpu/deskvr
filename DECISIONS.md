@@ -974,3 +974,18 @@ held) over the existing control link; Dictate again taps it again to stop. Jarvi
 (the PC microphone would hear it). Elsewhere, Jarvis asks for the sentence and types it (offline). The Android
 Wispr Flow app was not used: it types into real Android text fields, and DeskVR's screens are drawn in VR.
 
+## PH1. "Mirror my phone" is a phone-shaped screen of the phone's own (18 Dec)
+Dylan asked for a feature that "lets me mirror my phone into the VR headset". The S23 is the headset, so
+copying its real screen would only put the VR view inside itself. Instead "Phone" on the hand menu (both
+PC mode and DeX mode) opens a phone-shaped screen: a second display of the phone with the phone's own
+shape held upright and its own density (1080 x 2340 at 420 dpi on the S23, capped at 1080 across), with
+system decorations so Android gives it a home screen. Its top bar has a phone's three buttons: Back,
+Home (Android's Home key on that display) and Apps (the phone's app list; a pinch opens the app full
+screen there). Pinches are touches, typing goes to it, it moves and resizes like any screen.
+- Reuses the DeX-mode helper (Shizuku user service, display flags and input injection after scrcpy,
+  Apache-2.0); nothing new pulled in. Needs Shizuku running, like DeX mode.
+- One phone screen at a time, sharing DeX mode's budget of 4 phone displays.
+- The app list opens with it, because on phones whose home-screen app refuses a second screen the
+  screen starts empty. Whether One UI's launcher shows there is unknown until tried on the S23.
+- Notifications are not mirrored (Dylan turned down phone notifications in VR on 15 Dec).
+- Leaving VR now always stops the helper (it used to only in DeX mode), so the display never lingers.

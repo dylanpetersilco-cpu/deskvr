@@ -1587,6 +1587,7 @@ class VrScene(
             kind == null -> recenter(nowMs)
             kind == ScreenKind.JARVIS -> openJarvisScreen(nowMs)
             kind == ScreenKind.DEX_DESKTOP -> openDexApps(nowMs)
+            kind == ScreenKind.PHONE -> openPhoneScreen(nowMs)
             dexMode && item.androidPackage.isNotEmpty() && openPhoneAppOnDex(item, nowMs) -> Unit
             dexMode && item.url.isNotEmpty() -> openWebOnDex(item.label, kind, item.url, nowMs)
             kind == ScreenKind.PC_MONITOR -> spawnPcScreen(nowMs)
@@ -1613,8 +1614,8 @@ class VrScene(
         return e
     }
 
-    /** A saved screen this mode can show: no PC screens in DeX mode, no phone displays in PC mode. */
-    private fun fitsMode(s: ScreenState) = if (dexMode) s.kind != ScreenKind.PC_MONITOR else !s.isDex
+    /** A saved screen this mode can show: no PC screens in DeX mode, no DeX displays in PC mode (the phone screen fits both). */
+    private fun fitsMode(s: ScreenState) = if (dexMode) s.kind != ScreenKind.PC_MONITOR else !s.isDex || s.kind == ScreenKind.PHONE
 
     private fun addEntity(state: ScreenState, animate: Boolean): ScreenEntity {
         val content = createContent(state)
@@ -1645,8 +1646,10 @@ class VrScene(
             val comp = Dex.componentOf(s.source)
             val spec = if (desktop) DexDisplaySpec.desktop(settings.dexDesktop) else DexDisplaySpec.appWindow(settings.dexDesktop)
             val label = comp?.let { c -> dexAppList.firstOrNull { it.component == c }?.label ?: c.substringBefore('/').substringAfterLast('.') } ?: "Phone desktop"
-            DexDisplayContent(context, s.id, spec, desktop, comp, label) { msg -> notice(msg) }
+            DexDisplayContent(context, s.id, spec, desktop, comp, label, { msg -> notice(msg) })
         }
+        ScreenKind.PHONE -> DexDisplayContent(context, s.id, phoneSpec(), desktop = false, component = null, title = "Phone",
+            onNotice = { msg -> notice(msg) }, phone = true)
     }
 
     /** Opens the PC picker: Add all monitors, desk layout preset, and one tile per monitor / window. */
@@ -1672,11 +1675,55 @@ class VrScene(
         return spawnScreen(ScreenKind.DEX_DESKTOP, "", size, Dex.DESKTOP_SOURCE, announce)
     }
 
-    /** "Apps" in the menu or dock: makes sure the desktop is there, then shows the phone's apps. */
-    private fun openDexApps(nowMs: Long) {
-        if (!dexMode) return
-        spawnDexDesktop()
-        if (dexApps.visible) { togglePopover(dexApps); return }
+    // ------------------------------------------------------------------ The phone screen (both modes)
+
+    private fun phoneScreen(): ScreenEntity? = screens.firstOrNull { it.state.kind == ScreenKind.PHONE }
+
+    /** The phone's own screen shape and density, upright (see [DexDisplaySpec.phone]). */
+    private fun phoneSpec(): DexDisplaySpec {
+        val m = android.util.DisplayMetrics()
+        return try {
+            val wm = context.getSystemService(android.content.Context.WINDOW_SERVICE) as android.view.WindowManager
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                val b = wm.maximumWindowMetrics.bounds
+                DexDisplaySpec.phone(b.width(), b.height(), context.resources.configuration.densityDpi)
+            } else {
+                @Suppress("DEPRECATION") wm.defaultDisplay.getRealMetrics(m)
+                DexDisplaySpec.phone(m.widthPixels, m.heightPixels, m.densityDpi)
+            }
+        } catch (e: Exception) { DexDisplaySpec.PHONE_FALLBACK }
+    }
+
+    /**
+     * "Phone" in the menu (Dylan, 18 Dec: mirror my phone into the headset). The phone IS the headset, so
+     * copying its real screen would only show the VR view inside itself: instead the phone gets a second,
+     * phone-shaped screen of its own (same shape and density as its real one) with its home screen and its
+     * apps, touched with a pinch like any screen. Already open: brings it forward.
+     */
+    private fun openPhoneScreen(nowMs: Long) {
+        phoneScreen()?.let { e -> if (e.state.minimized) e.state = e.state.copy(minimized = false); focus(e); return }
+        if (!ScreenLimits.canAdd(screens.map { it.state }, ScreenKind.PHONE)) {
+            showMessage("The phone can show ${Dex.MAX_DISPLAYS} of its own screens at once. Close a phone window first.", nowMs, icon = "alert"); return
+        }
+        val size = ScreenSize.fromDiagonal(PHONE_DIAGONAL_IN, phoneSpec().aspect)
+        spawnScreen(ScreenKind.PHONE, "", size, Dex.PHONE_SOURCE) ?: return
+        showMessage("Opening your phone screen…", nowMs, icon = "phone")
+        // Its app list opens with it: on phones whose home screen app won't run on a second screen the
+        // screen starts empty, and this is how apps get onto it.
+        openDexApps(nowMs, forPhone = true)
+    }
+
+    /**
+     * "Apps" in the menu or dock: makes sure the desktop is there, then shows the phone's apps.
+     * [forPhone]: the phone screen's apps button; apps open full screen on the phone screen instead.
+     */
+    private fun openDexApps(nowMs: Long, forPhone: Boolean = false) {
+        if (!dexMode && !forPhone) return
+        if (forPhone && phoneScreen() == null) return
+        if (!forPhone) spawnDexDesktop()
+        if (dexApps.visible && dexApps.forPhone == forPhone) { togglePopover(dexApps); return }
+        dexApps.visible = false // showing the other list: switch it over rather than close it
+        dexApps.forPhone = forPhone
         dexApps.message = "Loading your apps…"
         togglePopover(dexApps)
         Thread({
@@ -1690,6 +1737,7 @@ class VrScene(
                 dexApps.message = when {
                     list.isEmpty() -> "No apps found."
                     !ready -> "Android apps need Shizuku running (see DeX setup on the phone's start screen)."
+                    dexApps.forPhone -> "Pinch an app to open it on your phone screen. Use its Back and Home buttons like a phone."
                     else -> "Pinch an app. Back: the arrow on its screen. Type with a Bluetooth keyboard or the Keyboard button."
                 }
             }
@@ -1722,6 +1770,15 @@ class VrScene(
         val desk = spawnDexDesktop() ?: return
         (desk.content as? DexDisplayContent)?.launch(app.component, app.label)
         showMessage("Opening ${app.label} on the desktop…", nowMs, icon = "pc")
+    }
+
+    /** An app from the phone screen's app list: full screen on the phone screen, like opening it on the phone. */
+    private fun openOnPhoneScreen(app: DexApp, nowMs: Long) {
+        val e = phoneScreen() ?: return
+        updateSettings(settings.copy(dexRecents = DexAppCatalog.touched(settings.dexRecents, app.component)), persist = true)
+        focus(e)
+        (e.content as? DexDisplayContent)?.launch(app.component, app.label)
+        showMessage("Opening ${app.label} on your phone screen…", nowMs, icon = "phone")
     }
 
     /**
@@ -1904,6 +1961,9 @@ class VrScene(
         when (id) {
             "cinema", "title" -> toggleCinema(e, nowMs)
             "back" -> e.content.goBack()
+            // Phone screen: Android's Home there, and the phone's app list aimed at it.
+            "home" -> (e.content as? DexDisplayContent)?.goHome()
+            "apps" -> openDexApps(nowMs, forPhone = true)
             "reload" -> e.content.reload()
             "address" -> {
                 e.addressEditing = true
@@ -1977,6 +2037,7 @@ class VrScene(
                     if (kind == ScreenKind.PC_MONITOR) spawnPcScreen(nowMs)
                     else if (kind == ScreenKind.JARVIS) openJarvisScreen(nowMs)
                     else if (kind == ScreenKind.DEX_DESKTOP) openDexApps(nowMs)
+                    else if (kind == ScreenKind.PHONE) openPhoneScreen(nowMs)
                     else if (dexMode) menuItems.firstOrNull { it.kind == kind }?.let { openWebOnDex(it.label, kind, it.url, nowMs) }
                     else MenuConfig.DEFAULT_ITEMS.firstOrNull { it.kind == kind }?.let { spawnScreen(kind, it.url) }
                 }
@@ -2053,7 +2114,7 @@ class VrScene(
                 id == "dex.next" -> { dexApps.page = if (dexApps.page + 1 >= dexApps.pages) 0 else dexApps.page + 1; fillDexApps() }
                 id.startsWith("dexapp:") -> {
                     val app = dexAppList.getOrNull(id.removePrefix("dexapp:").toIntOrNull() ?: -1) ?: return
-                    openDexApp(app, dexApps.ownWindow, nowMs)
+                    if (dexApps.forPhone) openOnPhoneScreen(app, nowMs) else openDexApp(app, dexApps.ownWindow, nowMs)
                     dexApps.visible = false
                 }
             }
@@ -3965,6 +4026,8 @@ class VrScene(
         /** "Keep scrolling": a slow, reading-pace drag of this much of the screen per step. */
         private const val AUTO_SCROLL_STEP = 0.10f
         private const val AUTO_SCROLL_MS = 1400L
+        /** The phone screen's size when it opens: phone-shaped, big enough to read at arm's length. */
+        private const val PHONE_DIAGONAL_IN = 20f
         private const val TAG = "DeskVR-Scene"
         private val FOCUS_COLOR = Draw.rgba(0x409CFFFFL)
         private val GAZE_COLOR = Draw.rgba(0xF2F6FFD9L)

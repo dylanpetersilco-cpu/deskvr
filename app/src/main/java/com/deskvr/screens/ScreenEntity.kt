@@ -61,10 +61,14 @@ class ScreenEntity(var state: ScreenState, val content: ScreenContent, val creat
 
     fun topIds(): List<String> = if (inCinema) {
         // On the big cinema screen only what makes sense there: the title (pinch it to leave) and Leave.
-        if (state.isWeb) listOf("back", "reload", "address", "cinema") else if (state.isDex) listOf("back", "title", "cinema") else listOf("title", "cinema")
+        if (state.isWeb) listOf("back", "reload", "address", "cinema")
+        else if (state.kind == com.deskvr.core.screens.ScreenKind.PHONE) listOf("back", "home", "title", "cinema")
+        else if (state.isDex) listOf("back", "title", "cinema") else listOf("title", "cinema")
     } else if (state.isWeb) listOf("back", "reload", "address", "cinema", "size", "lock", "curve", "pin", "min", "max")
     else if (state.kind == com.deskvr.core.screens.ScreenKind.PC_MONITOR && state.source.removePrefix("monitor:").all { it.isDigit() })
         listOf("title", "cinema", "size", "lock", "res", "curve", "pin", "min", "max")
+    // The phone screen: the three buttons a phone has (Back, Home, apps), then the usual window controls.
+    else if (state.kind == com.deskvr.core.screens.ScreenKind.PHONE) listOf("back", "home", "apps", "title", "size", "curve", "pin", "min", "max")
     // Phone (DeX mode) screens: Android's Back first, like a phone's back button. The picture has a fixed shape.
     else if (state.isDex) listOf("back", "title", "cinema", "size", "lock", "curve", "pin", "min", "max")
     else listOf("title", "cinema", "size", "lock", "curve", "pin", "min", "max")
