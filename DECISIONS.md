@@ -696,6 +696,34 @@ the alien veins. All loops are seamless and cost a few noise lookups per pixel; 
 compile on the phone, the place still shows, without movement. Not movable: the black hole's lensed disk
 itself (the orbiting embers carry its motion), Space and the Cinema backdrop.
 
+E11. **Five more places, chosen as a surprise (18 Dec, Dylan: "surprise me by adding a random 5 that you think
+would be awesome")**: Volcano (a basalt ledge on a caldera rim 40 m above a lava lake; lava falls down black
+cliffs lit from below; the lava's cracks flow and the glow breathes live; embers rise past you), Thunderstorm
+(night prairie under a spiralling storm cloud, rain curtains, a far town's lights, wet grass and puddles;
+lightning forks down somewhere around you every ~4.7 s, flickers with re-strikes and lights the clouds and
+ground; rain falls around you), Warp Speed (the glass bow of a ship in hyperspace: blinding core ahead, violet
+and blue tunnel, red glow behind; star streaks stream out of the core and specks rush past you in 3D), Crystal
+Cave (a geode: hexagonal crystal clusters with three-faced shading jut from the shore and roof, mirrored in a
+still lake; light waves roll through the crystals, the lake ripples, motes drift up), Cherry Blossoms (golden
+hour meadow by a lake, ringed by blossom trees, mountains beyond; branch shadows sway over the grass, the lake
+glitters toward the sun, petals tumble down). Chosen to differ from the first nine: fire, weather, speed,
+underground, and one bright, calm daytime place (most of the others are night). Every one has ground at true
+per-eye depth (Volcano only on its 4 m ledge, Warp only on its deck), a live layer and particles. All DeskVR's
+own GLSL on the shared webgl-noise (MIT); icons are Lucide (ISC): flame, cloud-lightning, rocket, gem, flower-2.
+Live layers are compiled on their own (without the place's bake file), so constants and helpers they share
+with the bake sit in an `ENV_<NAME>_SHARED` block copied into both files. Picker: three rows of five.
+E12. **The change between room and place is a wave, not a cross-fade (18 Dec, "make the fade-in better")**.
+A ragged, glowing front opens straight ahead of you like a portal, grows, sweeps past your sides and closes
+behind your head; behind it is the new world. The front glows in the place's own colour with sparkles, the new
+world arrives a little over-bright and settles, and your room dims just ahead of the front. Particles appear
+only once the front has passed them. Timing by reason (core `RoomFade`): into a place 2.4 s, back to your room
+1.4 s, double-tap peek 0.45 s in / 0.9 s back, place to place = 0.65 s wave out, the next place is prepared,
+then the full wave in. Turning back half way runs the front back the way it came. Going back to "Your room"
+used to cut the place away in one frame (the environment switched before the fade); now the place is drawn
+until the wave has taken it. A soft whoosh with a chord plays as the wave starts (synthesised by
+tools/gen_ui_sounds.py, no recorded audio; UI sound volume setting applies). Cost: two noise lookups per
+pixel, only while a wave is running.
+
 P1. **Pin a screen to the room**: a pin button on every screen's top bar. A pinned screen hangs on an
 ARCore anchor, so walking across the room leaves it where it is. The walking limit was raised from 1.5 m
 to 8 m (core `PositionFusion.maxRadiusM`). Moving a pinned screen with a fist pins it again where it is

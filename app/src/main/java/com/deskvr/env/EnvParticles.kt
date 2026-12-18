@@ -10,7 +10,8 @@ import kotlin.random.Random
 /**
  * Things floating around you in a virtual place, in real 3D: snow falling on the frozen lake and the
  * mountaintop, bubbles and specks rising in the ocean, sparks over the neon grid, embers orbiting the black
- * hole in its disk, spores on the alien world, dust in the cinema. They give the place depth (each eye sees
+ * hole in its disk, spores on the alien world, dust in the cinema, embers off the lava, rain in the storm, specks
+ * rushing past at warp speed, motes in the crystal cave and cherry petals. They give the place depth (each eye sees
  * them from its own spot, and they shift as you lean or walk) and movement, which the baked backdrop can't.
  *
  * All of it is one draw of GL points: positions are made once, and the vertex shader moves them with time and
@@ -53,6 +54,21 @@ class EnvParticles {
             floatArrayOf(0.3f, 1f, 0.85f), floatArrayOf(0.9f, 0.5f, 1f), 0.8f)
         Environment.CINEMA -> Style(700, floatArrayOf(0.01f, 0.02f, 0.0f), 0.08f, 0.01f, 10f,
             floatArrayOf(1f, 0.9f, 0.75f), floatArrayOf(0.9f, 0.9f, 1f), 0.35f)
+        // Embers rising off the lava past you.
+        Environment.VOLCANO -> Style(1600, floatArrayOf(0.08f, 0.9f, 0.05f), 0.35f, 0.035f, 14f,
+            floatArrayOf(1f, 0.4f, 0.08f), floatArrayOf(1f, 0.75f, 0.3f), 1f)
+        // Rain: many small, fast drops.
+        Environment.STORM -> Style(4200, floatArrayOf(0.7f, -7.5f, 0.25f), 0.02f, 0.011f, 12f,
+            floatArrayOf(0.7f, 0.78f, 0.9f), floatArrayOf(0.85f, 0.9f, 1f), 0.5f)
+        // Specks of light rushing toward you and past.
+        Environment.WARP -> Style(1500, floatArrayOf(0f, 0f, 16f), 0f, 0.045f, 30f,
+            floatArrayOf(0.75f, 0.85f, 1f), floatArrayOf(0.9f, 0.7f, 1f), 1f)
+        // Glowing motes drifting up through the cave.
+        Environment.CRYSTAL -> Style(900, floatArrayOf(0.02f, 0.1f, 0.01f), 0.3f, 0.03f, 14f,
+            floatArrayOf(0.3f, 0.9f, 1f), floatArrayOf(0.75f, 0.4f, 1f), 0.8f)
+        // Petals tumbling down on the breeze.
+        Environment.BLOSSOM -> Style(1400, floatArrayOf(0.35f, -0.4f, 0.15f), 0.55f, 0.04f, 14f,
+            floatArrayOf(1f, 0.62f, 0.72f), floatArrayOf(1f, 0.85f, 0.9f), 0.65f)
         else -> null   // Space: nothing near you in orbit (and Your room is the camera)
     }
 
@@ -62,7 +78,11 @@ class EnvParticles {
     private var count = 0
     private val loc = HashMap<String, Int>()
 
-    fun draw(env: Environment, viewProj: FloatArray, invViewProj: FloatArray, t: Float) {
+    /**
+     * [wave] = the room<->place wave (origin xyz, front angle) while one is under way, else null: particles
+     * appear only once the front has passed them, as the place does.
+     */
+    fun draw(env: Environment, viewProj: FloatArray, invViewProj: FloatArray, t: Float, wave: FloatArray? = null, placeInside: Boolean = true) {
         val st = styleFor(env) ?: return
         try {
             if (prog == 0) build()
@@ -93,6 +113,8 @@ class EnvParticles {
         GLES30.glUniform1f(loc.getValue("uFocal"), focalPx)
         GLES30.glUniform1f(loc.getValue("uOrbit"), if (st.orbit) 1f else 0f)
         GLES30.glUniform1f(loc.getValue("uBubbles"), if (st.bubbles) 1f else 0f)
+        if (wave != null) GLES30.glUniform4f(loc.getValue("uWave"), wave[0], wave[1], wave[2], wave[3])
+        GLES30.glUniform2f(loc.getValue("uWaveMode"), if (wave != null) 1f else 0f, if (placeInside) 1f else 0f)
         GLES30.glUniform3f(loc.getValue("uColA"), st.colorA[0] * st.brightness, st.colorA[1] * st.brightness, st.colorA[2] * st.brightness)
         GLES30.glUniform3f(loc.getValue("uColB"), st.colorB[0] * st.brightness, st.colorB[1] * st.brightness, st.colorB[2] * st.brightness)
         GLES30.glDisable(GLES30.GL_DEPTH_TEST)
@@ -110,7 +132,7 @@ class EnvParticles {
 
     private fun build() {
         prog = GlUtil.program(VS, FS)
-        for (n in listOf("uVP", "uEye", "uTime", "uVel", "uWobble", "uBox", "uSize", "uFocal", "uOrbit", "uBubbles", "uColA", "uColB"))
+        for (n in listOf("uVP", "uEye", "uTime", "uVel", "uWobble", "uBox", "uSize", "uFocal", "uOrbit", "uBubbles", "uColA", "uColB", "uWave", "uWaveMode"))
             loc[n] = GLES30.glGetUniformLocation(prog, n)
         loc["aP"] = GLES30.glGetAttribLocation(prog, "aP")
         vbo = IntArray(1).also { GLES30.glGenBuffers(1, it, 0) }[0]
@@ -164,6 +186,8 @@ uniform float uSize;
 uniform float uFocal;
 uniform float uOrbit;
 uniform float uBubbles;
+uniform vec4 uWave;
+uniform vec2 uWaveMode;
 out float vA;
 out float vR;
 out float vRing;
@@ -196,6 +220,12 @@ void main() {
         float dist = length(p - uEye);
         // Never closer than 1.3 m (that's where your screens and hands are), fade out before the box edge.
         vA = smoothstep(1.3, 2.1, dist) * (1.0 - smoothstep(uBox * 0.38, uBox * 0.48, dist));
+    }
+    if (uWaveMode.x > 0.5) {
+        // Only where the wave has brought the place (a little behind the front's glow).
+        float ang = acos(clamp(dot(normalize(p - uEye), uWave.xyz), -1.0, 1.0));
+        float passed = 1.0 - smoothstep(-0.25, -0.05, ang - uWave.w);
+        vA *= uWaveMode.y > 0.5 ? passed : 1.0 - passed;
     }
     vec4 c = uVP * vec4(p, 1.0);
     gl_Position = c;
