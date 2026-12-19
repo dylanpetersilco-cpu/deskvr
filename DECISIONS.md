@@ -1027,3 +1027,10 @@ moving 7.9 vs 3.1, finger-shape wobble 4.5 vs 2.2, 5.6 px swing past a hand that
 - The key is NOT in DeskVrSettings (the debug report prints those): GeminiKey keeps it in private preferences
   "jarvis_gemini". Settings > Jarvis and scenes: paste key (hidden), Save/Remove, voice choice, model name.
   Never committed, never logged.
+
+## 138. Places don't bend: the ground is drawn by direction only (19 Dec)
+Dylan: places looked like they had a "warp" in them, the whole place bending as he moved. The ground was met
+at each eye's real position (E9) so it had stereo depth, but the camera tracking's few-centimetre wobble made it
+slide and stretch against the sky and far scenery, which are drawn by direction only. He chose (card) "ground
+stays still": the whole place, ground and live layers included, is now looked up by direction from the start
+point. Particles keep their 3D depth.

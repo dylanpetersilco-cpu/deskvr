@@ -366,14 +366,11 @@ uniform vec3 uWaveTint;
 out vec4 o;
 void main() {
     vec3 d = normalize(vDir);
-    vec3 look = d;
-    if (uFloor.x > 0.5 && d.y < -1e-4) {
-        float t = (uFloor.y - vNear.y) / d.y;
-        vec3 hit = vNear + d * t;
-        if (t > 0.0 && (uFloor.z <= 0.0 || length(hit.xz) < uFloor.z)) look = normalize(hit);
-    }
-    vec3 c = texture(uCube, look).rgb;
-    c = live(c, d, vNear, uTime);
+    // The whole place, ground included, is looked up by direction only (19 Dec, Dylan chose "ground stays
+    // still"): the ground used to be met at this eye's real position, and the few centimetres the camera
+    // tracking wobbles made it slide and stretch against the still sky, so places "bent" as he moved.
+    vec3 c = texture(uCube, d).rgb;
+    c = live(c, d, vec3(0.0), uTime);
     // A touch of dither so the dark cinema and space don't band.
     float n = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
     c = clamp(c, 0.0, 1.0) + (n - 0.5) / 255.0;
