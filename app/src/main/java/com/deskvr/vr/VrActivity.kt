@@ -101,6 +101,7 @@ class VrActivity : ComponentActivity(), SceneHost {
         head = HeadTracker(this) { displayRotation }
         hands = HandTracker(applicationContext)
         hands.enabled = settings.handTrackingEnabled
+        hands.preferGpu = settings.handModelGpu
         val pcApi = PcApi({ settings.pcEffectiveHost }, { settings.pcPort }, { settings.pcToken }, { settings.pcCertPin }) { fp ->
             // Paired before the encrypted link existed (or by typing a token): keep the PC's key from now on.
             settings = settings.copy(pcCertPin = fp)

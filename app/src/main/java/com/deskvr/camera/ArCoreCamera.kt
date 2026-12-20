@@ -303,7 +303,11 @@ class ArCoreCamera(
 
     /** Copies ARCore's CPU picture (only when hand tracking wants a frame) and converts it off the GL thread. */
     private fun feedHands(frame: com.google.ar.core.Frame) {
+        // The render loop runs up to 4 times per camera picture: never send the same picture twice (H4).
+        val camTs = frame.timestamp
+        if (camTs == 0L || camTs == lastHandsTs) return
         if (!hands.wantsFrame() || !converting.compareAndSet(false, true)) return
+        lastHandsTs = camTs
         val image = try { frame.acquireCameraImage() } catch (_: NotYetAvailableException) { converting.set(false); return }
             catch (e: Exception) { converting.set(false); return }
         try {
@@ -342,6 +346,7 @@ class ArCoreCamera(
         }
     }
 
+    private var lastHandsTs = 0L
     private val planeBuf = arrayOfNulls<ByteArray>(3)
     private var argb: IntArray? = null
 
