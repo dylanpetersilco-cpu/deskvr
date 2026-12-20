@@ -33,6 +33,18 @@ Commands that need words of your own (search, type, save a scene under a new nam
 
 "Go to sleep" stops Jarvis reacting until you say "Jarvis, wake up".
 
+## Opening anything
+
+"Jarvis, open up Google Slides", "Jarvis, launch Steam", "Jarvis, pull up Canva": any name works, not only the
+hand-menu apps.
+- PC mode: a program in the PC's Start menu with that name starts on the headset screen you're using (needs
+  "Allow mouse and keyboard control" ticked on the PC). Otherwise the website opens in the PC's own browser,
+  where you're signed in.
+- DeX mode: the phone's app with that name, otherwise the website on the phone desktop.
+- The website is one Jarvis knows (Google Slides, Docs, Sheets, Drive, Classroom, Canva, Discord, Notion...) or
+  the web's top result for the name, opened straight away.
+- "Jarvis, open" on its own: Jarvis asks "Open what?" and listens for any name.
+
 ## Jarvis's voice
 
 - With no key, Jarvis talks with the phone's own text-to-speech (offline).

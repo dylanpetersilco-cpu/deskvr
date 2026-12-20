@@ -235,3 +235,47 @@ def test_store_claude_app_starts_by_its_app_id(monkeypatch):
     assert hs.claude_app_command() == ["explorer.exe", "shell:AppsFolder\\Claude_pzs8sxrjxfjjc!Claude"]
     monkeypatch.setattr(hs, "claude_store_app_id", lambda: None)
     assert hs.claude_app_command() is None
+
+
+# ---------------------------------------------------------------- "Jarvis, open <program>" (20 Dec)
+
+_APPS = [{"Name": n, "AppID": f"id.{i}"} for i, n in enumerate(
+    ["Word", "WordPad", "Uninstall Steam", "Steam", "Google Chrome", "Minecraft Launcher", "Sticky Notes",
+     "Visual Studio Code", "OBS Studio", "Spotify", "Google Slides", "Steam Help"])]
+
+
+def _pick(q):
+    app = hs.find_start_app(q, _APPS)
+    return app["Name"] if app else None
+
+
+def test_programs_are_found_by_name_strictly():
+    assert _pick("word") == "Word"
+    assert _pick("steam") == "Steam"
+    assert _pick("chrome") == "Google Chrome"
+    assert _pick("minecraft") == "Minecraft Launcher"
+    assert _pick("Visual Studio Code") == "Visual Studio Code"
+    assert _pick("obs") == "OBS Studio"
+    assert _pick("up the google slides app") == "Google Slides"
+    assert _pick("wordpad") == "WordPad"
+    assert _pick("excel") is None
+    assert _pick("slides show") is None
+    assert _pick("") is None
+
+
+def test_launch_starts_the_program_and_moves_its_window(monkeypatch):
+    started = []
+    monkeypatch.setattr(hs.subprocess, "Popen", lambda cmd, *a, **k: started.append(cmd))
+    monkeypatch.setattr(hs.sys, "platform", "win32")
+    w = _FakeWindows(fg=7, exe="steam.exe")
+    w.foreground_window = iter([1, 7, 7, 7, 7]).__next__  # before, then the new window
+    r = hs.launch_on_display("steam", {"left": 1920, "top": 0, "width": 1920, "height": 1080}, w, apps=_APPS, wait_s=3)
+    assert r == {"launched": True, "message": "Opened Steam on the PC"}
+    assert started == [["explorer.exe", "shell:AppsFolder\\id.3"]] and w.moved == [(7, 1920)]
+
+
+def test_launch_of_an_unknown_name_starts_nothing(monkeypatch):
+    started = []
+    monkeypatch.setattr(hs.subprocess, "Popen", lambda cmd, *a, **k: started.append(cmd))
+    r = hs.launch_on_display("google sheets", {"left": 0, "top": 0}, _FakeWindows(fg=1, exe="x.exe"), apps=_APPS, wait_s=0.1)
+    assert r["launched"] is False and started == []

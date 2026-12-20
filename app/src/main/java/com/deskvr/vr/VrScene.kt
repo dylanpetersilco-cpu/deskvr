@@ -80,6 +80,8 @@ import com.deskvr.core.screens.SceneTransition
 import com.deskvr.core.screens.Scenes
 import com.deskvr.core.jarvis.Direction as JDirection
 import com.deskvr.core.jarvis.JarvisApp
+import com.deskvr.core.jarvis.AppNameMatch
+import com.deskvr.core.jarvis.OpenTargets
 import com.deskvr.core.jarvis.JarvisCatalog
 import com.deskvr.core.jarvis.JarvisCommand
 import com.deskvr.core.jarvis.JarvisTarget
@@ -1544,7 +1546,7 @@ class VrScene(
      * PC does the work (and its network is used). The screen you are using is chosen; with none open,
      * the first shared display is opened.
      */
-    private fun openWebOnPc(label: String, url: String, nowMs: Long) {
+    private fun openWebOnPc(label: String, url: String, nowMs: Long, programName: String? = null) {
         // If PC screens are open but none is showing a picture yet (stream still connecting or the PC app
         // stopped), opening the page on the PC would look like nothing happened. Open it here instead.
         // (It used to open on the phone while the PC screens were still connecting: those phone pages are
@@ -1578,7 +1580,11 @@ class VrScene(
                     if (kotlin.math.abs(d) > 2.4f) " (behind you)" else if (d > 0) " (to your left)" else " (to your right)"
                 }
             } ?: ""
-            pcBackground("Opening $label on PC display $mon$where…", now) { pcApi.openOnPc(url, mon) + where }
+            pcBackground("Opening $label on PC display $mon$where…", now) {
+                // "Jarvis, open <name>": a program on the PC by that name wins over its website (Dylan, 20 Dec).
+                val launched = programName?.let { n -> try { pcApi.launchOnPc(n, mon) } catch (e: Exception) { Log.w(TAG, "launch $n: ${e.message}"); null } }
+                (launched ?: pcApi.openOnPc(url, mon)) + where
+            }
         }
     }
 
@@ -2413,6 +2419,39 @@ class VrScene(
         layoutDirty = true
     }
 
+    /**
+     * "Jarvis, open <anything>" (20 Dec). PC mode: the PC's program by that name, else the website in the
+     * PC's own signed-in browser on a headset screen. DeX mode: the phone's app by that name, else the
+     * website on the phone desktop. The website is a known web app ("google slides") or the web's top
+     * result for the name, opened straight away.
+     */
+    private fun openAnything(name: String, nowMs: Long): String {
+        val label = OpenTargets.label(name)
+        val site = OpenTargets.site(name)
+        val url = OpenTargets.webUrl(name)
+        Log.i(TAG, "Jarvis: open \"$name\" -> ${site?.label ?: "program or top result"} ($url)")
+        when {
+            dexMode -> {
+                if (DexBridge.service == null) { openWebOnDex(label, ScreenKind.BROWSER, url, nowMs); return "Opening $label." }
+                // Reading every app's name takes a moment: off the GL thread.
+                Thread({
+                    val app = try {
+                        site?.androidPackage?.takeIf { it.isNotEmpty() }?.let { DexApps.launcherFor(context, it, site.label) }
+                            ?: DexApps.load(context).let { all -> AppNameMatch.best(name, all.map { it.label }).takeIf { it >= 0 }?.let { all[it] } }
+                    } catch (e: Exception) { null }
+                    post {
+                        val now = SystemClock.uptimeMillis()
+                        if (app != null) { Log.i(TAG, "Jarvis: $label is the phone app ${app.component}"); openDexApp(app, ownWindow = false, now) }
+                        else openWebOnDex(label, ScreenKind.BROWSER, url, now)
+                    }
+                }, "deskvr-open-anything").apply { isDaemon = true }.start()
+            }
+            settings.appsOnPc && pcApi.configured -> openWebOnPc(label, url, nowMs, programName = name)
+            else -> spawnScreen(ScreenKind.BROWSER, url)
+        }
+        return "Opening $label."
+    }
+
     private fun item(app: JarvisApp, url: String = app.url) =
         MenuItem(app.label, app.kind, url, com.deskvr.core.menu.Glyph.GLOBE, app.androidPackage)
 
@@ -2455,6 +2494,7 @@ class VrScene(
                     "Searching for ${cmd.query}."
                 }
             }
+            is JarvisCommand.OpenAnything -> openAnything(cmd.name, nowMs)
             is JarvisCommand.GoTo -> {
                 val address = JarvisCatalog.spokenAddress(cmd.address)
                 val url = com.deskvr.content.UrlInput.toUrl(address)

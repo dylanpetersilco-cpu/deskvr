@@ -343,6 +343,19 @@ class Handler(BaseHTTPRequestHandler):
             if int(q["monitor"][0]) in self.cfg.disabled_monitors:
                 return self._deny(403, "that display isn't shared with the headset")
             return self._json({"message": headset.open_on_display(target, mon, capture_windows)})
+        if url.path == "/launch":
+            # "Jarvis, open steam": a program from this PC's Start menu, on that display. Starting programs is
+            # control of the PC, so it needs "Allow mouse and keyboard control"; without it the headset opens
+            # the website instead.
+            if not self.cfg.allow_control:
+                return self._deny(403, "mouse and keyboard control is off on the PC")
+            mon = self._monitor(q)
+            name = (q.get("name") or [""])[0].strip()
+            if mon is None or not name or len(name) > 80:
+                return self._deny(400, "need a display and a program name")
+            if int(q["monitor"][0]) in self.cfg.disabled_monitors:
+                return self._deny(403, "that display isn't shared with the headset")
+            return self._json(headset.launch_on_display(name, mon, capture_windows))
         if url.path == "/display/modes":
             return self._display_modes(q)
         if url.path == "/display/set":

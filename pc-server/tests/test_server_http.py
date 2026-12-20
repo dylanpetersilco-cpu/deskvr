@@ -356,3 +356,25 @@ def test_jarvis_text_is_one_short_printable_line():
     assert server.jarvis_text(" a\tb\n c ") == "a b c"
     assert server.jarvis_text("x" * 1000) == "x" * server.JARVIS_MAX_CHARS
     assert server.jarvis_text("hi\x00\x1bthere") == "hi there"
+
+
+def test_launch_needs_control_and_a_shared_display(running, monkeypatch):
+    base, _ = running
+    asked = []
+    monkeypatch.setattr(server.headset, "launch_on_display",
+                        lambda name, mon, w: asked.append(name) or {"launched": True, "message": "Opened Steam on the PC"})
+    # Starting programs is control of the PC: refused until "Allow mouse and keyboard control" is on.
+    server.Handler.cfg.allow_control = False
+    with pytest.raises(urllib.error.HTTPError) as e:
+        urllib.request.urlopen(f"{base}/launch?token=tok123&monitor=1&name=steam")
+    assert e.value.code == 403 and not asked
+    server.Handler.cfg.allow_control = True
+    r = json.load(urllib.request.urlopen(f"{base}/launch?token=tok123&monitor=1&name=steam"))
+    assert r["launched"] is True and asked == ["steam"]
+    with pytest.raises(urllib.error.HTTPError) as e:
+        urllib.request.urlopen(f"{base}/launch?token=tok123&monitor=1&name=")
+    assert e.value.code == 400
+    server.Handler.cfg.disabled_monitors = [1]
+    with pytest.raises(urllib.error.HTTPError) as e:
+        urllib.request.urlopen(f"{base}/launch?token=tok123&monitor=1&name=steam")
+    assert e.value.code == 403 and asked == ["steam"]

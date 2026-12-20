@@ -9,6 +9,7 @@ import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.SystemClock
 import android.util.Log
+import com.deskvr.core.jarvis.JarvisCatalog
 import com.deskvr.core.jarvis.Pcm
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -34,7 +35,7 @@ class JarvisVoice(private val context: Context, private val listener: Listener) 
 
     interface Listener {
         /** A whole sentence. Worker thread. */
-        fun onHeard(text: String, freeText: Boolean, confidence: Float)
+        fun onHeard(text: String, freeText: Boolean, confidence: Float, alt: String? = null)
         /** Words so far in the sentence being spoken (for the screen). Worker thread. */
         fun onPartial(text: String) {}
         fun onState(state: State, detail: String) {}
@@ -174,15 +175,38 @@ class JarvisVoice(private val context: Context, private val listener: Listener) 
                 val now = SystemClock.uptimeMillis()
                 if (now - lastLevelMs >= 100L) { lastLevelMs = now; listener.onLevel(if (muted) 0f else Pcm.level(buf, n)) }
                 if (muted) { wasMuted = true; continue }
-                if (wasMuted) { wasMuted = false; commands!!.reset(); free!!.reset() }
+                if (wasMuted) { wasMuted = false; commands!!.reset(); free!!.reset(); utterance.clear() }
                 val mode = freeText
-                if (mode != lastMode) { lastMode = mode; (if (mode) free else commands)!!.reset(); lastPartial = "" }
+                if (mode != lastMode) { lastMode = mode; (if (mode) free else commands)!!.reset(); lastPartial = ""; utterance.clear() }
                 val rec = (if (mode) free else commands)!!
+                if (!mode) utterance.add(buf, n)
                 if (rec.acceptWaveForm(buf, n)) {
                     val json = rec.result
                     val text = Pcm.text(json)
                     lastPartial = ""
-                    if (text.isNotBlank() && text != "[unk]") listener.onHeard(text, mode, Pcm.averageConfidence(json))
+                    // "Jarvis, open <a name the command list doesn't have>": hear the same sound again with the
+                    // free-form recogniser for the name. Only for "open" sentences, so it costs nothing otherwise.
+                    val alt = if (!mode && JarvisCatalog.openVerbOf(JarvisCatalog.stripWake(text) ?: text) != null) {
+                        try {
+                            val t0 = SystemClock.uptimeMillis()
+                            free!!.reset()
+                            // In 100 ms steps: a pause inside the sentence can end a part early, so every part is kept.
+                            val parts = ArrayList<String>()
+                            var at = 0
+                            while (at < utterance.size) {
+                                val step = minOf(buf.size, utterance.size - at)
+                                val chunk = utterance.data.copyOfRange(at, at + step)
+                                if (free.acceptWaveForm(chunk, step)) parts += Pcm.text(free.result)
+                                at += step
+                            }
+                            parts += Pcm.text(free.finalResult)
+                            free.reset()
+                            parts.filter { it.isNotBlank() }.joinToString(" ")
+                                .also { Log.i(TAG, "Open: re-heard \"$it\" in ${SystemClock.uptimeMillis() - t0} ms") }
+                        } catch (e: Exception) { Log.w(TAG, "re-hearing failed: ${e.message}"); null }
+                    } else null
+                    utterance.clear()
+                    if (text.isNotBlank() && text != "[unk]") listener.onHeard(text, mode, Pcm.averageConfidence(json), alt)
                 } else {
                     val p = Pcm.text(rec.partialResult.replace("\"partial\"", "\"text\""))
                     if (p != lastPartial) { lastPartial = p; listener.onPartial(p) }
@@ -203,6 +227,23 @@ class JarvisVoice(private val context: Context, private val listener: Listener) 
 
     private val micDown = Pcm.Down3()
 
+    /** The sound of the sentence being spoken (command mode), at most [MAX_UTTERANCE_S] seconds. */
+    private val utterance = Utterance(SAMPLE_RATE * MAX_UTTERANCE_S)
+
+    private class Utterance(private val max: Int) {
+        var data = ShortArray(SAMPLE_RATE * 4); private set
+        var size = 0; private set
+        fun add(src: ShortArray, n: Int) {
+            if (size + n > max) { // keep the newest sound
+                val drop = size + n - max
+                System.arraycopy(data, drop, data, 0, size - drop); size -= drop
+            }
+            if (size + n > data.size) data = data.copyOf(minOf(max, maxOf(size + n, data.size * 2)))
+            System.arraycopy(src, 0, data, size, n); size += n
+        }
+        fun clear() { size = 0 }
+    }
+
     /** Our own microphone at 16 kHz (or 48 kHz, scaled down, on a phone that refuses 16 kHz). Null when it can't be opened. */
     @SuppressLint("MissingPermission") // checked just below
     private fun openMic(): Pair<AudioRecord, Int>? {
@@ -215,7 +256,7 @@ class JarvisVoice(private val context: Context, private val listener: Listener) 
                 val min = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
                 if (min <= 0) continue
                 val r = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, rate, AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT, maxOf(min * 4, rate / 2))
+                    AudioFormat.ENCODING_PCM_16BIT, maxOf(min * 4, rate * 2 * 2))
                 if (r.state != AudioRecord.STATE_INITIALIZED) { r.release(); continue }
                 r.startRecording()
                 if (r.recordingState != AudioRecord.RECORDSTATE_RECORDING) { r.release(); continue }
@@ -232,6 +273,7 @@ class JarvisVoice(private val context: Context, private val listener: Listener) 
     companion object {
         private const val TAG = "DeskVR-Jarvis"
         const val SAMPLE_RATE = 16_000
+        private const val MAX_UTTERANCE_S = 12
         /** Folder of the model inside the APK's assets (from com.alphacephei:vosk-model-en). */
         const val MODEL_ASSET = "model-en-us"
         /** Where the model is unpacked on the phone (app's own external files folder; once per model version). */

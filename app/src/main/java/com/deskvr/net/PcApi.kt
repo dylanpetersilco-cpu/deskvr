@@ -326,6 +326,22 @@ class PcApi(
         }
     }
 
+    /**
+     * Blocking: starts the PC program (Start menu app) called [name] on display [monitor]. Returns the
+     * PC's message, or null when the PC has no program by that name (or is too old to launch programs,
+     * or "Allow mouse and keyboard control" is off), so the caller opens the website instead.
+     */
+    fun launchOnPc(name: String, monitor: Int): String? {
+        val u = baseUrl("launch").newBuilder().addQueryParameter("name", name).addQueryParameter("monitor", monitor.toString()).build()
+        client.newCall(Request.Builder().url(u).build()).execute().use { r ->
+            val text = r.body.string()
+            if (r.code == 404 || r.code == 403) return null
+            if (!r.isSuccessful) throw IllegalStateException(text.ifBlank { "PC answered ${r.code}" })
+            val j = JSONObject(text)
+            return if (j.optBoolean("launched", false)) j.optString("message", "Opened on the PC") else null
+        }
+    }
+
     /** Opens the mouse/keyboard control WebSocket (only works if enabled in the PC's config). */
     fun openControl(controlPort: Int, listener: WebSocketListener): WebSocket {
         val url = HttpUrl.Builder().scheme("https").host(host().trim()).port(controlPort)

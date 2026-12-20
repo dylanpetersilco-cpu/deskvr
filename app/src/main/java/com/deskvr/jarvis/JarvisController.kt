@@ -66,7 +66,7 @@ class JarvisController(
         private set
 
     private val voice = JarvisVoice(context, object : JarvisVoice.Listener {
-        override fun onHeard(text: String, freeText: Boolean, confidence: Float) = post { heard(text, freeText, confidence) }
+        override fun onHeard(text: String, freeText: Boolean, confidence: Float, alt: String?) = post { heard(text, freeText, confidence, alt) }
         override fun onPartial(text: String) = post { partial = text; refresh() }
         override fun onState(state: JarvisVoice.State, detail: String) = post { voiceState = state; voiceDetail = detail; refresh() }
         override fun onLevel(level: Float) { this@JarvisController.level = level }
@@ -134,11 +134,11 @@ class JarvisController(
         handle(o)
     }
 
-    private fun heard(text: String, freeText: Boolean, confidence: Float) {
+    private fun heard(text: String, freeText: Boolean, confidence: Float, alt: String? = null) {
         if (!enabled) return
         partial = ""
-        val o = session.heard(text, SystemClock.uptimeMillis(), freeText, confidence)
-        Log.i(TAG, "Heard \"$text\" (conf %.2f, ${if (freeText) "free text" else "commands"}) -> ${o.command ?: o.say ?: "ignored"}".format(confidence))
+        val o = session.heard(text, SystemClock.uptimeMillis(), freeText, confidence, alt)
+        Log.i(TAG, "Heard \"$text\"${alt?.let { " / re-heard \"$it\"" } ?: ""} (conf %.2f, ${if (freeText) "free text" else "commands"}) -> ${o.command ?: o.say ?: "ignored"}".format(confidence))
         if (o.ignored) { refresh(); return }
         handle(o)
     }

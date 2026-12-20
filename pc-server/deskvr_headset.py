@@ -214,6 +214,108 @@ def open_on_display(url: str, mon: dict, windows_mod, wait_s: float = 6.0, log=p
     return "Opened on the PC (move the browser window onto this screen if it opened elsewhere)"
 
 
+# ---------------------------------------------------------------- "Jarvis, open <program>" (20 Dec)
+
+_SKIP_APP_WORDS = ("uninstall", "uninstaller", "readme", "help", "documentation", "release notes", "website", "manual", "license")
+_LEADING = {"up", "the", "my", "a", "an", "me"}
+_TRAILING = {"app", "application", "program", "website", "site", "page", "please", "for", "me", "now"}
+
+
+def _words(text: str) -> list[str]:
+    import re
+    t = re.sub(r"([a-z])([A-Z])", r"\1 \2", text or "").lower().replace("+", " plus ")
+    return [w for w in re.sub(r"[^a-z0-9 ]", " ", t.replace("'", "")).split() if w]
+
+
+def clean_app_name(name: str) -> list[str]:
+    """The name as said, without "up / the / my" in front and "app / please" behind."""
+    w = _words(name)
+    while w and w[0] in _LEADING:
+        w.pop(0)
+    while w and w[-1] in _TRAILING:
+        w.pop()
+    return w
+
+
+def find_start_app(name: str, apps: list[dict]) -> dict | None:
+    """The Start-menu app (`{"Name", "AppID"}`) called `name`, strictly: every word said must be (the start of,
+    for 4+ letters) a word of its name, so "word" finds Word but "slides" finds nothing without a Slides app.
+    Same rule as the phone's core AppNameMatch."""
+    q = clean_app_name(name)
+    if not q:
+        return None
+    joined_q = "".join(q)
+    best, best_score = None, None
+    for app in apps:
+        raw = str(app.get("Name") or "")
+        n = _words(raw)
+        if not n or not app.get("AppID"):
+            continue
+        if any(s in raw.lower() and s not in " ".join(q) for s in _SKIP_APP_WORDS):
+            continue
+        exact = n == q or "".join(n) == joined_q
+        all_in = all(any(x == w or (len(w) >= 4 and x.startswith(w)) for x in n) for w in q)
+        if not exact and not all_in:
+            continue
+        score = (0 if exact else 1000) + max(0, len(n) - len(q)) * 10 + min(len(raw), 9)
+        if best_score is None or score < best_score:
+            best, best_score = app, score
+    return best
+
+
+_start_apps: dict = {"at": 0.0, "apps": []}
+
+
+def start_apps(run=subprocess.run, now=time.monotonic) -> list[dict]:
+    """This PC's Start-menu apps (PowerShell Get-StartApps: desktop programs and Store apps), cached for 5 minutes."""
+    if _start_apps["apps"] and now() - _start_apps["at"] < 300:
+        return _start_apps["apps"]
+    apps: list[dict] = []
+    if sys.platform == "win32":
+        try:
+            import json
+            out = run(["powershell", "-NoProfile", "-Command",
+                       "Get-StartApps | Select-Object Name, AppID | ConvertTo-Json -Compress"],
+                      capture_output=True, text=True, timeout=15, creationflags=0x08000000).stdout.strip()
+            data = json.loads(out) if out else []
+            apps = [data] if isinstance(data, dict) else [a for a in data if isinstance(a, dict)]
+        except Exception:  # noqa: BLE001
+            apps = []
+    _start_apps.update(at=now(), apps=apps)
+    return apps
+
+
+def launch_on_display(name: str, mon: dict, windows_mod, apps: list[dict] | None = None, wait_s: float = 8.0, log=print) -> dict:
+    """Starts the Start-menu program called `name` and moves its new window onto display `mon`.
+    Returns {"launched": bool, "message": str}; not launched when this PC has no program by that name."""
+    app = find_start_app(name, start_apps() if apps is None else apps)
+    if app is None:
+        return {"launched": False, "message": f"No program called {name} on the PC"}
+    app_id = str(app["AppID"])
+    if any(c in app_id for c in "\r\n\"<>|&^%"):
+        return {"launched": False, "message": "That program's id can't be started safely"}
+    label = str(app.get("Name") or name)
+    log(f"Launch from headset: {label} ({app_id}) -> display at x={mon.get('left')}, y={mon.get('top')}")
+    before = windows_mod.foreground_window() if hasattr(windows_mod, "foreground_window") else None
+    if sys.platform == "win32":
+        # The shell's own way to start any Start-menu entry, desktop program or Store app alike. The id comes
+        # from this PC's own Start menu, never from the headset.
+        subprocess.Popen(["explorer.exe", "shell:AppsFolder\\" + app_id])  # noqa: S603,S607
+    deadline = time.monotonic() + wait_s
+    while time.monotonic() < deadline:
+        time.sleep(0.3)
+        fg = windows_mod.foreground_window() if hasattr(windows_mod, "foreground_window") else None
+        if fg and fg != before:
+            exe = windows_mod.window_exe(fg) if hasattr(windows_mod, "window_exe") else ""
+            if exe in ("explorer.exe", "searchhost.exe", "shellexperiencehost.exe"):
+                continue
+            time.sleep(0.6)  # let the program finish laying out its window
+            if windows_mod.move_to_display(fg, mon):
+                return {"launched": True, "message": f"Opened {label} on the PC"}
+            break
+    return {"launched": True, "message": f"Started {label} on the PC (move its window onto this screen if it opened elsewhere)"}
+
+
 def is_claude_url(url: str) -> bool:
     from urllib.parse import urlparse
     host = (urlparse(url).hostname or "").lower()

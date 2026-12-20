@@ -1034,3 +1034,21 @@ at each eye's real position (E9) so it had stereo depth, but the camera tracking
 slide and stretch against the sky and far scenery, which are drawn by direction only. He chose (card) "ground
 stays still": the whole place, ground and live layers included, is now looked up by direction from the start
 point. Particles keep their 3D depth.
+
+## 139. "Jarvis, open <anything>" (20 Dec)
+Dylan: "I should be able to say 'Open up Google Slides' and it just opens Google Slides by searching it up in
+Google", for every app, not only the hand-menu ones. His answers (via the coordinator): websites open in the PC's
+own signed-in browser on a headset screen; PC Start-menu programs launch on the PC; a program wins over its
+website; the top result opens straight away (no results page); DeX mode opens the phone's installed app by name,
+else the website.
+- Hearing: the command list (grammar) can't know every name, so it hears the nearest words it has ("open up
+  google lights", "launch flat" with the real model). For sentences that start with an open word (open, open up,
+  launch, pull up, bring up, go to) the same sound is decoded again with the free-form recogniser, and its name wins
+  unless the command list heard a whole known command that sounds the same ("open youtube" vs "you tube").
+  JarvisCatalog.pickOpenHearing. The grammar also has "open [unk] ..." phrases; "Jarvis, open" alone asks "Open what?".
+- Order: hand-menu app -> PC program (GET /launch?name=&monitor=, Get-StartApps, strict name match: every word said
+  must start a word of the program's name; started with explorer.exe shell:AppsFolder\<id>; window moved to that
+  display; needs "Allow mouse and keyboard control") -> a known web app (OpenTargets.SITES, ~50: Google
+  Slides/Docs/Sheets/Drive, Canva, Discord...) -> the web's top result.
+- Top result: Google's own "I'm Feeling Lucky" link (search?btnI) now stops on a "Redirect notice" page unless it
+  is clicked on google.com, so it goes through DuckDuckGo's "!ducky", which redirects to the first result at once.

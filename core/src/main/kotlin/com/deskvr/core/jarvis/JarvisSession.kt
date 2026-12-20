@@ -58,10 +58,17 @@ class JarvisSession(var catalog: JarvisCatalog = JarvisCatalog()) {
 
     /**
      * A sentence from the speech model. [freeText] is true when it came from the free-form recogniser.
-     * [confidence] is the model's average word confidence, 0..1 (1 when unknown).
+     * [confidence] is the model's average word confidence, 0..1 (1 when unknown). [alt] is the same
+     * sound heard again by the free-form recogniser, for "open ..." sentences (see JarvisCatalog.pickOpenHearing).
      */
-    fun heard(text: String, nowMs: Long, freeText: Boolean = false, confidence: Float = 1f): Outcome {
-        val clean = text.trim()
+    fun heard(text: String, nowMs: Long, freeText: Boolean = false, confidence: Float = 1f, alt: String? = null): Outcome {
+        var clean = text.trim()
+        var confidence = confidence
+        // "Jarvis, open <a name the command list doesn't know>": the free-form re-hearing [alt] gives the name.
+        if (!freeText && pending == null) {
+            val picked = catalog.pickOpenHearing(clean, alt)
+            if (picked != clean) { clean = picked; confidence = maxOf(confidence, MIN_CONFIDENCE) }
+        }
         if (clean.isEmpty() || JarvisCatalog.normalize(clean).let { it.isEmpty() || it == "unk" }) return Outcome()
         // Waiting for the text of "search for ...": this sentence is it.
         val slot = pending

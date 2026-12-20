@@ -10,6 +10,8 @@ import com.deskvr.core.jarvis.JarvisSession
 import com.deskvr.core.jarvis.JarvisTarget
 import com.deskvr.core.jarvis.ScrollAmount
 import com.deskvr.core.jarvis.TextSlot
+import com.deskvr.core.jarvis.OpenTargets
+import com.deskvr.core.jarvis.AppNameMatch
 import com.deskvr.core.jarvis.VolumeChange
 import com.deskvr.core.screens.SnapLayout
 import org.junit.Assert.assertEquals
@@ -97,7 +99,7 @@ class JarvisTest {
         assertEquals(JarvisCommand.Search("spider man trailer"), cmd("search for spider man trailer"))
         assertEquals(JarvisCommand.Search("lofi beats", onYouTube = true), cmd("search youtube for lofi beats"))
         assertEquals(JarvisCommand.GoTo("github.com"), cmd("go to github.com"))
-        assertEquals(JarvisCommand.GoTo("github"), cmd("open github"))
+        assertEquals(JarvisCommand.OpenAnything("github"), cmd("open github"))
         assertEquals(JarvisCommand.Type("Hello there, friend!"), cmd("type Hello there, friend!"))
     }
 
@@ -269,5 +271,99 @@ class JarvisPcmTest {
         assertEquals("jarvis open", com.deskvr.core.jarvis.Pcm.text(json))
         assertEquals("", com.deskvr.core.jarvis.Pcm.text("{\"partial\":\"x\"}"))
         assertEquals(1f, com.deskvr.core.jarvis.Pcm.averageConfidence("{\"text\":\"hi\"}"), 0f)
+    }
+
+}
+
+/** "Jarvis, open <anything>" (20 Dec). */
+class JarvisOpenAnythingTest {
+    private val cat = JarvisCatalog()
+    private fun cmd(text: String): JarvisCommand? = (cat.parse(text) as? Parse.Command)?.command
+
+    @Test fun openAnythingByName() {
+        // Dylan's own sentence.
+        assertEquals(JarvisCommand.OpenAnything("google slides"), cmd("Open up Google Slides"))
+        assertEquals(JarvisCommand.OpenAnything("steam"), cmd("launch steam"))
+        assertEquals(JarvisCommand.OpenAnything("minecraft"), cmd("pull up the minecraft app"))
+        assertEquals(JarvisCommand.OpenAnything("google docs"), cmd("go to google docs"))
+        // Hand-menu apps, addresses and fixed commands keep their meaning.
+        assertEquals(JarvisCommand.OpenApp(JarvisApp.YOUTUBE), cmd("open up youtube"))
+        assertEquals(JarvisCommand.OpenApp(JarvisApp.YOUTUBE), cmd("open the youtube"))
+        assertEquals(JarvisCommand.OpenApp(JarvisApp.BROWSER), cmd("open google"))
+        assertEquals(JarvisCommand.GoTo("github dot com"), cmd("open github dot com"))
+        assertEquals(JarvisCommand.OpenPcScreen, cmd("open the pc screen"))
+        assertEquals(JarvisCommand.OpenAllMonitors, cmd("open all monitors"))
+        assertEquals(JarvisCommand.OpenJarvis, cmd("open jarvis"))
+        assertEquals(JarvisCommand.Scroll(Direction.UP, ScrollAmount.END), cmd("go to the top"))
+        // "Jarvis, open" alone asks.
+        assertEquals(Parse.NeedsText(TextSlot.OPEN), cat.parse("open up"))
+        assertEquals(JarvisCommand.OpenAnything("google slides"), TextSlot.OPEN.complete("Google Slides"))
+    }
+
+    @Test fun openTargetsWebAppsAndTopResult() {
+        assertEquals("https://docs.google.com/presentation/", OpenTargets.webUrl("google slides"))
+        assertEquals("https://docs.google.com/presentation/", OpenTargets.webUrl("the google slides app"))
+        assertEquals("Google Slides", OpenTargets.label("google slides"))
+        assertEquals("Blender", OpenTargets.label("blender"))
+        // Unknown names jump straight to the top result: no results page.
+        assertEquals("https://duckduckgo.com/?q=%21ducky+cool+math+games", OpenTargets.webUrl("cool math games"))
+        assertTrue(OpenTargets.isAddress("github dot com"))
+        assertTrue(OpenTargets.isAddress("example.org/music"))
+        assertTrue(!OpenTargets.isAddress("google slides"))
+        // Every known site's names are unique to it and have a real https page.
+        val seen = HashMap<String, String>()
+        for (site in OpenTargets.SITES) {
+            assertTrue(site.url, site.url.startsWith("https://"))
+            for (n in site.names) assertNull("$n twice", seen.put(JarvisCatalog.normalize(n), site.label))
+        }
+    }
+
+    @Test fun programAndPhoneAppNamesMatchStrictly() {
+        val apps = listOf("Word", "WordPad", "Uninstall Steam", "Steam", "Google Chrome", "Minecraft Launcher", "Sticky Notes",
+            "Visual Studio Code", "OBS Studio", "Spotify", "Google Slides")
+        fun pick(q: String) = AppNameMatch.best(q, apps).let { if (it < 0) null else apps[it] }
+        assertEquals("Word", pick("word"))
+        assertEquals("Steam", pick("steam"))
+        assertEquals("Google Chrome", pick("chrome"))
+        assertEquals("Minecraft Launcher", pick("minecraft"))
+        assertEquals("Visual Studio Code", pick("visual studio code"))
+        assertEquals("OBS Studio", pick("obs"))
+        assertEquals("Google Slides", pick("the google slides app"))
+        assertEquals("WordPad", pick("wordpad"))
+        assertNull(pick("slides show"))
+        assertNull(pick("excel"))
+        assertNull(pick("studio code editor"))
+        assertNull(AppNameMatch.best("slides", listOf("Word", "Excel")).takeIf { it >= 0 })
+    }
+
+    @Test fun openSentencesAreReHeardForTheName() {
+        // The command list can't know "slides": it hears "open google" or "open [unk] [unk]".
+        assertEquals("jarvis open up google slides", cat.pickOpenHearing("jarvis open up google", "jarvis open up google slides"))
+        assertEquals("jarvis open google slides", cat.pickOpenHearing("jarvis open [unk] [unk]", "service open google slides"))
+        assertEquals("jarvis launch blender", cat.pickOpenHearing("jarvis launch [unk]", "jarvis launch blender"))
+        // What the real speech model heard for a spoken "open up google slides" / "launch blender" (20 Dec test).
+        assertEquals("jarvis open up google slides", cat.pickOpenHearing("jarvis open up google lights", "the army's open up google slides"))
+        assertEquals("jarvis launch blender", cat.pickOpenHearing("jarvis launch flat", "the army's launch blender"))
+        assertEquals("jarvis open steam", cat.pickOpenHearing("jarvis open scene", "the army's open steam"))
+        // A name the list knows wins over a free-form slip.
+        assertEquals("jarvis open youtube", cat.pickOpenHearing("jarvis open youtube", "the army open you tube"))
+        // The free-form model lost the open word: keep what the command list heard.
+        assertEquals("jarvis open claude", cat.pickOpenHearing("jarvis open claude", "the army's opened a flawed"))
+        // No re-hearing: the unknown words are dropped, so Jarvis asks "Open what?".
+        assertEquals("jarvis open", cat.pickOpenHearing("jarvis open [unk] [unk]", null))
+        // Not an open sentence: untouched.
+        assertEquals("jarvis make it bigger", cat.pickOpenHearing("jarvis make it bigger", "jarvis make it bigger please"))
+        // Grammar has the open phrases with unknown words after them.
+        val g = cat.grammar()
+        assertTrue("jarvis open up [unk] [unk]" in g)
+        assertTrue("[unk]" !in cat.words())
+
+        val s = JarvisSession(cat)
+        val o = s.heard("jarvis open up google", 1000L, confidence = 0.9f, alt = "jarvis open up google slides")
+        assertEquals(JarvisCommand.OpenAnything("google slides"), o.command)
+        assertEquals("jarvis open up google slides", o.heard)
+        val ask = s.heard("jarvis open [unk]", 20_000L, confidence = 0.6f)
+        assertEquals("Open what?", ask.say)
+        assertEquals(JarvisCommand.OpenAnything("google slides"), s.heard("google slides", 21_000L, freeText = true).command)
     }
 }

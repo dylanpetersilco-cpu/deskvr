@@ -60,6 +60,11 @@ sealed interface JarvisCommand {
     data object OpenJarvis : JarvisCommand
     data class Search(val query: String, val onYouTube: Boolean = false) : JarvisCommand
     data class GoTo(val address: String) : JarvisCommand
+    /**
+     * "Open <name>" for a name that isn't on the hand menu ("open up google slides"): a PC program or
+     * phone app by that name, else a website Jarvis knows, else the web's top result (see [OpenTargets]).
+     */
+    data class OpenAnything(val name: String) : JarvisCommand
 
     // One screen (the one you look at, or one named)
     data class Bigger(val target: JarvisTarget = JarvisTarget.Focused) : JarvisCommand
@@ -152,6 +157,7 @@ enum class TextSlot(val question: String) {
     SEARCH("Search for what?"),
     SEARCH_YOUTUBE("What should I look for on YouTube?"),
     GO_TO("Which website?"),
+    OPEN("Open what?"),
     TYPE("Go ahead, I'm typing."),
     SAVE_SCENE_AS("What should I call this scene?");
 
@@ -161,9 +167,21 @@ enum class TextSlot(val question: String) {
         return when (this) {
             SEARCH -> JarvisCommand.Search(t)
             SEARCH_YOUTUBE -> JarvisCommand.Search(t, onYouTube = true)
-            GO_TO -> JarvisCommand.GoTo(t)
+            GO_TO -> if (OpenTargets.isAddress(t)) JarvisCommand.GoTo(t) else OPEN.complete(t)
+            OPEN -> openCommand(t)
             TYPE -> JarvisCommand.Type(t)
             SAVE_SCENE_AS -> JarvisCommand.SaveScene(t)
+        }
+    }
+
+    companion object {
+        /** "open <name>": a hand-menu app, a web address, or anything else by name. Null when no name is left. */
+        fun openCommand(name: String): JarvisCommand? {
+            val clean = OpenTargets.cleanName(name)
+            if (clean.isEmpty()) return null
+            OpenTargets.app(clean)?.let { return JarvisCommand.OpenApp(it) }
+            if (OpenTargets.isAddress(name)) return JarvisCommand.GoTo(name.trim())
+            return JarvisCommand.OpenAnything(clean)
         }
     }
 }

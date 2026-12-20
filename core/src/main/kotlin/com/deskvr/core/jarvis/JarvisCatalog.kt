@@ -44,12 +44,18 @@ class JarvisCatalog(sceneNames: List<String> = listOf("Work", "Film", "Gaming"))
         val out = LinkedHashSet<String>(phrases.size * 2 + 8)
         out += WAKE_WORDS
         for (p in phrases.keys) { out += p; out += "jarvis $p" }
+        // "Open <a name the list doesn't have>": the open words followed by unknown words, so the sentence
+        // still comes out as "jarvis open [unk] [unk]" and the voice re-hears its end in free-form mode.
+        for (v in OPEN_VERBS) for (n in 1..4) {
+            val unk = List(n) { "[unk]" }.joinToString(" ")
+            out += "$v $unk"; out += "jarvis $v $unk"
+        }
         out += "[unk]"
         return out.toList()
     }
 
     /** Every word the grammar uses (for checking against the speech model's vocabulary). */
-    fun words(): Set<String> = grammar().filter { it != "[unk]" }.flatMap { it.split(' ') }.toSet()
+    fun words(): Set<String> = grammar().flatMap { it.split(' ') }.filter { it != "[unk]" }.toSet()
 
     /** Result of reading one sentence. */
     sealed interface Parse {
@@ -71,6 +77,8 @@ class JarvisCatalog(sceneNames: List<String> = listOf("Work", "Film", "Gaming"))
         // A slot phrase with its text after it. Longest slot phrase first ("search youtube for" before "search").
         for ((p, e) in slotPrefixes) {
             if (n.startsWith("$p ")) {
+                // "open the pc screen" is still the PC screen, not a search for "pc screen".
+                if (e.slot == TextSlot.OPEN || e.slot == TextSlot.GO_TO) (loose[looseKey(n)] as? Entry.Command)?.let { return it.toParse() }
                 val rest = text.trim().let { original -> restAfterWords(original, p.split(' ').size) }
                 return (e.slot.complete(rest)?.let { Parse.Command(it) } ?: Parse.NeedsText(e.slot))
             }
@@ -81,10 +89,30 @@ class JarvisCatalog(sceneNames: List<String> = listOf("Work", "Film", "Gaming"))
         for (verb in listOf("open", "go to", "pull up", "launch", "bring up", "show me")) {
             if (n.startsWith("$verb ")) {
                 val rest = restAfterWords(text.trim(), verb.split(' ').size)
-                if (rest.isNotBlank()) return Parse.Command(JarvisCommand.GoTo(rest))
+                TextSlot.openCommand(rest)?.let { return Parse.Command(it) }
             }
         }
         return bestLoose(lk)?.toParse() ?: Parse.Unknown
+    }
+
+    /**
+     * The sentence to act on when the command list heard an "open ..." sentence and the free-form
+     * recogniser re-heard the same sound as [alt]. The command list can only hear names it knows, so for
+     * any other name it hears the nearest words it has ("open up google slides" came out of the real
+     * model as "open up google lights", "launch blender" as "launch flat"). Its answer is kept only when
+     * it is a whole command it knows ("open youtube") and the free-form name sounds the same ("you tube");
+     * otherwise the free-form name wins. Returns [text] unchanged when it isn't an "open" sentence.
+     */
+    fun pickOpenHearing(text: String, alt: String?): String {
+        val wake = stripWake(text)
+        val body = wake ?: text
+        val verb = openVerbOf(body) ?: return text
+        val gName = normalize(restAfterWords(body.replace("[unk]", " ").trim(), verb.split(' ').size)).split(' ').filter { it.isNotEmpty() }
+        val altName = alt?.let { freeOpenName(it) }.orEmpty()
+        val known = !body.contains("[unk]") && gName.isNotEmpty() && normalize(body) in phrases
+        val sameSound = similarity(gName.joinToString(""), altName.joinToString("")) >= 0.75f
+        val name = if (altName.isEmpty() || (known && sameSound)) gName else altName
+        return (if (wake != null) "jarvis " else "") + verb + if (name.isEmpty()) "" else " " + name.joinToString(" ")
     }
 
     private fun Entry.toParse(): Parse = when (this) {
@@ -115,7 +143,7 @@ class JarvisCatalog(sceneNames: List<String> = listOf("Work", "Film", "Gaming"))
 
     /** Help text for the Jarvis screen: a few examples per group. */
     fun examples(): List<Pair<String, List<String>>> = listOf(
-        "Open" to listOf("Pull up Instagram", "Open YouTube", "Show my PC", "Search for spider man trailer"),
+        "Open" to listOf("Pull up Instagram", "Open up Google Slides", "Open Steam", "Show my PC", "Search for spider man trailer"),
         "Screens" to listOf("Make it bigger", "Make it sixty inches", "Move it left", "Bring YouTube here", "Close Netflix", "Maximize it"),
         "Pages" to listOf("Run the scroll command", "Scroll down a little", "Scroll to the top", "Keep scrolling", "Click", "Pause the video", "Go back"),
         "Scenes" to listOf("Switch to the ${sceneNames.getOrElse(1) { "Film" }} scene", "Next scene", "Save this as Study", "Save this scene"),
@@ -125,6 +153,35 @@ class JarvisCatalog(sceneNames: List<String> = listOf("Work", "Film", "Gaming"))
 
     companion object {
         val WAKE_WORDS = listOf("jarvis", "hey jarvis", "okay jarvis", "ok jarvis")
+
+        /** Words that start "open <anything>" (Dylan says "open up ..."). "go to" is its own slot (a website). */
+        val OPEN_VERBS = listOf("open", "open up", "launch", "pull up", "bring up", "go to")
+
+        /** The open words [body] starts with (longest first), or null. */
+        fun openVerbOf(body: String): String? {
+            val n = normalize(body.replace("[unk]", " "))
+            return OPEN_VERBS.sortedByDescending { it.length }.firstOrNull { n == it || n.startsWith("$it ") }
+        }
+
+        /** 1 for the same letters, 0 for nothing alike (edit distance over the longer length). */
+        internal fun similarity(a: String, b: String): Float {
+            if (a.isEmpty() || b.isEmpty()) return if (a == b) 1f else 0f
+            return 1f - editDistance(a.toList(), b.toList()).toFloat() / maxOf(a.length, b.length)
+        }
+
+        /** The name after the first open words in free-form speech ("jarvis open up google slides" -> google slides). */
+        internal fun freeOpenName(alt: String): List<String> {
+            val w = normalize(alt).split(' ').filter { it.isNotEmpty() }
+            for (i in w.indices) {
+                for (v in OPEN_VERBS.sortedByDescending { it.length }) {
+                    val vw = v.split(' ')
+                    if (i + vw.size <= w.size && w.subList(i, i + vw.size) == vw) {
+                        return w.drop(i + vw.size).let { if (vw == listOf("open") && it.firstOrNull() == "up") it.drop(1) else it }
+                    }
+                }
+            }
+            return emptyList()
+        }
 
         /** Lower case, digits as words, punctuation and apostrophes gone, single spaces. */
         fun normalize(text: String): String {
@@ -239,7 +296,7 @@ class JarvisCatalog(sceneNames: List<String> = listOf("Work", "Film", "Gaming"))
 
         fun define(scenes: List<String>) {
             // ------------------------------------------------------------------ open apps and sites
-            val openVerbs = listOf("open", "pull up", "launch", "start", "show me", "bring up", "go to", "put on", "get me", "load", "switch to", "show")
+            val openVerbs = listOf("open", "open up", "pull up", "launch", "start", "show me", "bring up", "go to", "put on", "get me", "load", "switch to", "show")
             for (a in JarvisApp.entries) for (s in a.spoken) {
                 for (v in openVerbs) put("$v $s", JarvisCommand.OpenApp(a))
                 put(s, JarvisCommand.OpenApp(a))
@@ -253,6 +310,8 @@ class JarvisCatalog(sceneNames: List<String> = listOf("Work", "Film", "Gaming"))
                 slot(p, TextSlot.SEARCH_YOUTUBE)
             for (p in listOf("search for", "search", "look up", "google", "search the web for", "search google for")) slot(p, TextSlot.SEARCH)
             for (p in listOf("go to", "open website", "go to website", "open a website", "open the website")) slot(p, TextSlot.GO_TO)
+            // Anything else by name: "open up google slides", "launch steam" (OpenTargets decides where).
+            for (p in OPEN_VERBS) slot(p, TextSlot.OPEN)
             for (p in listOf("type", "type this", "start typing", "write")) slot(p, TextSlot.TYPE)
             for (p in listOf("save this scene as", "save scene as", "save this as", "save it as", "call this scene", "name this scene",
                 "save a new scene", "make a new scene", "new scene")) slot(p, TextSlot.SAVE_SCENE_AS)
