@@ -66,7 +66,10 @@ class ScreensTest {
 
     @Test fun curvedScreenHitAndSurfaceAgree() {
         val pose = ScreenPose(0.3f, 0f, 1.5f)
-        val r = WorldRect.forScreen(pose, ScreenSize(45f, 20f), curved = true)
+        // forScreen never curves (DECISIONS 140); the curved geometry itself still has to agree.
+        assertEquals(0f, WorldRect.forScreen(pose, ScreenSize(45f, 20f), curved = true).curveRadius, 0f)
+        val f = WorldRect.forScreen(pose, ScreenSize(45f, 20f), curved = false)
+        val r = WorldRect(f.center, f.right, f.up, f.halfWidth, f.halfHeight, curveRadius = pose.distance)
         for (lx in listOf(-0.4f, 0f, 0.25f)) {
             val p = r.pointAt(lx, 0.1f)
             // Surface stays at the curve radius from the head (axis at origin).

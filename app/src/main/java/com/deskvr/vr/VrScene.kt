@@ -2532,7 +2532,7 @@ class VrScene(
                 if (e.state.minimized) { e.state = e.state.copy(minimized = false); layoutDirty = true }
                 "${nameOf(e).replaceFirstChar { it.uppercaseChar() }} is ${whereIs(e)}."
             }
-            is JarvisCommand.Curve -> onScreen(cmd.target, nowMs) { e -> onScreenButton(e, "curve", nowMs); if (e.state.curved) "Curved." else "Flat." }
+            is JarvisCommand.Curve -> "Screens always stay flat now, so they never bend."
             is JarvisCommand.Pin -> onScreen(cmd.target, nowMs) { e ->
                 if (e.state.pinned == cmd.on) (if (cmd.on) "It's already pinned." else "It isn't pinned.")
                 else { val (msg, icon) = roomPins.toggle(arCamera, positionFusion, e, screens); showMessage(msg, nowMs, icon = icon); layoutDirty = true; msg }

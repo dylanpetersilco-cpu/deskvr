@@ -141,11 +141,12 @@ data class WorldRect(
          */
         fun forScreen(pose: ScreenPose, size: ScreenSize, curved: Boolean, tilt: Float = 0f, turn: Float = 0f): WorldRect {
             val (right, up) = orientedBasis(pose, tilt, turn)
-            val flat = tilt != 0f || turn != 0f
             return WorldRect(
                 center = pose.center, right = right, up = up,
                 halfWidth = size.widthM / 2f, halfHeight = size.heightM / 2f,
-                curveRadius = if (curved && !flat) pose.distance else 0f,
+                // Screens are always flat (DECISIONS 140): a curve bends around one fixed point, so it
+                // warps whenever the head is anywhere else. [curved] is kept only so old layouts load.
+                curveRadius = 0f,
             )
         }
 

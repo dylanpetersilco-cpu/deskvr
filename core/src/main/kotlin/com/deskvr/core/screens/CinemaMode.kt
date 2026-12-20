@@ -99,7 +99,7 @@ class CinemaMode {
         val pitch = PITCH_RAD
         val dir = Vec3(-sin(yaw) * cos(pitch), sin(pitch), -cos(yaw) * cos(pitch))
         val right = Vec3(cos(yaw), 0f, -sin(yaw))
-        return WorldRect(origin + dir * DISTANCE_M, right, Vec3.UP, w / 2f, h / 2f, curveRadius = DISTANCE_M)
+        return WorldRect(origin + dir * DISTANCE_M, right, Vec3.UP, w / 2f, h / 2f, curveRadius = 0f)
     }
 
     /**

@@ -38,9 +38,9 @@ class CinemaTabletopCameraTest {
         assertEquals(1f, c.progress, 1e-6f)
         val big = c.rectFor(1, normal, 16f / 9f)!!
         assertEquals(CinemaMode.WIDTH_M / 2f, big.halfWidth, 1e-3f)
-        // Straight ahead (where you looked), ~6 m away, curved around you.
+        // Straight ahead (where you looked), ~6 m away, flat so it never warps as you move.
         assertTrue(big.center.z < -5.5f && abs(big.center.x) < 1e-3f)
-        assertEquals(CinemaMode.DISTANCE_M, big.curveRadius, 1e-6f)
+        assertEquals(0f, big.curveRadius, 1e-6f)
         // Other screens gone, room dark.
         assertEquals(0f, c.alphaOf(2), 1e-4f)
         assertEquals(1f, c.alphaOf(1), 1e-6f)

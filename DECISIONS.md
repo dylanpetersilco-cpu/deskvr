@@ -1076,3 +1076,12 @@ setting; DynamicResolution still steps in only when the phone is already slow or
 - Measuring on the phone: the perf report already records battery temperature (C), thermal status, fps, GPU
   busy, render scale, hand inference ms; it now also records "hand model rate allowed now". Compare a 10-minute
   session against the 18 Dec numbers above.
+
+## 140. Screens are always flat (20 Dec)
+Dylan's recording (19 Dec, 22:57) showed the "warping" was the big YouTube screen, not the place: its text
+sloped ~20 degrees while the dock stayed level, and straight lines cannot curve on a flat panel. A curved screen
+is a cylinder around one fixed point (the seat, or 6 m out for cinema); with position tracking his head is
+rarely on that point, so the bend looks warped and changes as he moves. His choice on a card: flat always.
+WorldRect.forScreen and CinemaMode now give curveRadius 0; the Curve button is gone from every screen's bar;
+"Jarvis, curve it" answers that screens stay flat. The `curved` field stays in layouts so old saves load.
+DECISIONS 138 (ground by direction) stays: harmless, but it was not the cause of what he saw.
