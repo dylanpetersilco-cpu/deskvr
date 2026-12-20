@@ -3141,6 +3141,7 @@ class VrScene(
             handLatencySumMs = 0f; handLatencyCount = 0
         }
         if (settings.handTrackingEnabled) perf.add("hand results per second", handTracker.resultFps)
+        if (settings.handTrackingEnabled) perf.add("hand model rate allowed now (per second)", handTracker.currentFps(nowMs).toFloat())
         lastHandFrame?.let { perf.add("hand model inference (ms)", it.inferenceMs.toFloat()) }
         perf.add("head sensor rate (Hz)", head.sampleRateHz)
         if (head.lastSampleNs > 0) perf.add("head sample age at sampling (ms)",
@@ -3390,6 +3391,8 @@ class VrScene(
             target.bind()
             renderEye(nowMs)
             if (recorder != null) drawRecordingDot(nowMs)
+            // Only the eye's colour is used from here on (heat, DECISIONS H1).
+            target.invalidateDepth()
         }
         recordFrameIfDue(nowMs)
         mirrorFrameIfDue(nowMs)
@@ -3399,7 +3402,9 @@ class VrScene(
         GLES30.glDisable(GLES30.GL_DEPTH_TEST)
         GLES30.glDisable(GLES30.GL_BLEND)
         GLES30.glClearColor(0f, 0f, 0f, 1f)
-        GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
+        // Depth and stencil cleared too, though this pass never uses them: an uncleared buffer is read back from
+        // memory into the GPU before drawing, and invalidated after it, it is never written out (DECISIONS H1).
+        GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT or GLES30.GL_STENCIL_BUFFER_BIT)
         val (lu, ru) = EyeGeometry.lensCentersU(ipd, host.displayWidthMeters)
         val hOverW = viewH.toFloat() / (viewW / 2f)
         GLES30.glViewport(0, 0, viewW / 2, viewH)
@@ -3410,6 +3415,7 @@ class VrScene(
         draw.distortionPass(le.texture, lu, s.k1, s.k2, hOverW, fill)
         GLES30.glViewport(viewW / 2, 0, viewW / 2, viewH)
         draw.distortionPass(re.texture, ru, s.k1, s.k2, hOverW, fill)
+        GLES30.glInvalidateFramebuffer(GLES30.GL_FRAMEBUFFER, 2, WINDOW_DEPTH_STENCIL, 0)
     }
 
     /** Every screen, into the bound target with [draw]'s current view-projection. */
@@ -4056,6 +4062,8 @@ class VrScene(
         /** The phone screen's size when it opens: phone-shaped, big enough to read at arm's length. */
         private const val PHONE_DIAGONAL_IN = 20f
         private const val TAG = "DeskVR-Scene"
+        /** The window's own depth and stencil (default framebuffer names), dropped after the lens pass. */
+        private val WINDOW_DEPTH_STENCIL = intArrayOf(GLES30.GL_DEPTH, GLES30.GL_STENCIL)
         private val FOCUS_COLOR = Draw.rgba(0x409CFFFFL)
         private val GAZE_COLOR = Draw.rgba(0xF2F6FFD9L)
         private val RECORD_COLOR = Draw.rgba(0xFF3B30FFL)

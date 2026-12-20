@@ -9,6 +9,7 @@ import androidx.camera.core.ImageProxy
 import com.deskvr.core.filter.HandSmoother
 import com.deskvr.core.hand.Hand
 import com.deskvr.core.hand.HandLandmarks
+import com.deskvr.core.hand.HandScanRate
 import com.deskvr.core.hand.HandTrackAssigner
 import com.deskvr.core.hand.Handedness
 import com.deskvr.core.hand.ImageMapping
@@ -32,12 +33,14 @@ class HandFrame(
 )
 
 /**
- * MediaPipe HandLandmarker in LIVE_STREAM mode (2 hands, GPU delegate with CPU fallback).
+ * MediaPipe HandLandmarker in LIVE_STREAM mode (2 hands, CPU delegate with GPU fallback, or the other way round).
  * Runs on the CameraX analysis thread + MediaPipe's own thread, throttled to [targetFps];
  * never touches the GL thread. The newest result is published through [latest].
  */
 class HandTracker(private val context: Context) : ImageAnalysis.Analyzer {
     @Volatile var targetFps = 30
+    /** Run the phone's hand model on the graphics chip instead of the main processor (read when it loads). */
+    @Volatile var preferGpu = false
     @Volatile var filterMinCutoff = HandSmoother.DEFAULT_MIN_CUTOFF.toFloat()
     @Volatile var filterBeta = HandSmoother.DEFAULT_BETA.toFloat()
     @Volatile var filterDCutoff = HandSmoother.DEFAULT_D_CUTOFF.toFloat()
@@ -102,7 +105,11 @@ class HandTracker(private val context: Context) : ImageAnalysis.Analyzer {
     private fun ensureLocal(): HandLandmarker? {
         if (landmarker == null && !localTried) {
             localTried = true
-            landmarker = create(Delegate.GPU) ?: create(Delegate.CPU)
+            // The main processor first (H3): the graphics chip is already busy drawing both eyes (93% on 18 Dec),
+            // and the model's runs there held up the drawing (72 -> 18 fps as hands appeared, 19-34 ms runs
+            // growing to 40-70 ms). The graphics chip stays available as a setting and as the fallback.
+            landmarker = if (preferGpu) create(Delegate.GPU) ?: create(Delegate.CPU)
+                else create(Delegate.CPU) ?: create(Delegate.GPU)
             if (landmarker == null) lastError = "Hand tracking model failed to load (is hand_landmarker.task in assets?)"
         }
         return landmarker
@@ -140,7 +147,14 @@ class HandTracker(private val context: Context) : ImageAnalysis.Analyzer {
 
     /** True when a new camera frame would be used now (lets the ARCore path skip copying frames for nothing). */
     fun wantsFrame(nowMs: Long = SystemClock.uptimeMillis()): Boolean =
-        enabled && !closed && nowMs - lastSubmitMs >= 1000L / targetFps.coerceIn(1, 60)
+        enabled && !closed && nowMs - lastSubmitMs >= HandScanRate.intervalMs(currentFps(nowMs))
+
+    /** The rate the model runs at now: full while hands are about, lower when none were seen for a second (H2). */
+    fun currentFps(nowMs: Long = SystemClock.uptimeMillis()): Int =
+        HandScanRate.fps(targetFps, if (lastHandMs == 0L) Long.MAX_VALUE else nowMs - lastHandMs, lockedHands.isNotEmpty())
+
+    /** When a result last contained a hand (uptime ms; 0 = not yet). */
+    @Volatile private var lastHandMs = 0L
 
     override fun analyze(image: ImageProxy) {
         try {
@@ -278,7 +292,7 @@ class HandTracker(private val context: Context) : ImageAnalysis.Analyzer {
             f.filter(xyz, tSec, uw, uh)
             hands += HandLandmarks(xyz, slot, uw, uh, cat.score)
         }
-        if (hands.isNotEmpty()) framesWithHands++
+        if (hands.isNotEmpty()) { framesWithHands++; lastHandMs = SystemClock.uptimeMillis() }
         // A hand missing from one result keeps its smoothing (restarting from a raw sample made it jump);
         // it is forgotten after a real gap (HandSmoother.keepThroughGapMs).
         for (h in Hand.entries) if (h !in seen) filters.getValue(h).missing(tSec)

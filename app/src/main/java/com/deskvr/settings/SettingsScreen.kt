@@ -221,6 +221,9 @@ fun SettingsScreen(
                 ChoiceRow("Hand tracking runs on", listOf("PC" to HandCompute.PC, "Phone" to HandCompute.PHONE), cur.handCompute) {
                     update(cur.copy(handCompute = it))
                 }
+                SwitchRow("Phone's hand model on the graphics chip (off = main processor, cooler while drawing)", cur.handModelGpu) {
+                    update(cur.copy(handModelGpu = it))
+                }
                 SliderRow("Grab sensitivity (higher = a looser fist grabs)", g.fistCurlBelow, 0.45f..0.80f, "%.2f") {
                     update(cur.copy(gestures = g.copy(fistCurlBelow = it, fistReleaseAbove = it + 0.25f)))
                 }

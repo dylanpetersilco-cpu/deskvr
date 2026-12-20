@@ -121,6 +121,8 @@ data class DeskVrSettings(
     val handTrackingEnabled: Boolean = true,
     /** Run the hand model on the PC when it offers it (falls back to the phone by itself). */
     val handCompute: HandCompute = HandCompute.PC,
+    /** The phone's own hand model on the graphics chip instead of the main processor (H3; off = main processor). */
+    val handModelGpu: Boolean = false,
     /** Ghost hands: how see-through the inside of the hand is (0 = only the outline, 1 = solid white). */
     val ghostHandOpacity: Float = 0.30f,
     val cameraOffsetX: Float = 0.0f,

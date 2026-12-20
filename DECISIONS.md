@@ -1034,3 +1034,28 @@ at each eye's real position (E9) so it had stereo depth, but the camera tracking
 slide and stretch against the sky and far scenery, which are drawn by direction only. He chose (card) "ground
 stays still": the whole place, ground and live layers included, is now looked up by direction from the start
 point. Particles keep their 3D depth.
+
+## H1-H4. Less heat for the same picture (20 Dec)
+Dylan: the S23 heats up; cut it without losing any feature, power or picture quality. His 18 Dec phone log (real
+phone): thermal status 2 (moderate) within ~6 min, GPU 93% busy, frame rate 72 dropping to 18 as hands appeared,
+hand model runs 19-34 ms growing to 40-70 ms, render scale pushed from 1.4 to 1.2 by DynamicResolution. The GPU is
+the bottleneck and the hot part, so the cuts go there first. Nothing here lowers a resolution, a frame rate or a
+setting; DynamicResolution still steps in only when the phone is already slow or hot.
+- H1. Depth that is never read is never written to memory. Each eye's depth buffer (1755 x 1620 at 1.5x) was
+  stored out of the tiled GPU every frame and the window's depth/stencil read back in before the lens pass:
+  ~11 MB an eye, ~1.6 GB/s at 72 fps of memory traffic for nothing (calculated, not measured). Now
+  glInvalidateFramebuffer after each eye and after the lens pass, and the lens pass clears depth/stencil
+  instead of loading them. Same pixels on screen.
+- H2. Hand model at half rate (15/s) when no hand has been seen for a second (core HandScanRate), full rate the
+  moment one is found, never lowered while a hand holds something, never below a rate the user set lower.
+  Simulated 10-min session, hands up 45% of the time: model runs -25%, worst extra wait to first see a raised
+  hand 27 ms. Applies to the phone's model and the PC's.
+- H3. The phone's hand model runs on the main processor (CPU, XNNPACK) first, the GPU only as fallback or by
+  Settings switch "Phone's hand model on the graphics chip" (key hand_model_gpu). Reason: the model's GPU runs
+  queued behind (and held up) the eye drawing on a GPU already 93% busy, the likely cause of the 72 -> 18 fps dip.
+  Needs a phone A/B: if CPU inference is slower than ~30 ms or the phone is hotter, flip the default back.
+- H4. ARCore path never sends the same camera picture to the hand model twice (the render loop runs up to 4
+  times per camera frame).
+- Measuring on the phone: the perf report already records battery temperature (C), thermal status, fps, GPU
+  busy, render scale, hand inference ms; it now also records "hand model rate allowed now". Compare a 10-minute
+  session against the 18 Dec numbers above.
