@@ -151,6 +151,8 @@ class QuickSettingsPanel(private val status: SystemStatus) : GlassPanel(760f, 40
     var passthroughOn = true
     var lowPower = false
     var refreshHz = 120
+    /** The straight-line grid is showing (Lens check). */
+    var lensCheck = false
     val values = HashMap<String, Float>()
 
     private data class SliderDef(val id: String, val label: String, val icon: String, val min: Float, val max: Float, val fmt: (Float) -> String)
@@ -158,8 +160,8 @@ class QuickSettingsPanel(private val status: SystemStatus) : GlassPanel(760f, 40
         SliderDef("volume", "Volume", "volume", 0f, 1f) { "${(it * 100).toInt()}%" },
         SliderDef("opacity", "Passthrough", "brightness", 0f, 1f) { "${(it * 100).toInt()}%" },
         SliderDef("ipd", "Eye distance", "ipd", 55f, 75f) { String.format(Locale.US, "%.1f mm", it) },
-        SliderDef("k1", "Lens k1", "lens", -0.2f, 1.2f) { String.format(Locale.US, "%.2f", it) },
-        SliderDef("k2", "Lens k2", "lens", -0.2f, 1.2f) { String.format(Locale.US, "%.2f", it) },
+        // One control for the lens correction (DECISIONS 141): k2 follows k1 at the preset's ratio.
+        SliderDef("lens", "Lens shape", "lens", com.deskvr.core.render.LensCheck.MIN, com.deskvr.core.render.LensCheck.MAX) { String.format(Locale.US, "%.2f", it) },
         SliderDef("renderScale", "Sharpness", "renderScale", 0.6f, 2.0f) { "${(it * 100).toInt()}%" },
     )
 
@@ -216,7 +218,12 @@ class QuickSettingsPanel(private val status: SystemStatus) : GlassPanel(760f, 40
             val track = Controls.slider(ctx, f, r, Controls.state(ctx, this, d.id), d.label, d.fmt(v), frac, labelW = 128f, valueW = 86f)
             sliderRegion(d.id, d.label, track, GlassTokens.Size.sliderHit.coerceAtMost(rowH), d.min, d.max, "%.2f")
         }
-        heightDp = maxOf(leftBottom, top + defs.size * rowH) + pad
+        // Lens check: straight lines fill the view while you slide Lens shape until they look straight.
+        val lr = Rect2(sx, top + defs.size * rowH + S.sm, colW, 52f)
+        val lensLabel = if (lensCheck) "Done checking lens" else "Lens check"
+        button("lenscheck", lr, lensLabel)
+        Controls.button(ctx, f, lr, Controls.state(ctx, this, "lenscheck"), if (lensCheck) ControlStyle.PRIMARY else ControlStyle.DEFAULT, icon = "lens", label = lensLabel)
+        heightDp = maxOf(leftBottom, lr.y + lr.h) + pad
     }
 }
 

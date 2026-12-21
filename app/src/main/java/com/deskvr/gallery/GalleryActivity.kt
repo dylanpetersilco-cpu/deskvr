@@ -141,7 +141,7 @@ class GalleryActivity : ComponentActivity() {
             dockHover.placeAt(0f, deg(-44.0), 0.9f, deg(20.0)); dockHover.visible = true
             dockHover.quickSettingsOpen = true; dockHover.keyboardOpen = true; dockHover.running = setOf("BROWSER", "CLAUDE")
             quick.placeAt(deg(42.0), deg(-8.0), 1.0f); quick.visible = true
-            quick.set("volume", 0.6f); quick.set("opacity", 0.85f); quick.set("ipd", 63f); quick.set("k1", 0.34f); quick.set("k2", 0.55f); quick.set("renderScale", 1f)
+            quick.set("volume", 0.6f); quick.set("opacity", 0.85f); quick.set("ipd", 63f); quick.set("lens", 0.34f); quick.set("renderScale", 1f)
             layouts.placeAt(deg(-40.0), deg(18.0), 1.0f); layouts.visible = true
             keyboard.placeAt(deg(-42.0), deg(-14.0), 1.0f); keyboard.visible = true
             keyboard.suggestions = listOf("hello", "help", "helmet"); keyboard.state.press(com.deskvr.core.input.KeyboardLayout.keys.first { it.type == com.deskvr.core.input.KeyType.SHIFT })

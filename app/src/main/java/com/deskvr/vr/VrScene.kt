@@ -2180,6 +2180,7 @@ class VrScene(
                 "hz120" -> updateSettings(settings.copy(refreshHz = 120), persist = true).also { applyEffectiveSettings() }
                 "settings" -> { saveLayoutNow(); host.openSettings() }
                 "exit" -> confirmExit()
+                "lenscheck" -> setLensCheck(!lensCheck, nowMs)
             }
             keyboardPanel -> when {
                 id == "kbclose" -> showKeyboard(false)
@@ -3072,11 +3073,39 @@ class VrScene(
 
     // ------------------------------------------------------------------ settings
 
+    // ------------------------------------------------------------------ lens check (DECISIONS 141)
+
+    /** The straight-line grid fills the view (screens hidden) while you slide Lens shape. */
+    private var lensCheck = false
+
+    private fun setLensCheck(on: Boolean, nowMs: Long) {
+        lensCheck = on
+        quick.lensCheck = on
+        Log.i(TAG, "Lens check: ${if (on) "on" else "off"} (k1 %.2f, k2 %.2f)".format(settings.k1, settings.k2))
+        if (on) showMessage("Slide Lens shape until the lines look straight, right out to the edges.", nowMs, icon = "lens")
+        else showMessage("Lens shape saved: %.2f".format(settings.k1), nowMs, icon = "check")
+    }
+
+    /** Head-locked grid: dark backing, then the lines, brighter every few and brightest through the middle. */
+    private fun drawLensGrid() {
+        val lc = com.deskvr.core.render.LensCheck
+        val z = -lc.DISTANCE_M
+        GLES30.glDisable(GLES30.GL_DEPTH_TEST)
+        draw.solidRect(WorldRect(Vec3(0f, 0f, z - 0.01f), Vec3.RIGHT, Vec3.UP, lc.EXTENT_M * 2f, lc.EXTENT_M * 2f), LENS_BACK, headLockedVP)
+        for (l in lc.lines()) {
+            val col = when (l.weight) { 2 -> LENS_CENTRE; 1 -> LENS_MAJOR; else -> LENS_MINOR }
+            val half = lc.LINE_HALF_M * (if (l.weight == 2) 1.6f else 1f)
+            val rect = if (l.vertical) WorldRect(Vec3(l.offset, 0f, z), Vec3.RIGHT, Vec3.UP, half, lc.EXTENT_M)
+                else WorldRect(Vec3(0f, l.offset, z), Vec3.RIGHT, Vec3.UP, lc.EXTENT_M, half)
+            draw.solidRect(rect, col, headLockedVP)
+        }
+        GLES30.glEnable(GLES30.GL_DEPTH_TEST)
+    }
+
     private fun syncSliders() {
         quick.set("volume", host.mediaVolume())
         quick.set("ipd", settings.ipdMm)
-        quick.set("k1", settings.k1)
-        quick.set("k2", settings.k2)
+        quick.set("lens", com.deskvr.core.render.LensCheck.shapeOf(settings.k1))
         quick.set("opacity", settings.passthroughOpacity)
         quick.set("renderScale", settings.renderScale)
     }
@@ -3086,8 +3115,7 @@ class VrScene(
         val s = when (id) {
             "volume" -> { host.setMediaVolume(value); settings }
             "ipd" -> settings.copy(ipdMm = value)
-            "k1" -> settings.copy(k1 = value)
-            "k2" -> settings.copy(k2 = value)
+            "lens" -> com.deskvr.core.render.LensCheck.corrections(value).let { c -> settings.copy(k1 = c.k1, k2 = c.k2) }
             "opacity" -> settings.copy(passthroughOpacity = value)
             // Render scale re-creates the eye buffers, so it is only applied on release.
             "renderScale" -> if (persist) settings.copy(renderScale = value) else settings
@@ -3348,6 +3376,8 @@ class VrScene(
         placeObjectPanels(nowMs)
         dock.roomPinsOn = screens.any { it.state.pinned }
         dock.keyboardOpen = keyboardPanel.visible; dock.layoutsOpen = layoutsPanel.visible; dock.environmentsOpen = environmentsPanel.visible; dock.quickSettingsOpen = quick.visible
+        // Closing Quick settings ends the lens check, so screens never stay hidden behind the grid.
+        if (lensCheck && !quick.visible) setLensCheck(false, nowMs)
         quick.passthroughOn = settings.passthroughEnabled; quick.lowPower = settings.lowPowerMode; quick.refreshHz = eff.refreshHz
         keyboardPanel.listening = listening
 
@@ -3534,7 +3564,7 @@ class VrScene(
             draw.solidRect(WorldRect(Vec3(0f, 0f, -10f), Vec3.RIGHT, Vec3.UP, 40f, 40f), CINEMA_VEIL, headLockedVP)
             GLES30.glEnable(GLES30.GL_DEPTH_TEST)
         }
-        drawScreens(nowMs)
+        if (lensCheck && !recordingPass) drawLensGrid() else drawScreens(nowMs)
         // Hands are drawn AFTER the screens, so your hand is always in front of a screen (Dylan, 10 Dec: "my
         // hand should always be in front of the monitors"). The ghost hand is see-through, so the screen's
         // picture still shows through it; nothing cuts a hole in the screen.
@@ -4108,6 +4138,10 @@ class VrScene(
         private val GAZE_COLOR = Draw.rgba(0xF2F6FFD9L)
         private val RECORD_COLOR = Draw.rgba(0xFF3B30FFL)
         private val CINEMA_VEIL = floatArrayOf(0f, 0f, 0.01f, 0f)
+        private val LENS_BACK = floatArrayOf(0.02f, 0.02f, 0.03f, 1f)
+        private val LENS_MINOR = floatArrayOf(0.55f, 0.58f, 0.62f, 1f)
+        private val LENS_MAJOR = floatArrayOf(0.9f, 0.92f, 0.95f, 1f)
+        private val LENS_CENTRE = floatArrayOf(0.35f, 0.85f, 1f, 1f)
         private val MINI_FRAME = Draw.rgba(0x2A3140E6L)
         private val MINI_HOVER = Draw.rgba(0x409CFFFFL)
         private val TABLE_COLOR = Draw.rgba(0x9DB4FF2EL)

@@ -1085,3 +1085,12 @@ rarely on that point, so the bend looks warped and changes as he moves. His choi
 WorldRect.forScreen and CinemaMode now give curveRadius 0; the Curve button is gone from every screen's bar;
 "Jarvis, curve it" answers that screens stay flat. The `curved` field stays in layouts so old saves load.
 DECISIONS 138 (ground by direction) stays: harmless, but it was not the cause of what he saw.
+
+## 141. Lens check: one "Lens shape" control and a straight-line grid (20 Dec)
+The recording skips the lens correction, so it cannot show bending that comes from a correction that doesn't
+match the goggles; only the wearer can see that. Dylan chose a lens check on a card. Quick settings now has one
+"Lens shape" slider (k1; k2 follows at the generic preset's 0.55/0.34 ratio, core LensCheck) in place of the two
+raw k1/k2 sliders, and a "Lens check" button that hides the screens and fills the view with a head-locked grid
+(1.5 m away, lines every 15 cm, brighter every fourth, cyan centre cross) until he presses "Done checking lens"
+or closes Quick settings. The value saves like any slider. Log: "Lens check: on/off (k1, k2)". The grid is not
+drawn into recordings. The Settings screen keeps its separate k1/k2 controls for fine tuning.
