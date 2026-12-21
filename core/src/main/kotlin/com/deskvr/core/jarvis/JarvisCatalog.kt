@@ -143,8 +143,8 @@ class JarvisCatalog(sceneNames: List<String> = listOf("Work", "Film", "Gaming"))
 
     /** Help text for the Jarvis screen: a few examples per group. */
     fun examples(): List<Pair<String, List<String>>> = listOf(
-        "Open" to listOf("Pull up Instagram", "Open up Google Slides", "Open Steam", "Show my PC", "Search for spider man trailer"),
-        "Screens" to listOf("Make it bigger", "Make it sixty inches", "Move it left", "Bring YouTube here", "Close Netflix", "Maximize it"),
+        "Open" to listOf("Pull up Instagram", "Open up Google Slides", "Open Steam", "Show my PC", "Show my phone", "Search for spider man trailer"),
+        "Screens" to listOf("Make it bigger", "Make it sixty inches", "Move it left", "Bring YouTube here", "Close Netflix", "Maximize it", "Pin everything"),
         "Pages" to listOf("Run the scroll command", "Scroll down a little", "Scroll to the top", "Keep scrolling", "Click", "Pause the video", "Go back"),
         "Scenes" to listOf("Switch to the ${sceneNames.getOrElse(1) { "Film" }} scene", "Next scene", "Save this as Study", "Save this scene"),
         "World" to listOf("Take me to space", "Back to my room", "Show my room", "Recenter", "Tidy up", "Cinema mode"),
@@ -287,7 +287,9 @@ class JarvisCatalog(sceneNames: List<String> = listOf("Work", "Film", "Gaming"))
             focused.map { it to JarvisTarget.Focused } +
                 JarvisApp.entries.flatMap { a -> a.spoken.filter { !it.startsWith("the internet") && it != "google" }.map { it to JarvisTarget.App(a) } } +
                 listOf("jarvis" to JarvisTarget.Jarvis, "your screen" to JarvisTarget.Jarvis, "yourself" to JarvisTarget.Jarvis,
-                    "the pc screen" to JarvisTarget.PcScreen, "my pc" to JarvisTarget.PcScreen)
+                    "the pc screen" to JarvisTarget.PcScreen, "my pc" to JarvisTarget.PcScreen,
+                    "my phone" to JarvisTarget.Phone, "the phone" to JarvisTarget.Phone, "my phone screen" to JarvisTarget.Phone,
+                    "the phone screen" to JarvisTarget.Phone)
 
         fun targeted(templates: List<String>, make: (JarvisTarget) -> JarvisCommand, bare: List<String> = emptyList()) {
             for (t in templates) for ((w, target) in targets) put(t.replace("{t}", w), make(target))
@@ -306,6 +308,11 @@ class JarvisCatalog(sceneNames: List<String> = listOf("Work", "Film", "Gaming"))
             all(listOf("open all monitors", "open all my monitors", "show all my monitors", "all monitors", "open every monitor",
                 "show all monitors", "add all monitors"), JarvisCommand.OpenAllMonitors)
             all(listOf("open jarvis", "show jarvis", "show yourself", "open your screen", "show your screen", "where are you"), JarvisCommand.OpenJarvis)
+            // The menu's Phone button by voice. Before "open <anything>", so "open my phone" isn't a search for "my phone".
+            all(listOf("my phone", "my phone screen", "the phone screen", "phone screen").flatMap { n ->
+                listOf("open $n", "open up $n", "show $n", "show me $n", "pull up $n", "bring up $n", "mirror $n", "put $n up")
+            } + listOf("mirror my phone", "mirror the phone", "open phone", "show phone", "open the phone", "show the phone"),
+                JarvisCommand.OpenPhoneScreen)
             for (p in listOf("search youtube for", "search on youtube for", "search youtube", "search on youtube", "find on youtube", "look up on youtube"))
                 slot(p, TextSlot.SEARCH_YOUTUBE)
             for (p in listOf("search for", "search", "look up", "google", "search the web for", "search google for")) slot(p, TextSlot.SEARCH)
@@ -348,6 +355,11 @@ class JarvisCatalog(sceneNames: List<String> = listOf("Work", "Film", "Gaming"))
             targeted(listOf("pin {t}", "pin {t} here", "pin {t} to the room", "pin {t} to the wall", "stick {t} here"),
                 { JarvisCommand.Pin(true, it) }, listOf("pin", "pin here"))
             targeted(listOf("release {t}", "stop pinning {t}", "take {t} off the wall"), { JarvisCommand.Pin(false, it) }, listOf("stop pinning"))
+            // Every screen at once (the dock's Pin button).
+            all(listOf("pin everything", "pin all screens", "pin all my screens", "pin all the screens", "pin them all",
+                "pin everything to the room", "pin everything here", "pin all"), JarvisCommand.PinAll(true))
+            all(listOf("release everything", "release all screens", "release all my screens", "release them all",
+                "stop pinning everything", "release all"), JarvisCommand.PinAll(false))
             all(listOf("cinema mode", "movie mode", "start cinema mode", "watch in cinema mode", "theater mode", "turn on cinema mode"), JarvisCommand.Cinema(true))
             all(listOf("leave cinema mode", "exit cinema mode", "stop cinema mode", "end cinema mode", "turn off cinema mode"), JarvisCommand.Cinema(false))
             all(listOf("next screen", "switch screens", "other screen", "next window"), JarvisCommand.NextScreen)
