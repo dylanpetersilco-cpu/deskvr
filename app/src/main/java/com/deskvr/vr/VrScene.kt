@@ -2390,6 +2390,7 @@ class VrScene(
         JarvisTarget.Jarvis -> screens.firstOrNull { it.state.kind == ScreenKind.JARVIS }
         JarvisTarget.PcScreen -> screens.firstOrNull { it.id == focusedId && it.state.kind == ScreenKind.PC_MONITOR }
             ?: screens.firstOrNull { it.state.kind == ScreenKind.PC_MONITOR }
+        JarvisTarget.Phone -> phoneScreen()
         is JarvisTarget.App -> screens.firstOrNull { t.app.matches(sourceFor(it)) }
             ?: if (t.app.kind != ScreenKind.BROWSER) screens.firstOrNull { it.state.kind == t.app.kind } else null
     }
@@ -2398,6 +2399,7 @@ class VrScene(
         is JarvisTarget.App -> "I don't see ${t.app.label} on its own screen." + if (settings.appsOnPc && !dexMode) " It may be open inside a PC screen." else ""
         JarvisTarget.Jarvis -> "My screen isn't open. Say \"Jarvis, show yourself\"."
         JarvisTarget.PcScreen -> "No PC screen is open."
+        JarvisTarget.Phone -> "Your phone screen isn't open. Say \"Jarvis, show my phone\"."
         JarvisTarget.Focused -> "Look at a screen first, then tell me."
     }
 
@@ -2481,6 +2483,9 @@ class VrScene(
                 else -> { refreshPcInfo { info, err -> if (info != null) addAllMonitors(SystemClock.uptimeMillis()) else jarvis.say("I can't reach the PC: ${err ?: "no answer"}.") }; "Opening all your monitors." }
             }
             JarvisCommand.OpenJarvis -> openJarvisScreen(nowMs)
+            // Same as the hand menu: the Phone button in PC mode, Apps in phone-only (DeX) mode.
+            JarvisCommand.OpenPhoneScreen -> if (dexMode) { openDexApps(nowMs); "Here are your phone's apps." }
+                else { val had = phoneScreen() != null; openPhoneScreen(nowMs); if (had) "Here's your phone." else "Opening your phone screen." }
             is JarvisCommand.Search -> {
                 val q = java.net.URLEncoder.encode(cmd.query, "UTF-8")
                 if (cmd.onYouTube) {
@@ -2609,6 +2614,26 @@ class VrScene(
             is JarvisCommand.Layout -> { applyLayout(cmd.layout.name); cmd.layout.label + "." }
             JarvisCommand.Recenter -> { recenter(nowMs); "Recentered." }
             JarvisCommand.Tidy -> { finishSceneMoves(); keepPinned { tidyNow() }; "All tidy." }
+            is JarvisCommand.PinAll -> {
+                val pinned = screens.count { it.state.pinned }
+                val open = screens.count { !it.state.minimized }
+                when {
+                    cmd.on && open == 0 -> "Open a screen first, then I'll pin it."
+                    cmd.on && pinned >= open -> "Everything's already pinned."
+                    !cmd.on && pinned == 0 -> "Nothing is pinned."
+                    else -> {
+                        // The dock's Pin button toggles all: with some pinned it releases them, so pinning the
+                        // rest goes screen by screen instead.
+                        if (cmd.on && pinned > 0) for (e in screens.filter { !it.state.minimized && !it.state.pinned }) roomPins.toggle(arCamera, positionFusion, e, screens)
+                        else toggleAllRoomPins(nowMs)
+                        dock.roomPinsOn = screens.any { it.state.pinned }
+                        layoutDirty = true
+                        val now = screens.count { it.state.pinned }
+                        if (cmd.on) (if (now >= open) "Pinned everything to the room." else "Pinned $now of $open. The phone couldn't find a spot for the rest.")
+                        else "Released everything. Screens move with layouts again."
+                    }
+                }
+            }
 
             // ---- scenes
             is JarvisCommand.SwitchScene -> {
