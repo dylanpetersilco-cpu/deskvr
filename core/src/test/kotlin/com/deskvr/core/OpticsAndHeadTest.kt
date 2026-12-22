@@ -8,11 +8,30 @@ import com.deskvr.core.math.Quat
 import com.deskvr.core.math.Vec3
 import com.deskvr.core.render.Distortion
 import com.deskvr.core.render.EyeGeometry
+import com.deskvr.core.render.Optics
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class OpticsAndHeadTest {
+    @Test fun viewFillsTheEyeAtItsHorizontalEdge() {
+        // View size 1: the eye viewport's horizontal edge (r = 1) samples exactly the picture's edge.
+        val fill = Optics.fill(0.34f, 0.55f, 1f)
+        assertEquals(1f, Distortion.factor(1f, 0.34f, 0.55f) * fill, 1e-5f)
+        // Smaller view sizes never magnify more, and the old look (no magnification) is the floor.
+        assertTrue(Optics.fill(0.34f, 0.55f, 0.75f) > fill)
+        assertEquals(1f, Optics.fill(0.34f, 0.55f, 0.5f), 1e-6f)
+        // Lenses with no barrel correction need no magnification.
+        assertEquals(1f, Optics.fill(0f, 0f, 1f), 1e-6f)
+    }
+
+    @Test fun settingsClampTheNewViewOptions() {
+        val s = com.deskvr.core.config.DeskVrSettings(viewSize = 3f, cameraTurnDeg = 450).clamped()
+        assertEquals(1f, s.viewSize, 0f)
+        assertEquals(90, s.cameraTurnDeg)
+        assertEquals(270, com.deskvr.core.config.DeskVrSettings(cameraTurnDeg = -90).clamped().cameraTurnDeg)
+    }
+
     @Test fun distortionIsIdentityAtCentreAndGrowsOutward() {
         assertEquals(1f, Distortion.factor(0f, 0.34f, 0.55f), 1e-6f)
         assertEquals(1f + 0.34f + 0.55f, Distortion.factor(1f, 0.34f, 0.55f), 1e-6f)

@@ -2,6 +2,8 @@ package com.deskvr.settings
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,10 +17,12 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,14 +34,22 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.deskvr.core.config.CameraLens
 import com.deskvr.core.config.DeskVrSettings
+import com.deskvr.core.config.HandCompute
 import com.deskvr.core.config.HandLook
 import com.deskvr.core.config.PcConnection
 import com.deskvr.core.config.PcVideoMode
+import com.deskvr.core.config.StartMode
+import com.deskvr.core.dex.Dex
+import com.deskvr.core.dex.DexDesktopSize
+import com.deskvr.core.dex.DexSetup
+import com.deskvr.core.dex.DexSetupState
+import com.deskvr.dex.DexBridge
 import com.deskvr.core.screens.AspectPreset
 import com.deskvr.core.screens.ResizeMode
 import com.deskvr.net.FoundPc
@@ -53,7 +65,8 @@ import kotlinx.coroutines.withContext
 fun SettingsScreen(
     repo: SettingsRepository,
     deviceModel: String,
-    onStartVr: () -> Unit,
+    /** Start the headset view, on the Windows PC (the main mode) or in phone-only DeX mode. */
+    onStartVr: (StartMode) -> Unit,
     onCalibrate: () -> Unit,
     onOpenDebug: () -> Unit,
     onOpenGallery: () -> Unit,
@@ -77,30 +90,90 @@ fun SettingsScreen(
         ) {
             Text("DeskVR", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
             Text("Phone: $deviceModel", style = MaterialTheme.typography.bodySmall)
-            Button(onClick = { scope.launch { repo.save(cur); onStartVr() } }, modifier = Modifier.fillMaxWidth().height(64.dp), shape = CircleShape) {
-                Text("Start VR", style = MaterialTheme.typography.titleLarge)
+            // The choice before starting: the laptop/PC (the computer, streamed in) or Samsung DeX mode
+            // (phone alone: Android apps on a desktop in the headset). The last one used is highlighted.
+            Text("Start with:", style = MaterialTheme.typography.titleMedium)
+            val pcFirst = cur.startMode == StartMode.PC
+            val startPc = { scope.launch { val n = cur.copy(startMode = StartMode.PC); update(n); repo.save(n); onStartVr(StartMode.PC) }; Unit }
+            val startDex = { scope.launch { val n = cur.copy(startMode = StartMode.DEX); update(n); repo.save(n); onStartVr(StartMode.DEX) }; Unit }
+            if (pcFirst) Button(onClick = startPc, modifier = Modifier.fillMaxWidth().height(64.dp), shape = CircleShape) {
+                Text("My laptop / PC", style = MaterialTheme.typography.titleLarge)
+            } else OutlinedButton(onClick = startPc, modifier = Modifier.fillMaxWidth().height(64.dp), shape = CircleShape) {
+                Text("My laptop / PC", style = MaterialTheme.typography.titleLarge)
             }
+            if (!pcFirst) Button(onClick = startDex, modifier = Modifier.fillMaxWidth().height(64.dp), shape = CircleShape) {
+                Text("Samsung DeX mode (phone only)", style = MaterialTheme.typography.titleLarge)
+            } else OutlinedButton(onClick = startDex, modifier = Modifier.fillMaxWidth().height(64.dp), shape = CircleShape) {
+                Text("Samsung DeX mode (phone only)", style = MaterialTheme.typography.titleLarge)
+            }
+            Text("Laptop / PC: your Windows screens in the headset. DeX mode: no PC needed; your phone's Android apps on a desktop in the headset.",
+                style = MaterialTheme.typography.bodySmall)
             OutlinedButton(onClick = onSelfTest, modifier = Modifier.fillMaxWidth(), shape = CircleShape) { Text("Check my setup") }
             Text("Put the phone in the headset after tapping Start. Recenter: hold an open palm toward the camera for 1.5 s, or press volume-down.",
                 style = MaterialTheme.typography.bodySmall)
 
             GlassSection("Lenses and display") {
+                // (No "buttons up / down" choice any more: the phone's gravity sensor picks the upright landscape.)
+                SliderRow("View size (how much of each lens the picture fills)", cur.viewSize * 100f, 50f..100f, "%.0f%%") {
+                    update(cur.copy(viewSize = it / 100f))
+                }
                 SliderRow("IPD (eye distance)", cur.ipdMm, 50f..80f, "%.1f mm") { update(cur.copy(ipdMm = it)) }
                 SliderRow("Field of view per eye", cur.fovDeg, 60f..120f, "%.0f°") { update(cur.copy(fovDeg = it)) }
                 SliderRow("Lens distortion k1", cur.k1, -0.5f..1.5f, "%.3f") { update(cur.copy(k1 = it)) }
                 SliderRow("Lens distortion k2", cur.k2, -0.5f..1.5f, "%.3f") { update(cur.copy(k2 = it)) }
-                SliderRow("Render scale", cur.renderScale, 0.6f..1.0f, "%.2f") { update(cur.copy(renderScale = it)) }
+                SliderRow("Render scale (above 1 = sharper, auto-lowered if the phone slows or heats up)", cur.renderScale, 0.6f..2.0f, "%.2f") { update(cur.copy(renderScale = it)) }
+                SwitchRow("Sharp camera view (1920 x 1440 instead of 1280 x 960)", cur.passthroughHighRes) { update(cur.copy(passthroughHighRes = it)) }
                 ChoiceRow("Refresh rate", listOf("120 Hz" to 120, "60 Hz" to 60), cur.refreshHz) { update(cur.copy(refreshHz = it)) }
             }
             GlassSection("Passthrough camera") {
                 SwitchRow("Show camera passthrough (otherwise dark void)", cur.passthroughEnabled) { update(cur.copy(passthroughEnabled = it)) }
                 SliderRow("Zoom", cur.passthroughZoom, 0.5f..3f, "%.2fx") { update(cur.copy(passthroughZoom = it)) }
+                // Normally not needed: the camera follows the "buttons" choice above. Only for an odd case.
+                ChoiceRow("Turn the camera picture (only if it still looks turned)", listOf("0°" to 0, "90°" to 90, "180°" to 180, "270°" to 270), cur.cameraTurnDeg) {
+                    update(cur.copy(cameraTurnDeg = it))
+                }
+                SwitchRow("Mirror the camera picture (left-right)", cur.cameraMirror) { update(cur.copy(cameraMirror = it)) }
                 SliderRow("Offset X", cur.passthroughOffsetX, -0.5f..0.5f, "%.2f") { update(cur.copy(passthroughOffsetX = it)) }
                 SliderRow("Offset Y", cur.passthroughOffsetY, -0.5f..0.5f, "%.2f") { update(cur.copy(passthroughOffsetY = it)) }
                 SliderRow("Opacity", cur.passthroughOpacity, 0f..1f, "%.2f") { update(cur.copy(passthroughOpacity = it)) }
                 ChoiceRow("Camera", listOf("Main wide" to CameraLens.MAIN_WIDE, "Ultrawide" to CameraLens.ULTRAWIDE), cur.cameraLens) {
                     update(cur.copy(cameraLens = it))
                 }
+                // ARCore then owns the camera: passthrough and hands use its picture, and it always uses the main camera.
+                SwitchRow("Position tracking (lean and move, uses ARCore; main camera only)", cur.positionTracking) {
+                    update(cur.copy(positionTracking = it))
+                }
+                // Environments (dock > Environment): a double-tap on the goggles fades your real room in and out.
+                SwitchRow("Double-tap the goggles to see your room (in an environment)", cur.doubleTapRoom) {
+                    update(cur.copy(doubleTapRoom = it))
+                }
+            }
+            GlassSection("Two-finger scroll") {
+                // Index and middle finger held together, pointed at any screen, then moved (DECISIONS 129).
+                SwitchRow("Scroll with two fingers held together (index + middle)", cur.twoFingerScroll) {
+                    update(cur.copy(twoFingerScroll = it))
+                }
+                SwitchRow("Reverse direction (off: fingers up scrolls the page down)", cur.twoFingerScrollReversed) {
+                    update(cur.copy(twoFingerScrollReversed = it))
+                }
+            }
+            GlassSection("Jarvis and scenes") {
+                // The voice assistant: say "Jarvis, ..." (offline listening on the phone; only with a Gemini key are its spoken replies sent to Google to be voiced).
+                SwitchRow("Jarvis voice assistant (say \"Jarvis, ...\")", cur.jarvisEnabled) {
+                    update(cur.copy(jarvisEnabled = it))
+                }
+                SwitchRow("Jarvis answers out loud", cur.jarvisSpeaks) {
+                    update(cur.copy(jarvisSpeaks = it))
+                }
+                GeminiVoiceRows(cur) { update(it) }
+                SwitchRow("Swipe an open palm sideways to change scene", cur.sceneSwipe) {
+                    update(cur.copy(sceneSwipe = it))
+                }
+                // Dictate on PC screens with Wispr Flow (your own copy, on the PC). Off: Jarvis types what you say.
+                SwitchRow("Dictate with Wispr Flow on the PC", cur.wisprFlow) {
+                    update(cur.copy(wisprFlow = it))
+                }
+                if (cur.wisprFlow) TextRow("Wispr Flow hands-free shortcut", cur.wisprHotkey) { update(cur.copy(wisprHotkey = it)) }
             }
             GlassSection("Screens") {
                 SliderRow("Default size (diagonal)", cur.defaultDiagonalIn, 5f..55f, "%.0f in") { update(cur.copy(defaultDiagonalIn = it)) }
@@ -112,6 +185,9 @@ fun SettingsScreen(
                     update(cur.copy(resizeMode = it))
                 }
             }
+            GlassSection("Samsung DeX mode (phone only)") {
+                DexSetupCard(cur) { update(it) }
+            }
             GlassSection("Windows PC") {
                 Button(onClick = onPair, shape = CircleShape, modifier = Modifier.fillMaxWidth()) { Text("Pair with PC (scan QR code)") }
                 Text("Or find it on Wi-Fi and type the 6-digit code it shows:", style = MaterialTheme.typography.bodyMedium)
@@ -120,11 +196,36 @@ fun SettingsScreen(
             GlassSection("Hands") {
                 Text("Make a fist over a window to grab it. Pinch to click, scroll and type. No pointer needed.",
                     style = MaterialTheme.typography.bodySmall)
-                ChoiceRow("Hand look", listOf("Real hands" to HandLook.REAL, "Virtual hands" to HandLook.VIRTUAL, "Both" to HandLook.BOTH, "Off" to HandLook.OFF), cur.handLook) {
+                SwitchRow("Hand tracking (off = keyboard and mouse only)", cur.handTrackingEnabled) { update(cur.copy(handTrackingEnabled = it)) }
+                if (!cur.handTrackingEnabled) {
+                    Text("Keyboard-and-mouse mode: use the PC's own keyboard and mouse on every screen. Look at a screen to " +
+                        "make it the active one. PC shortcuts (hold Ctrl + Alt + Shift): arrows move the screen you look at, " +
+                        "Page Up/Down bring it nearer/further, + and - resize it, Enter selects what you look at, " +
+                        "R recentres, M opens the menu, H turns hand tracking back on, G shows or hides the ghost hands.",
+                        style = MaterialTheme.typography.bodySmall)
+                    SwitchRow("Mouse pointer jumps to the screen you look at", cur.mouseFollowsGaze) { update(cur.copy(mouseFollowsGaze = it)) }
+                }
+                SwitchRow("Show my hands (off = hands still work, nothing is drawn)", cur.handLook != HandLook.OFF) {
+                    update(cur.copy(handLook = if (it) HandLook.ANIMATED else HandLook.OFF))
+                }
+                if (cur.handLook != HandLook.OFF) ChoiceRow("Hand look", listOf("Animated" to HandLook.ANIMATED, "Ghost" to HandLook.GHOST, "Real" to HandLook.REAL, "Skeleton" to HandLook.VIRTUAL, "Both" to HandLook.BOTH), cur.handLook) {
                     update(cur.copy(handLook = it))
                 }
-                SliderRow("Grab sensitivity (higher = a looser fist grabs)", g.fistCurlBelow, 0.8f..1.25f, "%.2f") {
-                    update(cur.copy(gestures = g.copy(fistCurlBelow = it, fistReleaseAbove = it + 0.3f)))
+                if (cur.handLook == HandLook.GHOST || cur.handLook == HandLook.REAL || cur.handLook == HandLook.BOTH) {
+                    Text("In a virtual place these show as the animated hand, so none of your real room appears there.",
+                        style = MaterialTheme.typography.bodySmall)
+                }
+                if (cur.handLook == HandLook.GHOST) {
+                    SliderRow("Ghost hand fill (0 = outline only)", cur.ghostHandOpacity, 0f..0.8f, "%.2f") { update(cur.copy(ghostHandOpacity = it)) }
+                }
+                ChoiceRow("Hand tracking runs on", listOf("PC" to HandCompute.PC, "Phone" to HandCompute.PHONE), cur.handCompute) {
+                    update(cur.copy(handCompute = it))
+                }
+                SwitchRow("Phone's hand model on the graphics chip (off = main processor, cooler while drawing)", cur.handModelGpu) {
+                    update(cur.copy(handModelGpu = it))
+                }
+                SliderRow("Grab sensitivity (higher = a looser fist grabs)", g.fistCurlBelow, 0.45f..0.80f, "%.2f") {
+                    update(cur.copy(gestures = g.copy(fistCurlBelow = it, fistReleaseAbove = it + 0.25f)))
                 }
                 SliderRow("Pinch sensitivity (higher = fingers can be further apart)", g.pinchCloseRatio, 0.15f..0.4f, "%.2f") {
                     update(cur.copy(gestures = g.copy(pinchCloseRatio = it, pinchOpenRatio = maxOf(g.pinchOpenRatio, it + 0.12f))))
@@ -154,8 +255,8 @@ fun SettingsScreen(
                 SliderRow("Web pose hold", g.webPoseHoldMs.toFloat(), 100f..800f, "%.0f ms") { update(cur.copy(gestures = g.copy(webPoseHoldMs = it.toLong()))) }
                 SliderRow("Web pose drop", g.webPoseDropMs.toFloat(), 50f..500f, "%.0f ms") { update(cur.copy(gestures = g.copy(webPoseDropMs = it.toLong()))) }
                 SliderRow("Web pose re-arm", g.webPoseRearmMs.toFloat(), 100f..1500f, "%.0f ms") { update(cur.copy(gestures = g.copy(webPoseRearmMs = it.toLong()))) }
-                SliderRow("Smoothing (min cutoff)", g.oneEuroMinCutoff, 0.2f..5f, "%.2f Hz") { update(cur.copy(gestures = g.copy(oneEuroMinCutoff = it))) }
-                SliderRow("Smoothing (speed beta)", g.oneEuroBeta, 0f..0.2f, "%.3f") { update(cur.copy(gestures = g.copy(oneEuroBeta = it))) }
+                SliderRow("Hand smoothing when still (lower = steadier)", g.oneEuroMinCutoff, 0.2f..3f, "%.2f Hz") { update(cur.copy(gestures = g.copy(oneEuroMinCutoff = it))) }
+                SliderRow("Hand follow speed when moving (higher = less lag)", g.oneEuroBeta, 0f..10f, "%.1f") { update(cur.copy(gestures = g.copy(oneEuroBeta = it))) }
                 SliderRow("Your palm width", g.palmWidthMeters * 100f, 6f..11f, "%.1f cm") { update(cur.copy(gestures = g.copy(palmWidthMeters = it / 100f))) }
                 SliderRow("Camera position offset (sideways)", cur.cameraOffsetX, -0.08f..0.08f, "%.3f m") { update(cur.copy(cameraOffsetX = it)) }
                 SliderRow("Camera position offset (up)", cur.cameraOffsetY, -0.08f..0.08f, "%.3f m") { update(cur.copy(cameraOffsetY = it)) }
@@ -191,26 +292,92 @@ fun SettingsScreen(
 @Composable
 private fun SliderRow(label: String, value: Float, range: ClosedFloatingPointRange<Float>, fmt: String, onChange: (Float) -> Unit) {
     Column {
-        Text("$label: ${String.format(Locale.US, fmt, value)}", style = MaterialTheme.typography.bodyMedium)
-        Slider(value = value.coerceIn(range.start, range.endInclusive), onValueChange = onChange, valueRange = range)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+            Text(String.format(Locale.US, fmt, value), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold,
+                color = GlassCompose.textAccent)
+        }
+        // A dim track instead of the bright white one, so the label and value stand out.
+        Slider(value = value.coerceIn(range.start, range.endInclusive), onValueChange = onChange, valueRange = range,
+            colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = GlassCompose.accent,
+                inactiveTrackColor = Color.White.copy(alpha = 0.18f), activeTickColor = Color.Transparent,
+                inactiveTickColor = Color.Transparent))
     }
 }
 
 @Composable
 private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-        Spacer(Modifier.width(8.dp))
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+        Spacer(Modifier.width(12.dp))
         Switch(checked = checked, onCheckedChange = onChange)
     }
 }
 
+/**
+ * Jarvis's Gemini voice (18 Dec): paste a Gemini API key (from Google AI Studio) and pick a voice. The key is
+ * saved apart from the other settings (GeminiKey) so it never shows up in the debug report.
+ */
+@Composable
+private fun GeminiVoiceRows(cur: DeskVrSettings, update: (DeskVrSettings) -> Unit) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var saved by remember { mutableStateOf(com.deskvr.jarvis.GeminiKey.get(ctx)) }
+    var typed by remember { mutableStateOf("") }
+    SwitchRow("Gemini voice for Jarvis (needs a Gemini API key and internet; phone voice otherwise)", cur.jarvisGeminiVoice) {
+        update(cur.copy(jarvisGeminiVoice = it))
+    }
+    if (!cur.jarvisGeminiVoice) return
+    Text(if (saved.isEmpty()) "No Gemini API key saved: Jarvis uses the phone's voice."
+        else "Gemini API key saved (${com.deskvr.jarvis.GeminiKey.masked(saved)}).", style = MaterialTheme.typography.bodyMedium)
+    OutlinedTextField(
+        value = typed,
+        onValueChange = { typed = it },
+        label = { Text(if (saved.isEmpty()) "Paste your Gemini API key" else "Paste a new key to replace it") },
+        singleLine = true,
+        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(enabled = typed.trim().length >= 20, onClick = {
+            com.deskvr.jarvis.GeminiKey.set(ctx, typed); saved = typed.trim(); typed = ""
+        }) { Text("Save key") }
+        if (saved.isNotEmpty()) OutlinedButton(onClick = { com.deskvr.jarvis.GeminiKey.set(ctx, ""); saved = "" }) { Text("Remove key") }
+    }
+    // Try it right here, before VR: says a line in the Gemini voice, or tells you exactly why it can't.
+    var testResult by remember { mutableStateOf("") }
+    val tester = remember {
+        com.deskvr.jarvis.GeminiVoice(ctx, onSpeaking = {}, onResult = { problem ->
+            testResult = if (problem == null) "Working: that was the Gemini voice." else "Not working: $problem."
+        })
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { tester.release() } }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        OutlinedButton(onClick = {
+            testResult = "Asking Google..."
+            tester.model = cur.jarvisGeminiModel; tester.voice = cur.jarvisVoiceName
+            tester.say("Hello. This is Jarvis, speaking with my Gemini voice.") { }
+        }) { Text("Test the voice") }
+        if (testResult.isNotEmpty()) Text(testResult, style = MaterialTheme.typography.bodyMedium)
+    }
+    ChoiceRow("Jarvis's Gemini voice", com.deskvr.core.jarvis.GeminiTts.VOICES.map { (n, d) -> "$n ($d)" to n }, cur.jarvisVoiceName) {
+        update(cur.copy(jarvisVoiceName = it))
+    }
+    TextRow("Gemini speech model", cur.jarvisGeminiModel) { update(cur.copy(jarvisGeminiModel = it)) }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun <T> ChoiceRow(label: String, options: List<Pair<String, T>>, selected: T, onSelect: (T) -> Unit) {
     Column {
-        Text(label, style = MaterialTheme.typography.bodyMedium)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            options.forEach { (name, v) -> FilterChip(selected = v == selected, onClick = { onSelect(v) }, label = { Text(name) }) }
+        Text(label, style = MaterialTheme.typography.bodyLarge)
+        // Wraps onto a second line instead of running off the screen when there are many options.
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            options.forEach { (name, v) ->
+                FilterChip(selected = v == selected, onClick = { onSelect(v) },
+                    label = { Text(name, style = MaterialTheme.typography.bodyLarge) },
+                    colors = FilterChipDefaults.filterChipColors(labelColor = GlassCompose.textPrimary))
+            }
         }
     }
 }
@@ -246,7 +413,7 @@ private fun PcSetup(cur: DeskVrSettings, deviceModel: String, update: (DeskVrSet
         PcApi({ cur.pcEffectiveHost }, { cur.pcPort }, { cur.pcToken }, { cur.pcCertPin }) { learnedPin = it }
     }
 
-    ChoiceRow("Connection", listOf("Wi-Fi" to PcConnection.WIFI, "USB cable" to PcConnection.USB), cur.pcConnection) {
+    ChoiceRow("Connection", listOf("USB-C cable" to PcConnection.USB, "Wi-Fi" to PcConnection.WIFI), cur.pcConnection) {
         update(cur.copy(pcConnection = it)); message = ""
     }
     if (cur.pcConnection == PcConnection.USB) {
@@ -325,4 +492,49 @@ private fun PcSetup(cur: DeskVrSettings, deviceModel: String, update: (DeskVrSet
             else "PC security check code: ${CertPin.checkCode(pin)} (compare with the PC window)",
             style = MaterialTheme.typography.bodySmall)
     }
+}
+
+
+/**
+ * DeX mode's one-time setup, step by step: Shizuku (free, open source) gives DeskVR's helper the
+ * rights to make phone displays and open apps on them. Re-checked every 2 s while shown, so the next
+ * step appears as soon as the person comes back from Shizuku.
+ */
+@Composable
+private fun DexSetupCard(cur: DeskVrSettings, update: (DeskVrSettings) -> Unit) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var state by remember { mutableStateOf(DexSetupState.NOT_INSTALLED) }
+    var note by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) {
+        while (true) {
+            state = withContext(Dispatchers.IO) { DexBridge.setupState(ctx) }
+            kotlinx.coroutines.delay(2000)
+        }
+    }
+    fun open(uri: String) = try {
+        ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(uri)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)); true
+    } catch (_: Exception) { false }
+    Text(if (state == DexSetupState.READY) "Status: ready" else "Status: setup needed (one time; Shizuku is started again after each phone restart)",
+        style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+    for (line in DexSetup.steps(state)) Text(line, style = MaterialTheme.typography.bodyMedium)
+    when (state) {
+        DexSetupState.NOT_INSTALLED, DexSetupState.TOO_OLD -> Button(onClick = {
+            // Play Store if there is one, else Shizuku's own GitHub releases page.
+            if (!open(Dex.SHIZUKU_STORE)) open(Dex.SHIZUKU_PAGE)
+        }, shape = CircleShape, modifier = Modifier.fillMaxWidth()) { Text("Get Shizuku") }
+        DexSetupState.NOT_RUNNING, DexSetupState.DENIED -> Button(onClick = {
+            val launch = ctx.packageManager.getLaunchIntentForPackage(Dex.SHIZUKU_PACKAGE)
+            if (launch != null) ctx.startActivity(launch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) else note = "Shizuku isn't installed."
+        }, shape = CircleShape, modifier = Modifier.fillMaxWidth()) { Text("Open Shizuku") }
+        DexSetupState.NEEDS_PERMISSION -> Button(onClick = {
+            DexBridge.requestPermission { ok -> note = if (ok) "Allowed. DeX mode is ready." else "Not allowed. Tap Allow DeskVR again and choose Allow." }
+        }, shape = CircleShape, modifier = Modifier.fillMaxWidth()) { Text("Allow DeskVR") }
+        DexSetupState.READY -> Unit
+    }
+    if (note.isNotEmpty()) Text(note, style = MaterialTheme.typography.bodySmall)
+    if (state != DexSetupState.READY) Text(DexSetup.WEB_ONLY_NOTE, style = MaterialTheme.typography.bodySmall)
+    ChoiceRow("Desktop", DexDesktopSize.entries.map { it.label to it }, cur.dexDesktop) { update(cur.copy(dexDesktop = it)) }
+    Text("Open apps from the Apps button (menu or dock). Pinch = tap, pinch and hold = long press, pinch and drag = scroll. " +
+        "Each app can also get its own floating window (up to 3, plus the desktop). Leaving VR closes the apps on these screens.",
+        style = MaterialTheme.typography.bodySmall)
 }

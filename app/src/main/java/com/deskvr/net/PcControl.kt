@@ -17,24 +17,43 @@ class PcControl(private val api: PcApi, private val monitor: Int, private val co
     @Volatile private var socket: WebSocket? = null
     @Volatile private var lastAttemptMs = 0L
     val connected get() = socket != null
+    /** The PC closed the link with 4003: mouse and keyboard control is turned off in the PC app. */
+    @Volatile var refusedOff = false
+        private set
 
     fun open() {
         val now = System.currentTimeMillis()
-        if (socket != null || now - lastAttemptMs < 3000) return
+        // While refused, ask again only every 10 s (the PC applies the tick without a restart).
+        if (socket != null || now - lastAttemptMs < (if (refusedOff) 10_000 else 3000)) return
         lastAttemptMs = now
+        // Set when this link ends, even if that happens before openControl has returned it.
+        val ended = java.util.concurrent.atomic.AtomicBoolean(false)
         try {
-            socket = api.openControl(controlPort, object : WebSocketListener() {
+            val ws = api.openControl(controlPort, object : WebSocketListener() {
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    Log.w(TAG, "Control socket failed: ${t.message}"); socket = null
+                    ended.set(true)
+                    Log.w(TAG, "Control socket failed: ${t.message}"); if (socket === webSocket) socket = null
                 }
-                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { socket = null }
+                override fun onOpen(webSocket: WebSocket, response: Response) { refusedOff = false }
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    if (code == 4003) refusedOff = true
+                    webSocket.close(1000, null)
+                }
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    if (code == 4003) refusedOff = true
+                    ended.set(true)
+                    if (socket === webSocket) socket = null
+                }
             })
+            socket = ws
+            if (ended.get()) socket = null
         } catch (e: Exception) { Log.w(TAG, "Control unavailable: ${e.message}") }
     }
 
     private fun send(m: Map<String, Any>) {
-        val ws = socket ?: run { open(); return }
-        ws.send(PcInput.toJson(m))
+        // OkHttp queues messages until the link is open, so the first pinch after connecting isn't lost.
+        if (socket == null) open()
+        socket?.send(PcInput.toJson(m))
     }
 
     fun move(u: Float, v: Float) = send(PcInput.forWindow(PcInput.move(monitor, u, v), window))
@@ -65,6 +84,14 @@ class PcControl(private val api: PcApi, private val monitor: Int, private val co
         }
     }
 
+    /** A shortcut tapped on the PC with modifiers held (Wispr Flow's hands-free key). Returns false with no link. */
+    fun chord(key: String, ctrl: Boolean, alt: Boolean, shift: Boolean, win: Boolean): Boolean {
+        open()
+        if (socket == null) return false
+        send(PcInput.key(key, ctrl, alt, shift, win))
+        return true
+    }
+
     fun close() { socket?.close(1000, "bye"); socket = null }
 
     companion object {
@@ -79,6 +106,8 @@ class PcControl(private val api: PcApi, private val monitor: Int, private val co
             KeyEvent.KEYCODE_MOVE_HOME -> "home"; KeyEvent.KEYCODE_MOVE_END -> "end"
             KeyEvent.KEYCODE_PAGE_UP -> "pageup"; KeyEvent.KEYCODE_PAGE_DOWN -> "pagedown"
             KeyEvent.KEYCODE_INSERT -> "insert"; KeyEvent.KEYCODE_SYSRQ -> "printscreen"
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> "playpause"
+            KeyEvent.KEYCODE_VOLUME_UP -> "volumeup"; KeyEvent.KEYCODE_VOLUME_DOWN -> "volumedown"; KeyEvent.KEYCODE_VOLUME_MUTE -> "volumemute"
             in KeyEvent.KEYCODE_F1..KeyEvent.KEYCODE_F12 -> "f${code - KeyEvent.KEYCODE_F1 + 1}"
             else -> null
         }

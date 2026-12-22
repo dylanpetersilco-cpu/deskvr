@@ -82,8 +82,9 @@ def even_size(w: int, h: int) -> tuple[int, int]:
 
 
 def default_bitrate_kbps(w: int, h: int, fps: int) -> int:
-    """About 0.1 bits per pixel per frame: 1920x1080@30 -> ~6 Mbit/s. Text-heavy desktops compress well."""
-    return int(max(1500, min(40000, w * h * fps * 0.1 / 1000)))
+    """About 0.16 bits per pixel per frame: 1920x1080@30 -> ~10 Mbit/s. 0.1 (6 Mbit/s) left small text
+    soft on the headset; four streams at this rate are still under 5 MB/s, far below the USB cable's limit."""
+    return int(max(2500, min(40000, w * h * fps * 0.16 / 1000)))
 
 
 @dataclass
@@ -117,7 +118,7 @@ class H264Encoder:
         if self.ctx is None:
             raise RuntimeError("No H.264 encoder could be opened: " + repr(self.info.errors))
 
-    def _open(self, name: str):
+    def _make(self, name: str):
         import av
         from fractions import Fraction
 
@@ -136,13 +137,32 @@ class H264Encoder:
         ctx.pix_fmt = "nv12" if "nv12" in fmts and name != "libx264" else "yuv420p"
         ctx.options = dict(ENCODER_OPTIONS.get(name, {}))
         ctx.open()
-        # A test frame proves the encoder really works on this PC (a missing GPU fails here).
+        return ctx
+
+    def _open(self, name: str):
+        """Proves the encoder works on this PC with a test frame on a THROWAWAY context, then opens the
+        real one. The test frame used to go through the real encoder: hardware encoders (QSV) can hand
+        its packet back with the first real frame, so every new stream started with a black keyframe
+        (a black flash on the headset each time a stream opened)."""
+        import av
         import numpy as np
-        probe = av.VideoFrame.from_ndarray(np.zeros((self.height, self.width, 4), dtype=np.uint8), format="bgra")
-        probe = probe.reformat(format=ctx.pix_fmt)
-        probe.pts = 0
-        ctx.encode(probe)
-        self._pts = 1
+
+        probe_ctx = self._make(name)
+        try:
+            probe = av.VideoFrame.from_ndarray(np.zeros((self.height, self.width, 4), dtype=np.uint8), format="bgra")
+            probe = probe.reformat(format=probe_ctx.pix_fmt)
+            probe.pts = 0
+            probe_ctx.encode(probe)  # a missing GPU fails here
+            for _ in probe_ctx.encode(None):
+                pass
+        finally:
+            try:
+                probe_ctx.close()
+            except Exception:
+                pass
+        ctx = self._make(name)
+        self._pts = 0
+        self._force_key = True
         return ctx
 
     def request_keyframe(self) -> None:
@@ -178,10 +198,19 @@ class H264Encoder:
         return out
 
     def close(self) -> None:
+        """Flushes and frees the encoder now. A hardware encoder (Intel Quick Sync) holds a GPU session
+        until it is freed; leaving that to garbage collection kept sessions open after streams closed,
+        and the headset reopens streams often (size changes, screens coming back into view)."""
+        ctx, self.ctx = self.ctx, None
+        if ctx is None:
+            return
         try:
-            if self.ctx is not None:
-                for _ in self.ctx.encode(None):
-                    pass
+            for _ in ctx.encode(None):
+                pass
+        except Exception:
+            pass
+        try:
+            ctx.close()
         except Exception:
             pass
 

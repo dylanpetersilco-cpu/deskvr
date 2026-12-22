@@ -51,6 +51,7 @@ class PcMirrorContent(
     @Volatile private var currentResponse: Response? = null
     private var thread: Thread? = null
     private var lastDecodeMs = 0L
+    private var lastRestartMs = 0L
     private val wake = Object()
 
     override fun initGl(draw: Draw, resolution: ContentResolution) {
@@ -69,7 +70,13 @@ class PcMirrorContent(
         }
         val res = ContentResolution(plan.width, plan.height)
         // SLOW streams keep their connection; decodes are throttled locally (see decode).
-        if (res != requested) { requested = res; restartRequested = true; closeResponse() }
+        // Same rule as the H.264 path: reopening on every small size change made screens blink, so only
+        // a 1.5x change, at most every 30 s (the phone scales the picture in between).
+        val ratio = res.height.toFloat() / requested.height.coerceAtLeast(1)
+        val now = android.os.SystemClock.uptimeMillis()
+        if (res != requested && (ratio > 1.5f || ratio < 1f / 1.5f) && now - lastRestartMs > 30_000L) {
+            lastRestartMs = now; requested = res; restartRequested = true; closeResponse()
+        }
         if (wasPaused) { statusText = "Resuming…"; synchronized(wake) { wake.notifyAll() } }
     }
 

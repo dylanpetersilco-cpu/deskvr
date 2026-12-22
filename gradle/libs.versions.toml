@@ -12,6 +12,13 @@ geckoview = "161.0.20261130185826"
 okhttp = "5.5.1"
 junit = "4.13.2"
 zxing = "3.5.4"
+arcore = "1.57.0"
+# Shizuku API (MIT): lets DeX mode run a small helper with Android's shell rights, no PC and no root.
+shizuku = "13.1.5"
+# Vosk (Apache-2.0): Jarvis's offline speech recognition, on the phone, no internet or account.
+vosk = "0.3.75"
+# The small US English model (vosk-model-small-en-us-0.15, Apache-2.0), about 40 MB, packed as assets.
+voskModelEn = "0.3.32"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -30,6 +37,11 @@ mediapipe-tasks-vision = { group = "com.google.mediapipe", name = "tasks-vision"
 geckoview = { group = "org.mozilla.geckoview", name = "geckoview", version.ref = "geckoview" }
 okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
+arcore = { group = "com.google.ar", name = "core", version.ref = "arcore" }
+shizuku-api = { group = "dev.rikka.shizuku", name = "api", version.ref = "shizuku" }
+shizuku-provider = { group = "dev.rikka.shizuku", name = "provider", version.ref = "shizuku" }
+vosk-android = { group = "com.alphacephei", name = "vosk-android", version.ref = "vosk" }
+vosk-model-en = { group = "com.alphacephei", name = "vosk-model-en", version.ref = "voskModelEn" }
 zxing-core = { group = "com.google.zxing", name = "core", version.ref = "zxing" }
 android-gradle-plugin = { group = "com.android.tools.build", name = "gradle", version.ref = "agp" }
 

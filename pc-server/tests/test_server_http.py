@@ -5,6 +5,7 @@ import sys
 import threading
 import types
 import urllib.error
+import urllib.parse
 import urllib.request
 from http.server import ThreadingHTTPServer
 
@@ -161,3 +162,219 @@ def test_unshared_display_is_hidden_and_refused(running):
         assert e.value.code == 403
     finally:
         server.Handler.cfg.disabled_monitors = []
+
+
+def test_windowed_exe_without_console_still_answers(tmp_path, monkeypatch):
+    """DeskVR-PC.exe has no console, so sys.stdout/sys.stderr start as None. Request logging used
+    sys.stderr.write and dropped every connection; the exe answered nothing. Reproduce that start-up
+    state, apply the fix, and check a real request is answered and logged to the file."""
+    monkeypatch.setattr(sys, "stdout", None)
+    monkeypatch.setattr(sys, "stderr", None)
+    log = tmp_path / "deskvr.log"
+    server.ensure_std_streams(str(log))
+    assert sys.stdout is not None and sys.stderr is not None
+    server.Handler.cfg = c.Config(token="tok123")
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+    srv.daemon_threads = True
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        r = urllib.request.urlopen(f"http://127.0.0.1:{srv.server_address[1]}/health", timeout=10)
+        assert r.status == 200
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        sys.stderr.flush()
+    assert "/health" in log.read_text(encoding="utf-8")
+
+
+def _first_gray_frame(base, idx=1):
+    import struct
+
+    import av
+    r = urllib.request.urlopen(f"{base}/video?token=tok123&monitor={idx}&w=640&h=360&fps=30", timeout=10)
+    buf = r.read(16)
+    for _ in range(3):
+        head = r.read(16)
+        buf += head + r.read(struct.unpack(">I", head[:4])[0])
+    r.close()
+    _, frames = v.parse_stream(buf)
+    dec = av.CodecContext.create("h264", "r")
+    img = None
+    for _, _, payload in frames:
+        for pkt in dec.parse(payload):
+            for fr in dec.decode(pkt):
+                img = fr.to_ndarray(format="gray")
+    return img
+
+
+def test_mouse_pointer_is_drawn_into_the_video(running, monkeypatch):
+    """Capture leaves the Windows pointer out; the PC draws it so keyboard-and-mouse users can see it."""
+    pytest.importorskip("av")
+    base, _ = running
+    # The pointer sits at (200, 100) on display 1 (desktop coordinates of display 1 start at 0,0).
+    monkeypatch.setattr(server.cursor, "cursor_position", lambda: (200, 100))
+    img = _first_gray_frame(base, 1)
+    assert img is not None
+    # Inside the white arrow, just below-right of the tip, the picture is bright; elsewhere it is the grey 40.
+    assert img[100 + 8, 200 + 3] > 180
+    assert abs(float(img[300, 500]) - 40) < 15
+
+
+def test_events_long_poll_delivers_pc_shortcuts(running):
+    base, _ = running
+    seq = json.load(urllib.request.urlopen(f"{base}/events?token=tok123&after=-1", timeout=30))["seq"]
+    threading.Timer(0.3, lambda: server.EVENTS.post({"type": "command", "command": "bigger"})).start()
+    data = json.load(urllib.request.urlopen(f"{base}/events?token=tok123&after={seq}", timeout=30))
+    assert [e["command"] for e in data["events"]] == ["bigger"]
+    assert data["seq"] == seq + 1
+
+
+def test_open_accepts_only_web_addresses(running, monkeypatch):
+    base, _ = running
+    opened = []
+    monkeypatch.setattr(server.headset, "open_on_display", lambda url, mon, w: opened.append(url) or "Opened on the PC")
+    with pytest.raises(urllib.error.HTTPError) as e:
+        urllib.request.urlopen(f"{base}/open?token=tok123&monitor=1&url=file:///C:/Windows/System32/cmd.exe")
+    assert e.value.code == 400 and not opened
+    r = json.load(urllib.request.urlopen(f"{base}/open?token=tok123&monitor=1&url=https%3A%2F%2Fm.youtube.com%2F"))
+    assert r["message"] == "Opened on the PC" and opened == ["https://m.youtube.com/"]
+    # A display unticked in "What the phone can show" is not the headset's to open pages on.
+    server.Handler.cfg.disabled_monitors = [1]
+    with pytest.raises(urllib.error.HTTPError) as e:
+        urllib.request.urlopen(f"{base}/open?token=tok123&monitor=1&url=https%3A%2F%2Fm.youtube.com%2F")
+    assert e.value.code == 403 and len(opened) == 1
+
+
+def test_pointer_follows_gaze_moves_only_when_on_another_display(running, monkeypatch):
+    base, _ = running
+    mons = [{"left": 0, "top": 0, "width": 1920, "height": 1080}, {"left": 1920, "top": 0, "width": 1920, "height": 1080}]
+    monkeypatch.setattr(server, "list_monitors", lambda: mons)
+    moved_to = []
+    monkeypatch.setattr(server.headset, "set_pointer", lambda x, y: moved_to.append((x, y)))
+    monkeypatch.setattr(server.cursor, "cursor_position", lambda: (100, 100))
+    # Moving the PC's mouse is control of the PC: refused until "Allow mouse and keyboard control" is on.
+    with pytest.raises(urllib.error.HTTPError) as e:
+        urllib.request.urlopen(f"{base}/pointer/to?token=tok123&monitor=2")
+    assert e.value.code == 403 and moved_to == []
+    server.Handler.cfg.allow_control = True
+    assert json.load(urllib.request.urlopen(f"{base}/pointer/to?token=tok123&monitor=1"))["moved"] is False
+    assert json.load(urllib.request.urlopen(f"{base}/pointer/to?token=tok123&monitor=2"))["moved"] is True
+    assert moved_to == [(1920 + 960, 540)]
+
+
+def test_stats_reports_pc_cpu_and_memory(running):
+    base, _ = running
+    data = json.load(urllib.request.urlopen(f"{base}/stats?token=tok123", timeout=10))
+    pc = data["pc"]
+    assert 0 <= pc["cpu_pct"] <= 100
+    assert pc["companion_mem_mb"] > 0
+    assert "streams" in data
+
+
+class FakeWindowGrabber:
+    """A 400x300 app window painted mid grey; resizes to 500x300 after [resize_after] grabs."""
+
+    def __init__(self, hwnd, resize_after=10**9):
+        self.n, self.resize_after = 0, resize_after
+
+    def grab(self):
+        from PIL import Image
+        self.n += 1
+        size = (500, 300) if self.n > self.resize_after else (400, 300)
+        return Image.new("RGB", size, (128, 128, 128))
+
+
+def _window_setup(monkeypatch, grabber_cls):
+    server.Handler.cfg.share_windows = True
+    monkeypatch.setattr(server.capture_windows, "windows_supported", lambda: True)
+    monkeypatch.setattr(server.capture_windows, "is_shareable", lambda hwnd: True)
+    monkeypatch.setattr(server.capture_windows, "WindowGrabber", grabber_cls)
+
+
+def test_an_app_window_streams_as_h264(running, monkeypatch):
+    pytest.importorskip("av")
+    import struct
+
+    import av
+    base, _ = running
+    _window_setup(monkeypatch, FakeWindowGrabber)
+    r = urllib.request.urlopen(f"{base}/video?token=tok123&source=window:4242&w=800&h=600&fps=30", timeout=10)
+    assert r.headers["Content-Type"] == "application/x-deskvr-video"
+    assert r.headers["X-DeskVR-Source"] == "window:4242"
+    buf = r.read(16)
+    for _ in range(3):
+        head = r.read(16)
+        buf += head + r.read(struct.unpack(">I", head[:4])[0])
+    r.close()
+    (_, w, h), frames = v.parse_stream(buf)
+    assert (w, h) == (400, 300)  # the window's own size and shape, never stretched
+    dec = av.CodecContext.create("h264", "r")
+    img = None
+    for _, _, payload in frames:
+        for pkt in dec.parse(payload):
+            for fr in dec.decode(pkt):
+                img = fr.to_ndarray(format="gray")
+    assert img is not None and abs(float(img.mean()) - 128) < 12
+
+
+def test_an_app_window_stream_ends_when_the_window_resizes(running, monkeypatch):
+    pytest.importorskip("av")
+    base, _ = running
+    _window_setup(monkeypatch, lambda hwnd: FakeWindowGrabber(hwnd, resize_after=5))
+    r = urllib.request.urlopen(f"{base}/video?token=tok123&source=window:4242&w=800&h=600&fps=60", timeout=10)
+    data = r.read()  # returns once the PC closes the stream
+    assert len(data) > 16
+
+
+def test_window_h264_refused_when_sharing_is_off(running):
+    base, _ = running
+    server.Handler.cfg.share_windows = False
+    with pytest.raises(urllib.error.HTTPError) as e:
+        urllib.request.urlopen(f"{base}/video?token=tok123&source=window:4242", timeout=10)
+    assert e.value.code == 403
+
+
+def test_jarvis_plugin_door_sends_a_line_to_the_headset(running):
+    base, _ = running
+    seq = json.load(urllib.request.urlopen(f"{base}/events?token=tok123&after=-1", timeout=30))["seq"]
+    text = urllib.parse.quote("open   youtube\n\x07")
+    got = json.load(urllib.request.urlopen(f"{base}/jarvis?token=tok123&text={text}", timeout=10))
+    assert got["queued"] is True
+    data = json.load(urllib.request.urlopen(f"{base}/events?token=tok123&after={seq}", timeout=30))
+    assert [e["command"] for e in data["events"]] == ["jarvis:open youtube"]
+
+
+def test_jarvis_plugin_door_needs_token_and_text(running):
+    base, _ = running
+    for url in (f"{base}/jarvis?text=hello", f"{base}/jarvis?token=nope&text=hello", f"{base}/jarvis?token=tok123"):
+        with pytest.raises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(url, timeout=10)
+        assert e.value.code in (400, 401)
+
+
+def test_jarvis_text_is_one_short_printable_line():
+    assert server.jarvis_text(" a\tb\n c ") == "a b c"
+    assert server.jarvis_text("x" * 1000) == "x" * server.JARVIS_MAX_CHARS
+    assert server.jarvis_text("hi\x00\x1bthere") == "hi there"
+
+
+def test_launch_needs_control_and_a_shared_display(running, monkeypatch):
+    base, _ = running
+    asked = []
+    monkeypatch.setattr(server.headset, "launch_on_display",
+                        lambda name, mon, w: asked.append(name) or {"launched": True, "message": "Opened Steam on the PC"})
+    # Starting programs is control of the PC: refused until "Allow mouse and keyboard control" is on.
+    server.Handler.cfg.allow_control = False
+    with pytest.raises(urllib.error.HTTPError) as e:
+        urllib.request.urlopen(f"{base}/launch?token=tok123&monitor=1&name=steam")
+    assert e.value.code == 403 and not asked
+    server.Handler.cfg.allow_control = True
+    r = json.load(urllib.request.urlopen(f"{base}/launch?token=tok123&monitor=1&name=steam"))
+    assert r["launched"] is True and asked == ["steam"]
+    with pytest.raises(urllib.error.HTTPError) as e:
+        urllib.request.urlopen(f"{base}/launch?token=tok123&monitor=1&name=")
+    assert e.value.code == 400
+    server.Handler.cfg.disabled_monitors = [1]
+    with pytest.raises(urllib.error.HTTPError) as e:
+        urllib.request.urlopen(f"{base}/launch?token=tok123&monitor=1&name=steam")
+    assert e.value.code == 403 and asked == ["steam"]

@@ -7,7 +7,7 @@ import com.deskvr.core.input.KeyboardState
 import com.deskvr.core.math.Vec3
 import com.deskvr.core.screens.ScreenPose
 import com.deskvr.core.screens.SnapLayout
-import com.deskvr.core.screens.Workspaces
+import com.deskvr.core.screens.Scenes
 import com.deskvr.core.ui.AnimValue
 import com.deskvr.core.ui.DockLayout
 import com.deskvr.core.ui.DockSlot
@@ -43,7 +43,23 @@ class Dock(private val status: SystemStatus) : GlassPanel(800f, 76f) {
     var passthroughOn = true
     var keyboardOpen = false
     var layoutsOpen = false
+    var environmentsOpen = false
+    /** Some screens are pinned to spots in the room: the "Pin to room" button shows on. */
+    var roomPinsOn = false
     var quickSettingsOpen = false
+    /** A first-person recording is running: the Record button shows Stop, highlighted. */
+    var recording = false
+    /** DeX mode (phone only): "Apps" (the phone's apps and desktop) instead of "PC Screen". */
+    var dexMode = false
+    /** Cinema mode is on (one huge screen). */
+    var cinemaOn = false
+    /** The tabletop model of your setup is open. */
+    var tabletopOpen = false
+    /** The floating third-person camera is in the room (true) and recording (cameraRecording). */
+    var cameraPlaced = false
+    var cameraRecording = false
+    /** Wispr Flow is dictating on the PC (the Dictate button shows on). */
+    var dictating = false
 
     private fun slots(ctx: UiCtx): List<DockSlot> {
         val sw = statusWidth(ctx)
@@ -52,12 +68,20 @@ class Dock(private val status: SystemStatus) : GlassPanel(800f, 76f) {
             DockSlot.Button("app.BROWSER", "Browser", "browser"),
             DockSlot.Button("app.CLAUDE", "Claude", "assistant"),
             DockSlot.Button("app.YOUTUBE", "YouTube", "video"),
-            DockSlot.Button("app.PC_MONITOR", "PC Screen", "pc"),
+            if (dexMode) DockSlot.Button("app.DEX_DESKTOP", "Apps", "grid2x2") else DockSlot.Button("app.PC_MONITOR", "PC Screen", "pc"),
+            DockSlot.Button("app.JARVIS", "Jarvis", "mic"),
             DockSlot.Divider("d1"),
-            DockSlot.Button("layouts", "Layouts", "layouts", tool = true),
+            DockSlot.Button("layouts", "Layouts and scenes", "layouts", tool = true),
             DockSlot.Button("keyboard", "Keyboard", "keyboard", tool = true),
+            DockSlot.Button("dictate", if (dictating) "Stop dictating" else "Dictate (Wispr Flow)", "mic", tool = true),
             DockSlot.Button("passthrough", if (passthroughOn) "Passthrough on" else "Passthrough off", if (passthroughOn) "passthrough" else "passthroughOff", tool = true),
+            DockSlot.Button("environment", "Environment", "environment", tool = true),
+            DockSlot.Button("roompins", if (roomPinsOn) "Screens pinned to room: on" else "Pin screens to room: off", if (roomPinsOn) "pin" else "pinOff", tool = true),
             DockSlot.Button("recenter", "Recenter", "recenter", tool = true),
+            DockSlot.Button("record", if (recording) "Stop recording" else "Record what you see", if (recording) "stop" else "record", tool = true),
+            DockSlot.Button("cinema", if (cinemaOn) "Leave cinema mode" else "Cinema mode", "film", tool = true),
+            DockSlot.Button("tabletop", if (tabletopOpen) "Close tabletop" else "Tabletop: move screens on a model", "tabletop", tool = true),
+            DockSlot.Button("camera", if (cameraRecording) "Camera recording: stop" else if (cameraPlaced) "Camera: remove" else "Third-person camera", "camera3p", tool = true),
             DockSlot.Divider("d2"),
             DockSlot.Status("status", sw),
         )
@@ -87,7 +111,8 @@ class Dock(private val status: SystemStatus) : GlassPanel(800f, 76f) {
                     button(slot.id, r, slot.label)
                     val st = Controls.state(ctx, this, slot.id)
                     val selected = when (slot.id) {
-                        "passthrough" -> passthroughOn; "keyboard" -> keyboardOpen; "layouts" -> layoutsOpen; else -> false
+                        "passthrough" -> passthroughOn; "keyboard" -> keyboardOpen; "layouts" -> layoutsOpen; "record" -> recording; "environment" -> environmentsOpen; "roompins" -> roomPinsOn
+                        "cinema" -> cinemaOn; "tabletop" -> tabletopOpen; "camera" -> cameraPlaced; "dictate" -> dictating; else -> false
                     }
                     Controls.button(ctx, f, r, st, if (selected) ControlStyle.SELECTED else ControlStyle.GHOST, icon = slot.icon, iconSize = GlassTokens.Size.dockGlyph)
                     if (slot.id.removePrefix("app.") in running) ctx.batch.circle(f, r.cx, r.bottom + 5f, GlassTokens.Size.dockDot / 2f, C.textPrimary)
@@ -126,6 +151,8 @@ class QuickSettingsPanel(private val status: SystemStatus) : GlassPanel(760f, 40
     var passthroughOn = true
     var lowPower = false
     var refreshHz = 120
+    /** The straight-line grid is showing (Lens check). */
+    var lensCheck = false
     val values = HashMap<String, Float>()
 
     private data class SliderDef(val id: String, val label: String, val icon: String, val min: Float, val max: Float, val fmt: (Float) -> String)
@@ -133,9 +160,9 @@ class QuickSettingsPanel(private val status: SystemStatus) : GlassPanel(760f, 40
         SliderDef("volume", "Volume", "volume", 0f, 1f) { "${(it * 100).toInt()}%" },
         SliderDef("opacity", "Passthrough", "brightness", 0f, 1f) { "${(it * 100).toInt()}%" },
         SliderDef("ipd", "Eye distance", "ipd", 55f, 75f) { String.format(Locale.US, "%.1f mm", it) },
-        SliderDef("k1", "Lens k1", "lens", -0.2f, 1.2f) { String.format(Locale.US, "%.2f", it) },
-        SliderDef("k2", "Lens k2", "lens", -0.2f, 1.2f) { String.format(Locale.US, "%.2f", it) },
-        SliderDef("renderScale", "Sharpness", "renderScale", 0.6f, 1.0f) { "${(it * 100).toInt()}%" },
+        // One control for the lens correction (DECISIONS 141): k2 follows k1 at the preset's ratio.
+        SliderDef("lens", "Lens shape", "lens", com.deskvr.core.render.LensCheck.MIN, com.deskvr.core.render.LensCheck.MAX) { String.format(Locale.US, "%.2f", it) },
+        SliderDef("renderScale", "Sharpness", "renderScale", 0.6f, 2.0f) { "${(it * 100).toInt()}%" },
     )
 
     fun set(id: String, v: Float) { values[id] = v }
@@ -191,7 +218,12 @@ class QuickSettingsPanel(private val status: SystemStatus) : GlassPanel(760f, 40
             val track = Controls.slider(ctx, f, r, Controls.state(ctx, this, d.id), d.label, d.fmt(v), frac, labelW = 128f, valueW = 86f)
             sliderRegion(d.id, d.label, track, GlassTokens.Size.sliderHit.coerceAtMost(rowH), d.min, d.max, "%.2f")
         }
-        heightDp = maxOf(leftBottom, top + defs.size * rowH) + pad
+        // Lens check: straight lines fill the view while you slide Lens shape until they look straight.
+        val lr = Rect2(sx, top + defs.size * rowH + S.sm, colW, 52f)
+        val lensLabel = if (lensCheck) "Done checking lens" else "Lens check"
+        button("lenscheck", lr, lensLabel)
+        Controls.button(ctx, f, lr, Controls.state(ctx, this, "lenscheck"), if (lensCheck) ControlStyle.PRIMARY else ControlStyle.DEFAULT, icon = "lens", label = lensLabel)
+        heightDp = maxOf(leftBottom, lr.y + lr.h) + pad
     }
 }
 
@@ -199,9 +231,11 @@ class QuickSettingsPanel(private val status: SystemStatus) : GlassPanel(760f, 40
 // Layouts popover
 // =====================================================================================================
 
-class LayoutsPanel : GlassPanel(860f, 300f) {
-    /** One line per workspace slot ("2 PC + 1 web" or "Empty"), set by the scene before opening. */
-    var summaries: List<String> = List(Workspaces.SLOTS) { "Empty" }
+class LayoutsPanel : GlassPanel(980f, 470f) {
+    /** Scene names (Work, Film, Gaming, ...), one line per slot ("2 PC + 1 web · Space" or "Empty"), and the open one. */
+    var names: List<String> = List(Scenes.SLOTS) { Scenes.defaultName(it) }
+    var summaries: List<String> = List(Scenes.SLOTS) { "Empty" }
+    var active: Int = -1
 
     private val items = listOf(
         Triple(SnapLayout.ROW_OF_3.name, "Row of 3", "rowOf3"),
@@ -213,33 +247,183 @@ class LayoutsPanel : GlassPanel(860f, 300f) {
         Triple("test", "Test pattern", "testPattern"),
     )
 
+    private val titleH = 34f
+    private val hintH = 30f
+
     override fun content(ctx: UiCtx, f: Frame) {
         glassBackground(ctx, f)
         val pad = S.md
-        val rowH = (heightDp - 2 * pad - S.xs) / 2f
+        val layoutH = 110f
+        val saveH = 72f
+        val sceneH = heightDp - 2 * pad - layoutH - titleH - saveH - hintH - 2 * S.xs
+        // Row 1: arrange the open screens.
         val w = (widthDp - 2 * pad - (items.size - 1) * S.xs) / items.size
-        // Second row: save / open named workspaces, and bring back minimized screens.
-        val ws = (0 until Workspaces.SLOTS).flatMap { i ->
-            listOf(Triple("ws.save.$i", "Save ${i + 1}", "save"), Triple("ws.load.$i", "Open ${i + 1}: ${summaries.getOrElse(i) { "" }}", "open"))
-        } + Triple("showall", "Show all", "maximize")
-        val w2 = (widthDp - 2 * pad - (ws.size - 1) * S.xs) / ws.size
-        ws.forEachIndexed { i, (id, label, icon) ->
-            val r = Rect2(pad + i * (w2 + S.xs), pad + rowH + S.xs, w2, rowH)
-            button(id, r, label)
-            val s = Controls.state(ctx, this, id)
-            Controls.button(ctx, f, r, s, ControlStyle.GHOST, radius = GlassTokens.Radius.card)
-            val lift = com.deskvr.core.ui.ControlVisual.of(s.hover, s.press, ctx.reduceMotion).liftMm
-            ctx.batch.icon(f, icon, r.cx, r.cy - 14f, GlassTokens.Size.iconLg, C.textPrimary, z = lift + 0.5f)
-            ctx.batch.text(f, label, r.cx, r.cy + 26f, TextStyle.CAPTION, C.textPrimary, Align.CENTER, maxW = r.w - 8f, z = lift + 0.5f)
-        }
         items.forEachIndexed { i, (id, label, icon) ->
-            val r = Rect2(pad + i * (w + S.xs), pad, w, rowH)
-            button(id, r, label)
+            tile(ctx, f, id, Rect2(pad + i * (w + S.xs), pad, w, layoutH), label, null, icon, false)
+        }
+        // Scenes: the whole world (screens, sizes, apps, place). Open one, or save what you see into one.
+        val ty = pad + layoutH + S.xs
+        ctx.batch.text(f, "Scenes", pad, ty + titleH / 2f + 4f, TextStyle.LABEL, C.textPrimary, Align.LEFT, maxW = widthDp / 2f)
+        val cols = Scenes.SLOTS + 1
+        val wc = (widthDp - 2 * pad - (cols - 1) * S.xs) / cols
+        val sy = ty + titleH
+        for (i in 0 until Scenes.SLOTS) {
+            val x = pad + i * (wc + S.xs)
+            val name = names.getOrElse(i) { Scenes.defaultName(i) }
+            tile(ctx, f, "ws.load.$i", Rect2(x, sy, wc, sceneH), name, summaries.getOrElse(i) { "" }, "layouts", i == active)
+            tile(ctx, f, "ws.save.$i", Rect2(x, sy + sceneH + S.xs, wc, saveH), "Save here", null, "save", false, small = true)
+        }
+        tile(ctx, f, "showall", Rect2(pad + Scenes.SLOTS * (wc + S.xs), sy, wc, sceneH + S.xs + saveH), "Show all", "Bring back minimized screens", "maximize", false)
+        ctx.batch.text(f, "Swipe an open palm sideways for the next scene, or say \"Jarvis, switch to Film\"",
+            widthDp / 2f, heightDp - pad - hintH / 2f + 4f, TextStyle.CAPTION, ctx.textSecondary, Align.CENTER, maxW = widthDp - 2 * pad)
+    }
+
+    private fun tile(ctx: UiCtx, f: Frame, id: String, r: Rect2, label: String, sub: String?, icon: String, selected: Boolean, small: Boolean = false) {
+        button(id, r, label)
+        val s = Controls.state(ctx, this, id)
+        Controls.button(ctx, f, r, s, if (selected) ControlStyle.SELECTED else ControlStyle.GHOST, radius = GlassTokens.Radius.card)
+        val lift = com.deskvr.core.ui.ControlVisual.of(s.hover, s.press, ctx.reduceMotion).liftMm
+        val fg = if (selected) C.onSelected else C.textPrimary
+        if (small) {
+            ctx.batch.icon(f, icon, r.cx, r.cy - 10f, GlassTokens.Size.iconMd, fg, z = lift + 0.5f)
+            ctx.batch.text(f, label, r.cx, r.cy + 20f, TextStyle.CAPTION, fg, Align.CENTER, maxW = r.w - 8f, z = lift + 0.5f)
+            return
+        }
+        val iconY = if (sub == null) r.cy - 14f else r.cy - 30f
+        ctx.batch.icon(f, icon, r.cx, iconY, GlassTokens.Size.iconLg, fg, z = lift + 0.5f)
+        ctx.batch.text(f, label, r.cx, iconY + 40f, if (sub == null) TextStyle.CAPTION else TextStyle.LABEL, fg, Align.CENTER, maxW = r.w - 8f, z = lift + 0.5f)
+        if (sub != null) ctx.batch.text(f, sub, r.cx, iconY + 66f, TextStyle.CAPTION, if (selected) C.onSelected else ctx.textSecondary,
+            Align.CENTER, maxW = r.w - 8f, z = lift + 0.5f)
+    }
+}
+
+// =====================================================================================================
+// Environments popover
+// =====================================================================================================
+
+/** Pick where you are: your real room (camera) or a virtual place. Rows of five cards. */
+class EnvironmentsPanel : GlassPanel(1000f, 230f) {
+    /** core.env.Environment name of the chosen place. */
+    var chosen: String = "ROOM"
+    /** A place is being prepared (about a second the first time). */
+    var preparing: String? = null
+    var doubleTapOn = true
+
+    private val pad = S.md
+    private val hintH = 34f
+    private val cardH = 124f
+    /** Cards per row: 5, so the places sit in three rows and every card stays big enough to pinch. */
+    private val perRow = 5
+
+    init {
+        val rows = (com.deskvr.core.env.Environment.entries.size + perRow - 1) / perRow
+        heightDp = 2 * pad + rows * cardH + (rows - 1) * S.xs + hintH
+    }
+
+    override fun content(ctx: UiCtx, f: Frame) {
+        glassBackground(ctx, f)
+        val items = com.deskvr.core.env.Environment.entries
+        val w = (widthDp - 2 * pad - (perRow - 1) * S.xs) / perRow
+        items.forEachIndexed { i, env ->
+            val id = "env.${env.name}"
+            val row = i / perRow
+            val col = i % perRow
+            // Centre a short last row.
+            val inRow = minOf(perRow, items.size - row * perRow)
+            val x0 = (widthDp - (inRow * w + (inRow - 1) * S.xs)) / 2f
+            val r = Rect2(x0 + col * (w + S.xs), pad + row * (cardH + S.xs), w, cardH)
+            button(id, r, env.label)
             val s = Controls.state(ctx, this, id)
-            Controls.button(ctx, f, r, s, ControlStyle.GHOST, radius = GlassTokens.Radius.card)
+            val selected = env.name == chosen
+            Controls.button(ctx, f, r, s, if (selected) ControlStyle.SELECTED else ControlStyle.GHOST, radius = GlassTokens.Radius.card)
             val lift = com.deskvr.core.ui.ControlVisual.of(s.hover, s.press, ctx.reduceMotion).liftMm
-            ctx.batch.icon(f, icon, r.cx, r.cy - 14f, GlassTokens.Size.iconLg, C.textPrimary, z = lift + 0.5f)
-            ctx.batch.text(f, label, r.cx, r.cy + 26f, TextStyle.CAPTION, C.textPrimary, Align.CENTER, maxW = r.w - 8f, z = lift + 0.5f)
+            val fg = if (selected) C.onSelected else C.textPrimary
+            ctx.batch.icon(f, env.icon, r.cx, r.cy - 28f, GlassTokens.Size.iconLg, fg, z = lift + 0.5f)
+            ctx.batch.text(f, env.label, r.cx, r.cy + 8f, TextStyle.LABEL, fg, Align.CENTER, maxW = r.w - 12f, z = lift + 0.5f)
+            val sub = if (preparing == env.name) "Getting ready..." else env.blurb
+            ctx.batch.text(f, sub, r.cx, r.cy + 34f, TextStyle.CAPTION, if (selected) C.onSelected else ctx.textSecondary, Align.CENTER,
+                maxW = r.w - 12f, z = lift + 0.5f)
+        }
+        val hint = if (doubleTapOn) "Double-tap the side of your goggles to see your real room, and again to go back"
+            else "Double-tap to see your room is off (Settings)"
+        ctx.batch.text(f, hint, widthDp / 2f, heightDp - pad - hintH / 2f + 4f, TextStyle.CAPTION, ctx.textSecondary, Align.CENTER, maxW = widthDp - 2 * pad)
+    }
+}
+
+// =====================================================================================================
+// Tabletop (under the floating model of your setup)
+// =====================================================================================================
+
+/** Under the tabletop model: keep or undo the moves, and open or save whole layouts (the workspaces). */
+class TabletopPanel : GlassPanel(1120f, 150f) {
+    var names: List<String> = List(Scenes.SLOTS) { Scenes.defaultName(it) }
+    var summaries: List<String> = List(Scenes.SLOTS) { "Empty" }
+    var active: Int = -1
+    /** Shown above the buttons: what to do. */
+    var hint = "Pinch a little screen and drag it. Close your hand or press Done to keep it."
+
+    override fun content(ctx: UiCtx, f: Frame) {
+        glassBackground(ctx, f)
+        val pad = S.md
+        val hintH = 30f
+        val items = listOf(Triple("tt.done", "Done", "check"), Triple("tt.cancel", "Undo moves", "back")) +
+            (0 until Scenes.SLOTS).map { Triple("tt.load.$it", names.getOrElse(it) { Scenes.defaultName(it) }, "layouts") } +
+            Triple("tt.save", if (active in 0 until Scenes.SLOTS) "Save to ${names.getOrElse(active) { "" }}" else "Save scene", "save")
+        val rowH = heightDp - 2 * pad - hintH
+        val w = (widthDp - 2 * pad - (items.size - 1) * S.xs) / items.size
+        ctx.batch.text(f, hint, widthDp / 2f, pad + hintH / 2f - 2f, TextStyle.CAPTION, ctx.textSecondary, Align.CENTER, maxW = widthDp - 2 * pad)
+        items.forEachIndexed { i, (id, label, icon) ->
+            val r = Rect2(pad + i * (w + S.xs), pad + hintH, w, rowH)
+            button(id, r, label)
+            val st = Controls.state(ctx, this, id)
+            val selected = id == "tt.load.$active"
+            Controls.button(ctx, f, r, st, when { id == "tt.done" -> ControlStyle.PRIMARY; selected -> ControlStyle.SELECTED; else -> ControlStyle.GHOST },
+                radius = GlassTokens.Radius.card)
+            val lift = com.deskvr.core.ui.ControlVisual.of(st.hover, st.press, ctx.reduceMotion).liftMm
+            val fg = if (id == "tt.done" || selected) C.onSelected else C.textPrimary
+            ctx.batch.icon(f, icon, r.cx, r.cy - 12f, GlassTokens.Size.iconMd, fg, z = lift + 0.5f)
+            ctx.batch.text(f, label, r.cx, r.cy + 20f, TextStyle.CAPTION, fg, Align.CENTER, maxW = r.w - 8f, z = lift + 0.5f)
+        }
+    }
+}
+
+// =====================================================================================================
+// Third-person camera (under the floating camera)
+// =====================================================================================================
+
+/** Controls for the floating camera: record from it, how it frames you, lens, put it back, remove it. */
+class CameraPanel : GlassPanel(860f, 150f) {
+    var recording = false
+    var recordingText = ""
+    var framingLabel = "Me + my screens"
+    var lensLabel = "Normal lens"
+
+    override fun content(ctx: UiCtx, f: Frame) {
+        glassBackground(ctx, f)
+        val pad = S.md
+        val hintH = 30f
+        val hint = if (recording) "Recording from the camera  $recordingText" else "Pinch the camera and drag it anywhere. It keeps pointing at you."
+        ctx.batch.text(f, hint, widthDp / 2f, pad + hintH / 2f - 2f, TextStyle.CAPTION, if (recording) C.danger else ctx.textSecondary,
+            Align.CENTER, maxW = widthDp - 2 * pad)
+        val items = listOf(
+            Triple("cam.rec", if (recording) "Stop" else "Record", if (recording) "stop" else "record"),
+            Triple("cam.framing", framingLabel, "camera3p"),
+            Triple("cam.lens", lensLabel, "lens"),
+            Triple("cam.reset", "Behind my shoulder", "recenter"),
+            Triple("cam.remove", "Remove camera", "close"),
+        )
+        val rowH = heightDp - 2 * pad - hintH
+        val w = (widthDp - 2 * pad - (items.size - 1) * S.xs) / items.size
+        items.forEachIndexed { i, (id, label, icon) ->
+            val r = Rect2(pad + i * (w + S.xs), pad + hintH, w, rowH)
+            button(id, r, label)
+            val st = Controls.state(ctx, this, id)
+            val style = if (id == "cam.rec") (if (recording) ControlStyle.DANGER else ControlStyle.PRIMARY) else ControlStyle.GHOST
+            Controls.button(ctx, f, r, st, style, radius = GlassTokens.Radius.card)
+            val lift = com.deskvr.core.ui.ControlVisual.of(st.hover, st.press, ctx.reduceMotion).liftMm
+            val fg = if (id == "cam.rec") C.onSelected else C.textPrimary
+            ctx.batch.icon(f, icon, r.cx, r.cy - 12f, GlassTokens.Size.iconMd, fg, z = lift + 0.5f)
+            ctx.batch.text(f, label, r.cx, r.cy + 20f, TextStyle.CAPTION, fg, Align.CENTER, maxW = r.w - 8f, z = lift + 0.5f)
         }
     }
 }
@@ -499,4 +683,64 @@ class PcPickerPanel : GlassPanel(760f, 400f) {
     }
 
     companion object { const val MAX_TILES = 12 }
+}
+
+// =====================================================================================================
+// DeX mode: the phone's apps
+// =====================================================================================================
+
+/** One app tile: [id] is "dexapp:N" (index into the scene's ordered list). */
+data class DexAppTile(val id: String, val label: String)
+
+/**
+ * DeX mode's app library: the phone's apps (recent first, then A-Z) a page at a time. A pinch on a
+ * tile opens the app on the DeX desktop, or in its own floating window when "Own window" is chosen.
+ * Generic icons only: no app logos are drawn (brand marks stay out of DeskVR's UI).
+ */
+class DexAppsPanel : GlassPanel(760f, 400f) {
+    var tiles: List<DexAppTile> = emptyList()
+    var page = 0
+    var pages = 1
+    var ownWindow = false
+    /** Opened from the phone screen: apps open there, so the desktop / own-window choice is hidden. */
+    var forPhone = false
+    var message: String = ""
+
+    override fun content(ctx: UiCtx, f: Frame) {
+        val pad = S.lg
+        val b = ctx.batch
+        val cols = 3
+        val tileH = 60f
+        val rows = (tiles.size + cols - 1) / cols
+        val top = pad + 30f + S.md
+        heightDp = top + (GlassTokens.Size.targetPrimary + S.md) + rows.coerceAtLeast(1) * (tileH + S.sm) + 28f + pad
+        glassBackground(ctx, f)
+        b.text(f, if (forPhone) "Open on your phone screen" else "Phone apps", pad, pad + 15f, TextStyle.TITLE, C.textPrimary)
+        b.text(f, "Page ${page + 1} of $pages", widthDp - pad - 110f, pad + 15f, TextStyle.CAPTION, ctx.textSecondary)
+        // Top row: where apps open, and paging. Big targets: aimed with one hand while holding the phone.
+        val bw = (widthDp - 2 * pad - 3 * S.sm) / 4f
+        val ids = listOf("dex.desk", "dex.own", "dex.prev", "dex.next")
+        val labels = listOf("On desktop", "Own window", "Back", "More")
+        val icons = listOf("pc", "window", "back", "chevronRight")
+        for (i in 0 until 4) {
+            if (forPhone && i < 2) continue // apps always open full screen on the phone screen
+            val r = Rect2(pad + i * (bw + S.sm), top, bw, GlassTokens.Size.targetPrimary)
+            button(ids[i], r, labels[i])
+            val style = when (i) {
+                0 -> if (!ownWindow) ControlStyle.SELECTED else ControlStyle.DEFAULT
+                1 -> if (ownWindow) ControlStyle.SELECTED else ControlStyle.DEFAULT
+                else -> ControlStyle.DEFAULT
+            }
+            Controls.button(ctx, f, r, Controls.state(ctx, this, ids[i]), style, icon = icons[i], label = labels[i])
+        }
+        val y0 = top + GlassTokens.Size.targetPrimary + S.md
+        val tileW = (widthDp - 2 * pad - (cols - 1) * S.sm) / cols
+        tiles.forEachIndexed { i, t ->
+            val r = Rect2(pad + (i % cols) * (tileW + S.sm), y0 + (i / cols) * (tileH + S.sm), tileW, tileH)
+            button(t.id, r, t.label)
+            Controls.tile(ctx, f, r, Controls.state(ctx, this, t.id), false, if (forPhone) "phone" else "window", t.label.take(24),
+                if (forPhone) "Phone screen" else if (ownWindow) "Own window" else "Desktop", null)
+        }
+        if (message.isNotEmpty()) b.text(f, message, pad, heightDp - pad - 6f, TextStyle.CAPTION, ctx.textSecondary, maxW = widthDp - 2 * pad)
+    }
 }

@@ -41,6 +41,17 @@ class RenderTarget(val width: Int, val height: Int, depth: Boolean, val mipmappe
         GLES30.glViewport(0, 0, width, height)
     }
 
+    /**
+     * Tells the GPU this target's depth is not needed after the eye is drawn. On the phone's tiled GPU the
+     * depth of every tile is otherwise written out to memory each frame (about 11 MB an eye at 1.5x, 1.6 GB/s
+     * at 72 fps) and never read again: memory traffic is a large share of the GPU's heat. The picture is unchanged.
+     * Call with this target still bound, after the last draw into it.
+     */
+    fun invalidateDepth() {
+        if (depthRb == 0) return
+        GLES30.glInvalidateFramebuffer(GLES30.GL_FRAMEBUFFER, 1, DEPTH_ONLY, 0)
+    }
+
     fun generateMipmaps() {
         if (!mipmapped) return
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texture)
@@ -51,5 +62,9 @@ class RenderTarget(val width: Int, val height: Int, depth: Boolean, val mipmappe
         GLES30.glDeleteFramebuffers(1, intArrayOf(fbo), 0)
         GlUtil.deleteTexture(texture)
         if (depthRb != 0) GLES30.glDeleteRenderbuffers(1, intArrayOf(depthRb), 0)
+    }
+
+    companion object {
+        private val DEPTH_ONLY = intArrayOf(GLES30.GL_DEPTH_ATTACHMENT)
     }
 }

@@ -4,8 +4,10 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Rect
 import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CameraMetadata
 import android.util.Log
+import android.util.Range
 import android.util.Size
 import android.util.SizeF
 import androidx.camera.camera2.interop.Camera2CameraInfo
@@ -52,12 +54,17 @@ class CameraController(
     private val lifecycleOwner: LifecycleOwner,
     private val lens: CameraLens,
     private val targetRotation: Int,
+    /** Passthrough picture size: 1920 x 1440 (true) or 1280 x 960. */
+    private val highRes: Boolean = true,
 ) {
     private val analysisExecutor: Executor = Executors.newSingleThreadExecutor { Thread(it, "deskvr-analysis") }
     private var provider: ProcessCameraProvider? = null
     var camera: Camera? = null
         private set
     var description: CameraDescription? = null
+        private set
+    /** Passthrough picture size CameraX actually chose (for the performance report). */
+    var previewSize: Size? = null
         private set
 
     fun start(
@@ -102,7 +109,16 @@ class CameraController(
             .setResolutionSelector(
                 ResolutionSelector.Builder()
                     .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
-                    .setResolutionStrategy(ResolutionStrategy(Size(1280, 960), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER))
+                    // 1920 x 1440: in the headset the camera picture spans ~70 of the eye's 90 degrees, i.e.
+                    // ~1370 px of a 1.5x supersampled eye buffer, so 1280 wide was being stretched and
+                    // 1920 is shrunk a little (sharp, no shimmer). Larger 4:3 sizes (4000 x 3000) would be
+                    // shrunk 3x by a texture that can't have mipmaps: more heat and shimmer, no extra
+                    // detail the 2340 x 1080 screen can show. CLOSEST_LOWER keeps 30 fps on phones whose
+                    // next size up only runs slower.
+                    .setResolutionStrategy(
+                        if (highRes) ResolutionStrategy(Size(1920, 1440), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER)
+                        else ResolutionStrategy(Size(1280, 960), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER),
+                    )
                     .build(),
             )
         val analysisBuilder = ImageAnalysis.Builder()
@@ -119,14 +135,23 @@ class CameraController(
             Camera2Interop.Extender(previewBuilder).setPhysicalCameraId(physicalId)
             Camera2Interop.Extender(analysisBuilder).setPhysicalCameraId(physicalId)
         }
+        // Hand tracking: in a dim room auto-exposure drops to ~15 fps with long, blurry exposures, which
+        // halves the tracking rate and smears fast fingers. Hold 30 fps when the camera offers it.
+        val fixedFps = steadyFpsRange(chosen)
+        for (b in listOf(Camera2Interop.Extender(previewBuilder), Camera2Interop.Extender(analysisBuilder))) {
+            if (fixedFps != null) b.setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fixedFps)
+            // Digital stabilisation shifts and crops the picture, so hands would no longer line up with where they are.
+            b.setCaptureRequestOption(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
+        }
         val preview = previewBuilder.build().also { it.setSurfaceProvider(surfaceProvider) }
         val analysis = analysisBuilder.build().also { it.setAnalyzer(analysisExecutor, analyzer) }
         val cam = p.bindToLifecycle(lifecycleOwner, selector, preview, analysis)
         camera = cam
         val res = analysis.resolutionInfo?.resolution ?: Size(640, 480)
+        previewSize = preview.resolutionInfo?.resolution
         val desc = describe(chosen, physicalId, res.width, res.height)
         description = desc
-        Log.i(TAG, "Camera ${desc.cameraId} physical=${desc.physicalId} analysis=${res.width}x${res.height} " +
+        Log.i(TAG, "Camera ${desc.cameraId} physical=${desc.physicalId} preview=$previewSize analysis=${res.width}x${res.height} " +
             "intrinsics=${desc.rawIntrinsics} (${desc.intrinsicsSource}) hfov=${desc.rawIntrinsics.horizontalFovDeg}")
         return desc
     }
@@ -134,6 +159,14 @@ class CameraController(
     fun stop() {
         provider?.unbindAll()
         camera = null
+    }
+
+    /** A fixed 30 fps range ([30, 30]) if the camera lists one, else the 30-capped range with the highest floor. */
+    private fun steadyFpsRange(info: CameraInfo): Range<Int>? {
+        val ranges = Camera2CameraInfo.from(info).getCameraCharacteristic(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+            ?: return null
+        return ranges.firstOrNull { it.lower == 30 && it.upper == 30 }
+            ?: ranges.filter { it.upper == 30 && it.lower >= 20 }.maxByOrNull { it.lower }
     }
 
     private fun focalLength(info: CameraInfo): Float? =

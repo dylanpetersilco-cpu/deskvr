@@ -2,8 +2,10 @@ package com.deskvr.vr
 
 import android.opengl.GLSurfaceView
 import android.os.Build
+import android.content.pm.ActivityInfo
 import android.os.Bundle
 import android.util.Log
+import com.deskvr.diag.PerfReportFile
 import android.view.KeyEvent
 import android.view.Surface
 import android.view.SurfaceHolder
@@ -13,11 +15,16 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
+import com.deskvr.BuildConfig
+import com.deskvr.camera.ArCoreCamera
 import com.deskvr.camera.CameraController
 import com.deskvr.camera.Passthrough
 import com.deskvr.core.config.DeskVrSettings
+import com.deskvr.core.config.HandCompute
+import com.deskvr.core.config.StartMode
 import com.deskvr.feedback.Feedback
 import com.deskvr.hand.HandTracker
+import com.deskvr.hand.RemoteHands
 import com.deskvr.head.HeadTracker
 import com.deskvr.input.DictationController
 import com.deskvr.net.PcApi
@@ -42,7 +49,15 @@ class VrActivity : ComponentActivity(), SceneHost {
     private lateinit var dictation: DictationController
     private val passthrough = Passthrough()
     private var camera: CameraController? = null
+    /** Position tracking (Settings): ARCore owns the camera instead of CameraX. */
+    private var ar: ArCoreCamera? = null
+    private var arFailed = false
+    private var surfaceReady = false
+    /** Double-tap on the goggles: fades your real room in and out over a virtual environment. */
+    private lateinit var taps: com.deskvr.env.TapSensor
     @Volatile private var settings = DeskVrSettings()
+    /** Phone-only DeX mode, chosen on the start screen (no PC is contacted at all). */
+    private var dexMode = false
     @Volatile private var displayRotation = Surface.ROTATION_90
     @Volatile private var widthMeters = 0.15f
     @Volatile private var headroom = Float.NaN
@@ -53,6 +68,19 @@ class VrActivity : ComponentActivity(), SceneHost {
         Log.i(TAG, "Starting VR on ${Build.MANUFACTURER} ${Build.MODEL}")
         repo = SettingsRepository(applicationContext)
         settings = repo.loadBlocking()
+        dexMode = intent?.getStringExtra(EXTRA_MODE) == StartMode.DEX.name
+        Log.i(TAG, "Mode: ${if (dexMode) "DeX (phone only)" else "Windows PC"}")
+        // CI only (debug builds): the emulator runs DeskVR's arm64 code through ARM translation, which aborts
+        // inside MediaPipe's inference (a CPU register it can't emulate), so the launch check runs with hands off.
+        if (BuildConfig.DEBUG && intent?.getBooleanExtra(EXTRA_CI_NO_HANDS, false) == true) {
+            settings = settings.copy(handTrackingEnabled = false)
+        }
+        // Whichever way round the phone sits in the goggles, the phone's own gravity sensor picks the landscape
+        // that is upright (16 Dec: the saved "buttons facing down" no longer matched how the phone sat, so the
+        // camera picture and head tracking were 180 degrees out and the screens looked "sideways").
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        passthrough.extraTurnDeg = settings.cameraTurnDeg
+        passthrough.mirror = settings.cameraMirror
 
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -65,20 +93,30 @@ class VrActivity : ComponentActivity(), SceneHost {
 
         @Suppress("DEPRECATION")
         displayRotation = windowManager.defaultDisplay.rotation
+        passthrough.displayRotationDegrees = rotationDegrees(displayRotation)
         val dm = resources.displayMetrics
         val dpi = (dm.xdpi + dm.ydpi) / 2f
         widthMeters = maxOf(dm.widthPixels, dm.heightPixels) / dpi * 0.0254f
 
         head = HeadTracker(this) { displayRotation }
         hands = HandTracker(applicationContext)
+        hands.enabled = settings.handTrackingEnabled
+        hands.preferGpu = settings.handModelGpu
         val pcApi = PcApi({ settings.pcEffectiveHost }, { settings.pcPort }, { settings.pcToken }, { settings.pcCertPin }) { fp ->
             // Paired before the encrypted link existed (or by typing a token): keep the PC's key from now on.
             settings = settings.copy(pcCertPin = fp)
             lifecycleScope.launch(Dispatchers.IO) { repo.savePcCertPin(fp) }
         }
         val feedback = Feedback(this)
-        scene = VrScene(this, settings, head, hands, passthrough, feedback, pcApi, this)
+        taps = com.deskvr.env.TapSensor(this) { glView.queueEvent { scene.onHeadsetDoubleTap() } }
+        scene = VrScene(this, settings, head, hands, passthrough, feedback, pcApi, this, dexMode)
+        // Thin client: the hand model runs on the PC when paired; the phone's own model loads only if the PC can't.
+        // DeX mode has no PC: hands are always found on the phone.
+        val handsOnPc = !dexMode && settings.handCompute == HandCompute.PC && pcApi.configured
+        if (handsOnPc) hands.remote = RemoteHands(pcApi) { scene.pcControlPort() }
         if (intent?.getBooleanExtra(EXTRA_CALIBRATE, false) == true) scene.startCalibration()
+        // CI only: the emulator check also runs cinema mode, the tabletop and the third-person camera.
+        if (BuildConfig.DEBUG && intent?.getBooleanExtra(EXTRA_CI_NO_HANDS, false) == true) scene.ciExerciseNewFeatures()
         dictation = DictationController(this,
             onText = { text -> glView.queueEvent { scene.typeText(text) } },
             onState = { listening, msg -> glView.queueEvent { scene.setListening(listening, msg) } },
@@ -86,12 +124,13 @@ class VrActivity : ComponentActivity(), SceneHost {
 
         glView = GLSurfaceView(this).apply {
             setEGLContextClientVersion(3)
-            setEGLConfigChooser(8, 8, 8, 8, 16, 0)
+            // RGBA8888 + depth, recordable when the phone allows: "Record" draws the same GL context into the video encoder.
+            setEGLConfigChooser(com.deskvr.record.RecordableConfigChooser())
             preserveEGLContextOnPause = true
             setRenderer(object : GLSurfaceView.Renderer {
                 override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
                     scene.onSurfaceCreated()
-                    runOnUiThread { startCamera() }
+                    runOnUiThread { surfaceReady = true; startCamera() }
                 }
                 override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) = scene.onSurfaceChanged(width, height)
                 override fun onDrawFrame(gl: GL10?) = scene.onDrawFrame()
@@ -106,13 +145,45 @@ class VrActivity : ComponentActivity(), SceneHost {
         })
         setContentView(glView)
         setRefreshRate(settings.effective().refreshHz)
-        hands.start()
+        hands.start(lazy = handsOnPc)
         hands.lastError?.let { Log.e(TAG, it) }
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        @Suppress("DEPRECATION")
+        val r = windowManager.defaultDisplay.rotation
+        if (r != displayRotation) {
+            Log.i(TAG, "Display rotation now $r")
+            displayRotation = r
+            passthrough.displayRotationDegrees = rotationDegrees(r)
+            ar?.displayRotationChanged()
+        }
+    }
+
+    private fun rotationDegrees(r: Int) = when (r) {
+        Surface.ROTATION_90 -> 90; Surface.ROTATION_180 -> 180; Surface.ROTATION_270 -> 270; else -> 0
     }
 
     private fun startCamera() {
         if (camera != null) return
-        val c = CameraController(this, this, settings.cameraLens, displayRotation)
+        if (settings.positionTracking && !arFailed) {
+            val a = ar ?: ArCoreCamera(this, hands, passthrough, { displayRotation }, settings.passthroughHighRes).also { created ->
+                created.onCameraDescribed = { desc -> scene.onCameraReady(desc) }
+                ar = created
+            }
+            if (a.running) return
+            when (a.start()) {
+                ArCoreCamera.Start.RUNNING -> { scene.arCamera = a; return }
+                ArCoreCamera.Start.INSTALLING -> return // Play Store is open; onResume tries again
+                ArCoreCamera.Start.FAILED -> {
+                    arFailed = true
+                    scene.arCamera = null
+                    scene.notice("Position tracking is off: ${a.lastError}. Using head rotation only.")
+                }
+            }
+        }
+        val c = CameraController(this, this, settings.cameraLens, displayRotation, settings.passthroughHighRes)
         camera = c
         c.start(
             passthrough.surfaceProvider(this), hands,
@@ -124,13 +195,25 @@ class VrActivity : ComponentActivity(), SceneHost {
     override fun onResume() {
         super.onResume()
         head.start()
+        taps.start()
         thermal.start()
         glView.onResume()
+        // ARCore is resumed by hand (CameraX follows the activity's lifecycle by itself).
+        if (surfaceReady && settings.positionTracking && camera == null) startCamera()
+        scene.startEventPolling()
     }
 
     override fun onPause() {
+        // Leaving VR (home button, phone call, screen off) ends a recording and saves what was recorded.
+        scene.stopRecording("VR paused")
         glView.onPause()
+        // The GL thread is paused now, so the scene's numbers can be read safely.
+        val report = scene.perfReport()
+        Thread { try { PerfReportFile.save(this, report) } catch (e: Exception) { Log.w("DeskVR-Perf", "not saved", e) } }.start()
+        ar?.pause()
+        scene.stopEventPolling()
         head.stop()
+        taps.stop()
         thermal.stop()
         dictation.stop()
         super.onPause()
@@ -138,9 +221,14 @@ class VrActivity : ComponentActivity(), SceneHost {
 
     override fun onDestroy() {
         camera?.stop()
+        ar?.release()
+        hands.remote?.close()
         hands.close()
         dictation.release()
         glView.queueEvent { scene.release() }
+        // Leaving VR (DeX mode, or PC mode with the phone screen open): the helper removes its phone
+        // displays (and closes the apps on them), so nothing keeps drawing in the background.
+        if (isFinishing) { com.deskvr.content.DexDisplayContent.forgetAll(); com.deskvr.dex.DexBridge.shutdown() }
         super.onDestroy()
     }
 
@@ -178,10 +266,10 @@ class VrActivity : ComponentActivity(), SceneHost {
     }
 
     override fun saveLayout(text: String) {
-        lifecycleScope.launch(Dispatchers.IO) { repo.saveLayout(text) }
+        lifecycleScope.launch(Dispatchers.IO) { repo.saveLayout(text, dexMode) }
     }
 
-    override fun loadLayout(): String = repo.loadLayoutBlocking()
+    override fun loadLayout(): String = repo.loadLayoutBlocking(dexMode)
 
     override fun saveWorkspace(slot: Int, text: String) {
         lifecycleScope.launch(Dispatchers.IO) { repo.saveWorkspace(slot, text) }
@@ -215,6 +303,10 @@ class VrActivity : ComponentActivity(), SceneHost {
 
     override fun thermalStatus(): Int = thermal.status
 
+    override fun displayRefreshHz(): Float = try {
+        @Suppress("DEPRECATION") windowManager.defaultDisplay.refreshRate
+    } catch (_: Exception) { 0f }
+
     override fun thermalHeadroom(): Float {
         val now = System.currentTimeMillis()
         if (now - lastHeadroomMs > 2000) { lastHeadroomMs = now; headroom = thermal.headroom() }
@@ -227,6 +319,9 @@ class VrActivity : ComponentActivity(), SceneHost {
         private const val TAG = "DeskVR"
         /** Intent extra: start the reach calibration as soon as VR opens. */
         const val EXTRA_CALIBRATE = "com.deskvr.CALIBRATE"
+        /** StartMode name: "PC" (default) or "DEX". */
+        const val EXTRA_MODE = "com.deskvr.MODE"
+        const val EXTRA_CI_NO_HANDS = "deskvr.ci_no_hands"
     }
 
     // Battery and volume come from sticky system state; safe to read from the GL thread.
@@ -237,6 +332,12 @@ class VrActivity : ComponentActivity(), SceneHost {
         val st = i.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1)
         val pct = if (level >= 0 && scale > 0) level * 100 / scale else -1
         return pct to (st == android.os.BatteryManager.BATTERY_STATUS_CHARGING || st == android.os.BatteryManager.BATTERY_STATUS_FULL)
+    }
+
+    override fun batteryTempC(): Float {
+        val i = registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED)) ?: return Float.NaN
+        val t = i.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)
+        return if (t == Int.MIN_VALUE) Float.NaN else t / 10f
     }
 
     private val audio by lazy { getSystemService(android.media.AudioManager::class.java) }

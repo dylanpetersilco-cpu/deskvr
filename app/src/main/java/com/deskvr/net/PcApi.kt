@@ -156,8 +156,8 @@ class PcApi(
         .build()
 
     /** H.264 stream of one Windows display (`/video`). Windows (app windows) have no H.264 path. */
-    fun videoUrl(monitor: Int, width: Int, height: Int, fps: Int, kbps: Int): HttpUrl = baseUrl("video").newBuilder()
-        .addQueryParameter("monitor", monitor.toString())
+    fun videoUrl(monitor: Int, width: Int, height: Int, fps: Int, kbps: Int, window: Long? = null): HttpUrl = baseUrl("video").newBuilder()
+        .apply { if (window != null) addQueryParameter("source", "window:$window") else addQueryParameter("monitor", monitor.toString()) }
         .addQueryParameter("w", width.toString())
         .addQueryParameter("h", height.toString())
         .addQueryParameter("fps", fps.toString())
@@ -244,6 +244,101 @@ class PcApi(
             val text = r.body.string()
             if (!r.isSuccessful) throw IllegalStateException(text.ifBlank { "PC answered ${r.code}" })
             return JSONObject(text).optString("message", "Confirm on your PC.")
+        }
+    }
+
+    /** Opens the hand-tracking WebSocket: camera pictures go to the PC, hand points come back. */
+    fun openHands(controlPort: Int, listener: WebSocketListener): WebSocket {
+        val url = HttpUrl.Builder().scheme("https").host(host().trim()).port(controlPort)
+            .addPathSegment("hands").addQueryParameter("token", token().trim()).build()
+        return client.newWebSocket(Request.Builder().url(url.toString().replaceFirst("https", "wss")).build(), listener)
+    }
+
+    /** Opens the "Show VR view" link: the PC says when to send, the headset's view goes to the PC as H.264. */
+    fun openMirror(controlPort: Int, listener: WebSocketListener): WebSocket {
+        val url = HttpUrl.Builder().scheme("https").host(host().trim()).port(controlPort)
+            .addPathSegment("mirror").addQueryParameter("token", token().trim()).build()
+        return client.newWebSocket(Request.Builder().url(url.toString().replaceFirst("https", "wss")).build(), listener)
+    }
+
+    /** Client for the long poll: waits up to 20 s on the PC, so it needs a longer read timeout. */
+    private val pollClient: OkHttpClient by lazy { client.newBuilder().readTimeout(30, TimeUnit.SECONDS).build() }
+
+    /**
+     * Blocking long poll for PC keyboard shortcuts (GET /events). Returns (latest seq, commands newer
+     * than [after]); [after] < 0 asks only for the current seq (old key presses are never replayed).
+     */
+    fun pollEvents(after: Long): Pair<Long, List<String>> {
+        val url = baseUrl("events").newBuilder().addQueryParameter("after", after.toString()).build()
+        pollClient.newCall(Request.Builder().url(url).build()).execute().use { r ->
+            if (!r.isSuccessful) throw IllegalStateException("PC answered ${r.code}")
+            val o = JSONObject(r.body.string())
+            val ev = o.optJSONArray("events")
+            val cmds = ArrayList<String>()
+            if (ev != null) for (i in 0 until ev.length()) ev.optJSONObject(i)?.optString("command")?.takeIf { it.isNotEmpty() }?.let { cmds += it }
+            return o.optLong("seq", after) to cmds
+        }
+    }
+
+    /**
+     * Blocking: the PC's own measured load and per-display encode timings from `/stats`, for the session
+     * performance report. Keys are metric names; only numbers the PC actually measured are present.
+     */
+    fun fetchLoad(): Map<String, Float> {
+        client.newCall(Request.Builder().url(baseUrl("stats")).build()).execute().use { r ->
+            if (!r.isSuccessful) throw IllegalStateException("PC answered ${r.code}")
+            val o = JSONObject(r.body.string())
+            val out = LinkedHashMap<String, Float>()
+            o.optJSONObject("pc")?.let { pc ->
+                fun put(key: String, name: String) { if (pc.has(key)) out[name] = pc.optDouble(key).toFloat() }
+                put("cpu_pct", "PC CPU use (%)")
+                put("gpu_3d_pct", "PC GPU 3D use (%)")
+                put("companion_cpu_pct", "PC companion CPU use (%)")
+                put("companion_mem_mb", "PC companion memory (MB)")
+                put("mem_used_pct", "PC memory in use (%)")
+            }
+            o.optJSONObject("streams")?.let { streams ->
+                for (k in streams.keys()) {
+                    val st = streams.optJSONObject(k) ?: continue
+                    if (!st.has("display")) continue
+                    val d = st.optInt("display")
+                    if (st.has("capture_ms")) out["display $d PC capture (ms)"] = st.optDouble("capture_ms").toFloat()
+                    if (st.has("encode_ms")) out["display $d PC encode (ms)"] = st.optDouble("encode_ms").toFloat()
+                }
+            }
+            return out
+        }
+    }
+
+    /** Blocking: the PC's mouse pointer onto [monitor] (keyboard-and-mouse mode, you looked at it). */
+    fun pointerTo(monitor: Int) {
+        val url = baseUrl("pointer/to").newBuilder().addQueryParameter("monitor", monitor.toString()).build()
+        client.newCall(Request.Builder().url(url).build()).execute().use { }
+    }
+
+    /** Blocking: opens [url] in the PC's browser on display [monitor]. Returns the PC's message. */
+    fun openOnPc(url: String, monitor: Int): String {
+        val u = baseUrl("open").newBuilder().addQueryParameter("url", url).addQueryParameter("monitor", monitor.toString()).build()
+        client.newCall(Request.Builder().url(u).build()).execute().use { r ->
+            val text = r.body.string()
+            if (!r.isSuccessful) throw IllegalStateException(text.ifBlank { "PC answered ${r.code}" })
+            return JSONObject(text).optString("message", "Opened on the PC")
+        }
+    }
+
+    /**
+     * Blocking: starts the PC program (Start menu app) called [name] on display [monitor]. Returns the
+     * PC's message, or null when the PC has no program by that name (or is too old to launch programs,
+     * or "Allow mouse and keyboard control" is off), so the caller opens the website instead.
+     */
+    fun launchOnPc(name: String, monitor: Int): String? {
+        val u = baseUrl("launch").newBuilder().addQueryParameter("name", name).addQueryParameter("monitor", monitor.toString()).build()
+        client.newCall(Request.Builder().url(u).build()).execute().use { r ->
+            val text = r.body.string()
+            if (r.code == 404 || r.code == 403) return null
+            if (!r.isSuccessful) throw IllegalStateException(text.ifBlank { "PC answered ${r.code}" })
+            val j = JSONObject(text)
+            return if (j.optBoolean("launched", false)) j.optString("message", "Opened on the PC") else null
         }
     }
 

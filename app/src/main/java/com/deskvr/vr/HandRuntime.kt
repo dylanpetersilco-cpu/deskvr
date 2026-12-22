@@ -16,6 +16,8 @@ import com.deskvr.core.hand.WebPoseTracker
 import com.deskvr.core.interact.GrabTarget
 import com.deskvr.core.interact.HoverResolver
 import com.deskvr.core.interact.PinchTouch
+import com.deskvr.core.interact.PrePinchAim
+import com.deskvr.core.interact.TwoFingerScroll
 import com.deskvr.core.math.Ray
 import com.deskvr.core.math.Vec3
 import com.deskvr.screens.ChromeHit
@@ -48,6 +50,12 @@ sealed class Target {
 
     /** Background of a panel: absorbs the touch but does nothing. */
     data class PanelBackground(val panel: Panel) : Target()
+
+    /** A little screen on the tabletop model (pinch and drag it to move the real screen). */
+    data class Miniature(val id: Int) : Target()
+
+    /** The floating third-person camera (pinch and drag it to move it). */
+    object CameraBody : Target()
 }
 
 data class Hit(val target: Target, val t: Float, val point: Vec3)
@@ -71,6 +79,11 @@ class HandRuntime(val hand: Hand, cfg: GestureConfig) {
     val grabHover = HoverResolver<GrabTarget>(cfg.hoverSnapDeg, cfg.hoverEnlargeDeg, cfg.hoverSwitchMs)
     val web = WebPoseTracker(cfg)
     val palmHold = HoldTimer(cfg.recenterHoldMs)
+    /** Open palm turned up (the tabletop gesture), held: see core.screens.PalmUp. */
+    val palmUpHold = HoldTimer(com.deskvr.core.screens.PalmUp.HOLD_MS, graceMs = 150L)
+    var palmUp = false
+    /** Open palm toward you swiped sideways: next / previous scene (core PalmSwipe). */
+    val palmSwipe = com.deskvr.core.hand.PalmSwipe()
 
     var present = false
     var lastSeenMs = 0L
@@ -80,6 +93,10 @@ class HandRuntime(val hand: Hand, cfg: GestureConfig) {
     var shape: HandShape? = null
     var gesture = HandGesture.NONE
     var wasPinching = false
+    /** When the current pinch began (render clock, ms). */
+    var pinchStartMs = 0L
+    /** Pinch start/end rules (fist forming, curl-no-grab); see [com.deskvr.core.interact.PinchLifecycle]. */
+    val pinchLife = com.deskvr.core.interact.PinchLifecycle()
 
     /** Landmarks predicted to the passthrough frame on screen (drives the hand mask). */
     var shown: HandLandmarks? = null
@@ -87,20 +104,34 @@ class HandRuntime(val hand: Hand, cfg: GestureConfig) {
     var world: Array<Vec3>? = null
     /** Touch ray through the pinch point (between index tip and thumb tip). */
     var touchRay: Ray? = null
+    /** Recent hover aims, so a pinch clicks where you pointed just before the fingers closed. */
+    val aim = PrePinchAim<Target>()
     /** Touch ray through the palm centre (window grabbing). */
     var palmRay: Ray? = null
+    /** Ray through the palm from the un-predicted landmarks: closing the fingers barely moves it, so pinch drags are measured on it. */
+    var steadyRay: Ray? = null
     /** 0 = hand near the body, 1 = arm stretched. */
     var reach = 0f
     /** Uncalibrated pinch point in the image (for the reach calibration). */
     var rawPinch: Pair<Float, Float>? = null
     var mask: HandMaskShape? = null
+    /** Roomier shape that carries the camera picture of the hand over the screens. */
+    var frontMask: HandMaskShape? = null
 
     var hoverTarget: Target? = null
     var touching: Touching? = null
+    /** Two-finger scroll (index + middle together, DECISIONS 129) and the screen it is scrolling. */
+    val twoFinger = TwoFingerScroll(cfg.twoFingerSlop)
+    var scrolling: Touching? = null
+    /** Ray through the point between the index and middle fingertips (two-finger scroll aim). */
+    var scrollRay: Ray? = null
     var palmProgress = 0f
+    /** This hand reads as an open palm toward you, free (not pinching or holding): one half of the two-palm recenter. */
+    var palmOpen = false
 
     fun configure(cfg: GestureConfig) {
         classifier.config = cfg; depth.config = cfg; touch.config = cfg; web.config = cfg
+        twoFinger.slop = cfg.twoFingerSlop
         palmHold.holdMs = cfg.recenterHoldMs
         gate.steadyResults = cfg.steadyResults; gate.maxNewDistanceM = cfg.maxNewHandDistanceM
         for (r in listOf(hover, grabHover)) { r.snapDeg = cfg.hoverSnapDeg; r.enlargeDeg = cfg.hoverEnlargeDeg; r.switchMs = cfg.hoverSwitchMs }
@@ -122,10 +153,11 @@ class HandRuntime(val hand: Hand, cfg: GestureConfig) {
     }
 
     fun clearTracking() {
-        landmarks = null; shown = null; world = null; touchRay = null; palmRay = null; mask = null
-        hoverTarget = null; shape = null
+        landmarks = null; shown = null; world = null; touchRay = null; scrollRay = null; palmRay = null; steadyRay = null; mask = null; frontMask = null
+        hoverTarget = null; shape = null; aim.clear()
         predictor.reset(); depth.reset(); classifier.reset(); hover.reset(); grabHover.reset()
-        gesture = HandGesture.NONE; wasPinching = false; reach = 0f
+        gesture = HandGesture.NONE; wasPinching = false; pinchLife.reset(); reach = 0f; palmOpen = false; palmUp = false
+        palmSwipe.reset()
     }
 
     private fun palmOf(w: Array<Vec3>): Vec3 =
@@ -145,6 +177,10 @@ class HandRuntime(val hand: Hand, cfg: GestureConfig) {
             return (lm.nx(LM.INDEX_TIP) * w + lm.nx(LM.THUMB_TIP) * (1f - w)) to
                 (lm.ny(LM.INDEX_TIP) * w + lm.ny(LM.THUMB_TIP) * (1f - w))
         }
+
+        /** Image point used for two-finger scrolling: halfway between the index and middle fingertips. */
+        fun twoFingerPoint(lm: HandLandmarks): Pair<Float, Float> =
+            (lm.nx(LM.INDEX_TIP) + lm.nx(LM.MIDDLE_TIP)) / 2f to (lm.ny(LM.INDEX_TIP) + lm.ny(LM.MIDDLE_TIP)) / 2f
 
         /** Image point used for grabbing: the palm centre (stable while the hand closes into a fist). */
         fun palmPoint(lm: HandLandmarks): Pair<Float, Float> {

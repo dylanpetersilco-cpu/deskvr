@@ -29,7 +29,8 @@ class PcScreenContent(
     private val fps: Int,
     private val kbps: Int,
     mode: PcVideoMode,
-    controlEnabled: Boolean,
+    /** What /info said when the screen opened; only a hint now (see [control]). */
+    @Suppress("unused") private val controlEnabled: Boolean,
     controlPort: Int,
     override val title: String = PcInfo(emptyList(), false, 0).titleOf(source),
 ) : ScreenContent, PcScreen {
@@ -37,20 +38,31 @@ class PcScreenContent(
     val source: String = PcInfo.normalizeSource(source)
     private val windowHandle: Long? = this.source.takeIf { it.startsWith("window:") }?.substringAfter(':')?.toLongOrNull()
     override val monitor: Int = PcInfo.monitorOf(this.source) ?: 0
-    private val control: PcControl? = if (controlEnabled) PcControl(api, monitor.coerceAtLeast(1), controlPort, windowHandle) else null
+    // Always made (it connects on first use). It used to exist only if /info had already said control
+    // was on when the screen was created, so screens restored at start-up, before /info answered, could
+    // never click, and ticking "Allow mouse and keyboard" later never reached open screens.
+    private val control: PcControl? = PcControl(api, monitor.coerceAtLeast(1), controlPort, windowHandle)
+
+    /** True once the PC refused mouse/keyboard because "Allow mouse and keyboard control" is off there. */
+    val controlOff: Boolean get() = control?.refusedOff == true
     @Volatile private var fallbackRequested = false
-    private var useVideo = mode != PcVideoMode.MJPEG && windowHandle == null
+    // App windows use H.264 too (sharper than MJPEG); a PC that can't falls back to MJPEG by itself.
+    private var useVideo = mode != PcVideoMode.MJPEG
     private var active: ScreenContent = makeActive()
     private var draw: Draw? = null
     private var resolution = ContentResolution(1920, 1080)
     private var lastPlan: StreamPlan? = null
     private val scroll = PcInput.ScrollAccumulator()
+    /** Flick-to-keep-scrolling after a pinch-drag scroll (web pages and DeX apps do this natively). */
+    private val fling = com.deskvr.core.interact.KineticScroll()
+    /** Where the wheel is aimed while a fling runs (the point the drag let go at). */
+    private var flingU = 0.5f; private var flingV = 0.5f
 
     /** True while the H.264 path is live (false: MJPEG, by choice, for a window, or after a fallback). */
     val isVideo get() = active is PcVideoContent
 
     private fun makeActive(): ScreenContent =
-        if (useVideo) PcVideoContent(api, monitor, fps, kbps) { fallbackRequested = true }
+        if (useVideo) PcVideoContent(api, monitor, fps, kbps, windowHandle) { fallbackRequested = true }
         else PcMirrorContent(api, source, fps, title)
 
     override val texture get() = active.texture
@@ -88,6 +100,10 @@ class PcScreenContent(
             lastPlan?.let { applyPlan(it) }
         }
         active.updateGl(nowMs, inView)
+        if (fling.flinging) {
+            val (du, dv) = fling.step(android.os.SystemClock.uptimeMillis())
+            if (control == null) fling.stop() else scrollDrag(flingU, flingV, du, dv)
+        }
     }
 
     override fun setResolution(resolution: ContentResolution) {
@@ -102,6 +118,16 @@ class PcScreenContent(
             is PcVideoContent -> a.applyPlan(plan)
             is PcMirrorContent -> a.applyPlan(plan)
         }
+    }
+
+    /**
+     * Taps [h] on the PC after bringing this display's window forward, so what it starts (Wispr Flow)
+     * types there. False when there is no control link (PC app not reachable).
+     */
+    fun hotkey(h: com.deskvr.core.input.Hotkey): Boolean {
+        val c = control ?: return false
+        c.focusDisplay()
+        return c.chord(h.key, h.ctrl, h.alt, h.shift, h.win)
     }
 
     override fun pointer(action: PointerAction, u0: Float, v0: Float) {
@@ -148,22 +174,28 @@ class PcScreenContent(
             is TouchEvent.DragEnd -> TouchEvent.DragEnd(fit(ev0.at, true)!!)
             TouchEvent.Cancel -> ev0
         }
+        val now = android.os.SystemClock.uptimeMillis()
+        // Any new pinch stops a page that is still gliding, like a finger on a phone screen.
+        if (ev is TouchEvent.Down || ev is TouchEvent.Click || ev is TouchEvent.DragStart || ev == TouchEvent.Cancel) fling.stop()
         when (ev) {
             is TouchEvent.Down -> c.move(ev.at.u, ev.at.v)
             is TouchEvent.Click -> c.click(ev.at.u, ev.at.v, PcInput.Button.LEFT)
-            is TouchEvent.LongPress -> c.click(ev.at.u, ev.at.v, PcInput.Button.RIGHT)
-            is TouchEvent.DragStart -> if (ev.afterLongPress) { dragMode = 2; c.down(ev.from.u, ev.from.v) } else { dragMode = 1; scroll.reset(); lastU = ev.from.u; lastV = ev.from.v }
+            is TouchEvent.LongPress -> Unit // no right-click by holding: a held pinch is a left click on release
+            is TouchEvent.DragStart -> if (ev.afterLongPress) { dragMode = 2; lastU = ev.from.u; lastV = ev.from.v; c.down(ev.from.u, ev.from.v) } else { dragMode = 1; scroll.reset(); lastU = ev.from.u; lastV = ev.from.v; fling.begin(ev.from.u, ev.from.v, now) }
             is TouchEvent.DragMove -> when (dragMode) {
-                2 -> crossTarget?.let { (m, u, v) -> c.moveOn(m, u, v) } ?: c.move(ev.at.u, ev.at.v)
-                1 -> { scrollDrag(ev.at.u, ev.at.v, ev.at.u - lastU, ev.at.v - lastV); lastU = ev.at.u; lastV = ev.at.v }
+                2 -> crossTarget?.let { (m, u, v) -> c.moveOn(m, u, v) } ?: run { lastU = ev.at.u; lastV = ev.at.v; c.move(ev.at.u, ev.at.v) }
+                1 -> { scrollDrag(ev.at.u, ev.at.v, ev.at.u - lastU, ev.at.v - lastV); lastU = ev.at.u; lastV = ev.at.v; fling.add(ev.at.u, ev.at.v, now) }
                 else -> Unit
             }
             is TouchEvent.DragEnd -> {
                 if (dragMode == 2) crossTarget?.let { (m, u, v) -> c.upOn(m, u, v) } ?: c.up(ev.at.u, ev.at.v)
+                // Let go of a scroll while still moving: the page keeps going and slows down.
+                if (dragMode == 1 && fling.release(now)) { flingU = lastU; flingV = lastV }
                 dragMode = 0; crossTarget = null; endScroll()
             }
             TouchEvent.Cancel -> {
-                if (dragMode == 2) crossTarget?.let { (m, u, v) -> c.upOn(m, u, v) } ?: c.up(0.5f, 0.5f)
+                // Let go where the pointer last was: releasing at the centre would drop a dragged window there.
+                if (dragMode == 2) crossTarget?.let { (m, u, v) -> c.upOn(m, u, v) } ?: c.up(lastU, lastV)
                 dragMode = 0; crossTarget = null; endScroll()
             }
             is TouchEvent.LongPressEnd -> Unit
@@ -190,6 +222,11 @@ class PcScreenContent(
     override fun text(text: String) { control?.text(text) }
 
     override fun status(): String? = active.status()
+
+    override val videoLatencyMs: Float get() = (active as? PcVideoContent)?.latencyMs ?: -1f
+    override val videoDecodeMs: Float get() = (active as? PcVideoContent)?.decodeMs ?: -1f
+    override val videoFps: Float get() = (active as? PcVideoContent)?.measuredFps ?: -1f
+    override val videoMbit: Float get() = (active as? PcVideoContent)?.mbit ?: -1f
 
     override fun diagnostics(): String {
         val video = (active as? PcVideoContent)?.diagnostics()
