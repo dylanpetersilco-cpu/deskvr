@@ -53,17 +53,26 @@ class MirrorStreamer(private val api: PcApi, private val controlPort: () -> Int)
         val now = SystemClock.uptimeMillis()
         if (now - lastAttemptMs < RETRY_MS) return
         lastAttemptMs = now
+        val ended = java.util.concurrent.atomic.AtomicBoolean(false)
         try {
-            socket = api.openMirror(controlPort(), object : WebSocketListener() {
-                override fun onMessage(webSocket: WebSocket, text: String) { if (webSocket === socket) handle(text) }
+            val ws = api.openMirror(controlPort(), object : WebSocketListener() {
+                override fun onMessage(webSocket: WebSocket, text: String) { if (socket == null || webSocket === socket) handle(text) }
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                     // An older PC app has no /mirror and refuses it: fine, try again later.
+                    ended.set(true)
                     if (webSocket === socket) lost("link failed: ${t.message}")
                 }
+                // The PC app closing says goodbye first; without answering, OkHttp never reports the link as closed
+                // and "Show VR view" would stay dead until VR restarts.
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(1000, null) }
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    ended.set(true)
                     if (webSocket === socket) lost("closed ($code $reason)")
                 }
             })
+            socket = ws
+            // The link may already have failed before openMirror returned it.
+            if (ended.get()) lost("link failed")
         } catch (e: Exception) {
             lost(e.message ?: "unavailable")
         }

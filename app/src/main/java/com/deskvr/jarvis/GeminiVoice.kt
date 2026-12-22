@@ -65,6 +65,7 @@ class GeminiVoice(
     fun say(text: String, fallback: (String) -> Unit) {
         val gen = generation.incrementAndGet()
         stopPlayback()
+        if (worker.isShutdown) return // the headset view is closing
         worker.execute {
             if (gen != generation.get()) return@execute
             lastProblem = null
@@ -134,15 +135,9 @@ class GeminiVoice(
     }
 
     private fun play(a: GeminiTts.Audio, gen: Int) {
-        val t = AudioTrack.Builder()
-            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-            .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                .setSampleRate(a.sampleRate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
-            .setTransferMode(AudioTrack.MODE_STATIC)
-            .setBufferSizeInBytes(a.pcm.size.coerceAtLeast(2) and 1.inv())
-            .build()
+        var t: AudioTrack? = null
         try {
+            t = newTrack(a)
             t.write(a.pcm, 0, a.pcm.size and 1.inv())
             if (gen != generation.get()) return
             track = t
@@ -156,12 +151,25 @@ class GeminiVoice(
         } catch (e: Exception) {
             Log.w(TAG, "Gemini voice playback: ${e.message}")
         } finally {
-            if (track === t) track = null
-            try { t.stop() } catch (_: Exception) {}
-            t.release()
+            if (t != null) {
+                if (track === t) track = null
+                try { t.stop() } catch (_: Exception) {}
+                t.release()
+            }
             onSpeaking(false)
         }
     }
+
+    /** Throws when the phone has no free audio track or refuses the format; [play] catches that. */
+    private fun newTrack(a: GeminiTts.Audio): AudioTrack =
+        AudioTrack.Builder()
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+            .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setSampleRate(a.sampleRate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+            .setTransferMode(AudioTrack.MODE_STATIC)
+            .setBufferSizeInBytes(a.pcm.size.coerceAtLeast(2) and 1.inv())
+            .build()
 
     private fun stopPlayback() { track?.let { try { it.pause(); it.flush() } catch (_: Exception) {} } }
 
