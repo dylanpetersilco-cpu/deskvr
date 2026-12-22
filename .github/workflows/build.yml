@@ -89,6 +89,8 @@ jobs:
     needs: android
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    permissions:
+      contents: write   # the pictures go on the build's test release
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -121,6 +123,13 @@ jobs:
           name: emulator-launch
           path: emulator-out
           if-no-files-found: ignore
+      - name: Put the pictures and log on the test release
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tar czf emulator-launch.tgz emulator-out
+          gh release upload "test-${GITHUB_SHA::7}" emulator-launch.tgz --clobber
 
   pc-server:
     runs-on: ubuntu-latest

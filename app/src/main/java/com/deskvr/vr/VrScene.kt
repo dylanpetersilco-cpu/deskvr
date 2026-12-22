@@ -2541,7 +2541,8 @@ class VrScene(
         refreshSceneList() // scene names first, so "switch to Film" is understood from the first sentence
         jarvis.speaks = settings.jarvisSpeaks
         jarvis.setVoice(settings.jarvisGeminiVoice, settings.jarvisGeminiModel, settings.jarvisVoiceName)
-        jarvis.setEnabled(settings.jarvisEnabled)
+        // Vosk's ARM code uses instructions the CI emulator's ARM translation doesn't have (SIGILL); phones have them.
+        jarvis.setEnabled(settings.jarvisEnabled && !ciMode)
     }
 
     /** Jarvis said [text]: shown as a notice unless its screen is in front of you. GL thread. */

@@ -12,6 +12,8 @@ fail=0
 adb wait-for-device
 adb shell getprop ro.product.cpu.abilist | tee "$OUT/abilist.txt"
 adb install -r -g "$APK" || { echo "INSTALL FAILED"; exit 1; }
+# A phone's shape and enough pixels to read Home in the pictures (the default screen is tiny).
+adb shell wm size 720x1560; adb shell wm density 280
 adb logcat -c
 # Keep a live copy of the log: if the emulator itself dies, the last lines before it are still saved.
 (adb logcat -v time > "$OUT/live-logcat.txt" 2>&1 &)
