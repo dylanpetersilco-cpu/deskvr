@@ -57,7 +57,6 @@ import com.deskvr.core.net.CertPin
 import com.deskvr.net.PcApi
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -75,12 +74,25 @@ fun SettingsScreen(
 ) {
     var s by remember { mutableStateOf<DeskVrSettings?>(null) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(Unit) { s = repo.settings.first() }
+    // Our own saves still on their way, and the last one: their echo must not overwrite what is being typed.
+    val pendingSaves = remember { java.util.concurrent.atomic.AtomicInteger(0) }
+    val lastSaved = remember { arrayOfNulls<DeskVrSettings>(1) }
+    // Follows every change made elsewhere. This screen stays alive behind the headset view, and used to keep
+    // the settings it read once: the next Start or slider then put back everything changed inside VR (lens
+    // shape, environment, the PC's learned key...).
+    LaunchedEffect(Unit) {
+        repo.settings.collect { if (pendingSaves.get() == 0 && it != lastSaved[0]) s = it }
+    }
     val cur = s ?: run {
         VoidBackground { Text("Loading…", Modifier.padding(24.dp)) }
         return
     }
-    fun update(n: DeskVrSettings) { s = n; scope.launch { repo.save(n) } }
+    fun update(n: DeskVrSettings) {
+        s = n
+        lastSaved[0] = n.clamped()
+        pendingSaves.incrementAndGet()
+        scope.launch { try { repo.save(n) } finally { pendingSaves.decrementAndGet() } }
+    }
     val g = cur.gestures
 
     VoidBackground {
@@ -278,11 +290,14 @@ fun SettingsScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedButton(onClick = onOpenDebug, shape = CircleShape) { Text("Debug view") }
                 OutlinedButton(onClick = onOpenGallery, shape = CircleShape) { Text("UI gallery") }
-                OutlinedButton(shape = CircleShape, onClick = { update(DeskVrSettings().copy(pcHost = cur.pcHost, pcPort = cur.pcPort, pcToken = cur.pcToken, pcConnection = cur.pcConnection)) }) {
+                OutlinedButton(shape = CircleShape, onClick = { update(DeskVrSettings().copy(pcHost = cur.pcHost, pcPort = cur.pcPort, pcToken = cur.pcToken, pcConnection = cur.pcConnection,
+                    // Pairing and set-up are not preferences: without these the phone had to be paired and set up again.
+                    pcControlPort = cur.pcControlPort, pcCertPin = cur.pcCertPin, firstRunDone = cur.firstRunDone, startMode = cur.startMode)) }) {
                     Text("Reset to defaults")
                 }
             }
-            Text("Privacy: camera frames are processed on the phone only. Nothing is saved or sent. No analytics.",
+            Text("Privacy: camera pictures stay between your phone and your own PC (hand tracking runs on the PC over an encrypted link; choose Phone under Hands to keep them on the phone). " +
+                "Nothing is saved unless you record. With a Gemini key, the lines Jarvis speaks are sent to Google to be voiced. No analytics.",
                 style = MaterialTheme.typography.bodySmall)
             Spacer(Modifier.height(40.dp))
         }

@@ -37,6 +37,8 @@ class PcMirrorContent(
     override val acceptsText = false
 
     private var bitmapTex = 0
+    override var frameSerial = 0L
+        private set
     private var texW = 0; private var texH = 0
     override val contentAspect: Float? get() = if (texW > 0 && texH > 0) texW.toFloat() / texH else null
     private val latest = AtomicReference<Bitmap?>(null)
@@ -88,7 +90,7 @@ class PcMirrorContent(
             try {
                 val res = requested
                 val url = api.streamUrl(source, res.width, res.height, fps)
-                if (statusText == null || statusText!!.startsWith("Can't")) statusText = "Connecting to PC…"
+                if (statusText?.startsWith("Can't") != false) statusText = "Connecting to PC…"
                 val call = api.client.newBuilder().readTimeout(java.time.Duration.ofSeconds(8)).build()
                     .newCall(Request.Builder().url(url).build())
                 call.execute().use { r ->
@@ -159,6 +161,7 @@ class PcMirrorContent(
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, bitmapTex)
         GLUtils.texSubImage2D(GLES30.GL_TEXTURE_2D, 0, 0, 0, bmp)
         GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
+        frameSerial++
         if (!pool.offer(bmp)) bmp.recycle()
     }
 

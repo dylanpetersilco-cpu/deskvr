@@ -187,8 +187,17 @@ class GlassBatch(val atlas: GlassAtlas) {
         v(b - side, colorB, -1f); v(a + side, colorA, 1f); v(b + side, colorB, 1f)
     }
 
-    /** Uploads the collected vertices. Call once per frame after building, before drawing eyes. */
+    private val signer = com.deskvr.core.render.FrameSignature()
+    private var uploadedSignature = 0L
+    /** Fingerprint of the vertices uploaded last: unchanged means the glass UI looks the same. */
+    var signature = 0L
+        private set
+
+    /** Uploads the collected vertices (unless they are the same as last time). Once per frame, before drawing eyes. */
     fun upload() {
+        signature = signer.reset().add(count).add(data, count * GlassShaders.STRIDE_FLOATS).value
+        if (vbo != 0 && signature == uploadedSignature) return
+        uploadedSignature = signature
         if (vbo == 0) { val b = IntArray(1); GLES30.glGenBuffers(1, b, 0); vbo = b[0] }
         upload.clear(); upload.put(data, 0, count * GlassShaders.STRIDE_FLOATS); upload.position(0)
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vbo)

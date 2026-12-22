@@ -326,6 +326,17 @@ class VrScene(
     private var lastFrameMs = 0L
     private val fps = FpsCounter()
     private var frameMsAvg = 0f
+    /** Draws the eyes only when the picture would change (heat, DECISIONS H5). */
+    private val gate = com.deskvr.core.render.FrameGate()
+    private val sceneSig = com.deskvr.core.render.FrameSignature()
+    private val contentSig = com.deskvr.core.render.FrameSignature()
+    private var lastSigSettings: DeskVrSettings? = null
+    private var settingsSerial = 0
+    private var eyesDrawn = 0
+    private var eyesPerSec = 0f
+    private var lastEyesMs = 0L
+    /** The animated hands of this frame (made once a frame, drawn into every view). */
+    private var meshItems: List<com.deskvr.gl.HandMeshRenderer.Item> = emptyList()
     private var lastHudMs = 0L
     /** Measured numbers of this VR session (one sample per second), saved when VR pauses. */
     private val perf = PerfLog()
@@ -377,13 +388,20 @@ class VrScene(
     // ------------------------------------------------------------------ lifecycle
 
     fun onSurfaceCreated() {
+        // After a lost GL context everything made in the old one goes FIRST: GL reuses the same numbers, so
+        // releasing an old texture or buffer after making the new ones deleted the new ones.
+        val reopen = if (restored) screens.map { it.state.copy(source = sourceFor(it)) } else emptyList()
+        screens.forEach { it.content.releaseGl(); it.releaseChrome() }
+        screens.clear()
+        glass?.release(); glass = null
+        leftEye?.release(); rightEye?.release()
+        leftEye = null; rightEye = null
         shaders = Shaders()
         draw = Draw(shaders)
         handMeshRenderer = com.deskvr.gl.HandMeshRenderer()
         solidRenderer = com.deskvr.gl.SolidMeshRenderer()
         roomPano.onContextLost()
         passthrough.initGl()
-        glass?.release()
         glass = GlassRenderer(context).also { ui = UiCtx(it.batch) }
         // A new GL context: the old cube map is gone. Bake the chosen place again (fades in once ready).
         envRenderer?.onContextLost()
@@ -434,10 +452,7 @@ class VrScene(
                 else spawnScreen(ScreenKind.BROWSER, MenuConfig.DEFAULT_ITEMS[0].url, announce = false)
             }
         } else {
-            val states = screens.map { it.state.copy(source = sourceFor(it)) }
-            screens.forEach { it.content.releaseGl(); it.releaseChrome() }
-            screens.clear()
-            for (s in states) addEntity(s, animate = false)
+            for (s in reopen) addEntity(s, animate = false)
         }
         applyEffectiveSettings()
     }
@@ -454,6 +469,7 @@ class VrScene(
         val eh = (viewH * scale).toInt().coerceAtLeast(16)
         leftEye = RenderTarget(ew, eh, depth = true)
         rightEye = RenderTarget(ew, eh, depth = true)
+        gate.invalidate()
     }
 
     /** Low power keeps its fixed 0.7; otherwise the user's scale, lowered by [dynRes] when needed. */
@@ -586,6 +602,7 @@ class VrScene(
         envRenderer?.setWave(roomFade.inTransition, waveOrigin[0], waveOrigin[1], waveOrigin[2], roomFade.front, roomFade.placeInside)
 
         composeUi(nowMs, dt)
+        meshItems = if (tpCam.placed || (RenderLayer.ANIMATED_HANDS in plan && !debugMask)) handMeshItems(dt * 1000f) else emptyList()
         render(nowMs)
 
         fps.frame(nowMs)
@@ -850,7 +867,7 @@ class VrScene(
      * [MESH_HOLD_MS] instead of vanishing for those frames: with no camera picture of your real hand behind it,
      * every gap read as "the hand doesn't always show" (Dylan, 17 Dec). Headsets fade a lost hand the same way.
      */
-    private fun handMeshItems(): List<com.deskvr.gl.HandMeshRenderer.Item> {
+    private fun handMeshItems(dtMs: Float): List<com.deskvr.gl.HandMeshRenderer.Item> {
         val now = SystemClock.uptimeMillis()
         return hands.values.mapNotNull { h ->
             val live = h.present && h.hand in meshReady
@@ -862,7 +879,7 @@ class VrScene(
                 else (1f - (((h.shape?.pinchRatio ?: 1f) - 0.15f) / 0.6f).coerceIn(0f, 1f)) * 0.6f
             // Eased (about 60 ms up, 120 ms down) so a gesture that flips for a frame doesn't flash the fingertips.
             val was = meshGlow[h.hand] ?: target
-            val pinch = was + (target - was) * if (target > was) 0.35f else 0.18f
+            val pinch = was + (target - was) * (1f - kotlin.math.exp(-dtMs / if (target > was) 20f else 40f))
             meshGlow[h.hand] = pinch
             com.deskvr.gl.HandMeshRenderer.Item(handMeshes.getValue(h.hand), joints, pinch, grabs.held(h.hand) != null, alpha)
         }
@@ -1969,6 +1986,7 @@ class VrScene(
         if (wisprScreenId == e.id) { wisprDictating = false; wisprScreenId = null }
         for (h in hands.values) {
             if ((h.touching?.target as? Target.ScreenPart)?.entity === e) { h.touch.cancel(); h.touching = null }
+            if ((h.scrolling?.target as? Target.ScreenPart)?.entity === e) { h.twoFinger.cancel(); h.scrolling = null }
         }
         if (grabs.isHeld(e.id)) for (hand in Hand.entries) if (grabs.held(hand) == e.id) grabs.machine(hand).cancel()
         (e.content as? DexDisplayContent)?.close()
@@ -3191,6 +3209,11 @@ class VrScene(
         perf.tick(nowMs, perfBattery.first, perfBattery.second)
         perf.add("frame rate (fps)", fps.fps)
         perf.add("CPU time per frame (ms)", frameMsAvg)
+        if (lastEyesMs > 0L && nowMs > lastEyesMs) {
+            eyesPerSec = eyesDrawn * 1000f / (nowMs - lastEyesMs)
+            perf.add("eye pictures drawn per second", eyesPerSec)
+        }
+        lastEyesMs = nowMs; eyesDrawn = 0
         val gpuBusy = phoneLoad.gpuPercent()
         val shownHz = host.displayRefreshHz().let { if (it > 1f) minOf(it, settings.effective().refreshHz.toFloat()) else settings.effective().refreshHz.toFloat() }
         if (!settings.lowPowerMode && dynRes.onSample(nowMs, fps.fps, shownHz.toInt(), gpuBusy, host.thermalStatus())) {
@@ -3324,7 +3347,7 @@ class VrScene(
             val f = lastHandFrame
             hud.warning = lastThermal >= ThermalStatus.MODERATE
             hud.lines = listOf(
-                String.format(Locale.US, "%.0f fps  %.1f ms cpu", fps.fps, frameMsAvg),
+                String.format(Locale.US, "%.0f fps  %.0f drawn  %.1f ms cpu", fps.fps, eyesPerSec, frameMsAvg),
                 perfHudLine(),
                 String.format(Locale.US, "hands %.0f/s  %s ms  %s", handTracker.resultFps, f?.inferenceMs ?: "-", handTracker.source),
                 String.format(Locale.US, "head %.0f Hz  %s  thermal %s", head.sampleRateHz, positionLine(), ThermalStatus.name(lastThermal)),
@@ -3386,6 +3409,8 @@ class VrScene(
         plan = RenderPlan.layers(settings, inEnvironment = envShown())
         // World layer: far to near so translucent layers blend in order.
         for (e in screens) {
+            e.focusAnim.set(if (e.id == focusedId || screens.size == 1) 1f else 0f)
+            e.focusAnim.step(ctx.dtMs, settings.reduceMotion)
             if (e.state.minimized) continue
             e.content.setPanelAspect(e.state.size.aspect)
             if (e.alpha < 0.02f) continue
@@ -3450,7 +3475,7 @@ class VrScene(
         val aspect = le.width.toFloat() / le.height
         EyeGeometry.perspective(s.fovDeg, aspect, 0.05f, 100f, proj)
         headQ.conjugate().toMatrix(rot)
-        for ((i, target) in listOf(le, re).withIndex()) {
+        if (eyesChanged(nowMs, le.width)) for ((i, target) in listOf(le, re).withIndex()) {
             val eyeX = if (i == 0) -ipd / 2f else ipd / 2f
             Matrix.setIdentityM(eyeT, 0)
             Matrix.translateM(eyeT, 0, -eyeX, 0f, 0f)
@@ -3488,6 +3513,49 @@ class VrScene(
         GLES30.glInvalidateFramebuffer(GLES30.GL_FRAMEBUFFER, 2, WINDOW_DEPTH_STENCIL, 0)
     }
 
+    /**
+     * Would the eye pictures differ from the ones drawn last? Everything [renderEye] draws from must be in
+     * here: when adding something new to it, add what it depends on (or make it [always]) too.
+     */
+    private fun eyesChanged(nowMs: Long, eyeWidth: Int): Boolean {
+        val s = settings
+        if (s != lastSigSettings) { lastSigSettings = s; settingsSerial++ }
+        val g = glass
+        val sig = sceneSig.reset()
+        val pics = contentSig.reset()
+        sig.add(settingsSerial).add(passthrough.hasFrame).add(passthrough.frameSerial).add(passthrough.oesTexture)
+        sig.add(g?.batch?.signature ?: 0L).add(worldEnd).add(g?.blurReady == true).add(g?.blurEnabled == true)
+        sig.add(roomFade.roomVisibility).add(cinema.dim).add(lensCheck).add(debugMask).add(plan.hashCode())
+        var uncounted = false
+        for (e in screens) {
+            sig.add(e.id).add(e.state.minimized)
+            if (e.state.minimized) continue
+            val r = e.rect
+            sig.add(e.alpha).add(e.spawnProgress(nowMs)).add(e.focusAnim.value).add(e.chromeDistance)
+            sig.add(r.center).add(r.right).add(r.up).add(r.halfWidth).add(r.halfHeight)
+            val c = e.content
+            sig.add(c.contentAspect ?: 0f).add(c.topRowFirst)
+            pics.add(c.texture).add(c.frameSerial)
+            if (c.frameSerial < 0) uncounted = true
+        }
+        if (RenderLayer.GAZE_DOT in plan) gazePoint?.let { sig.add(it) }
+        for (h in hands.values) {
+            sig.add(h.present).add(h.palmProgress).add(grabs.held(h.hand) != null)
+            // The hand's outline and the palm ring follow these points.
+            if (h.present) h.shown?.let { sig.add(it.xyz) }
+        }
+        for (m in meshItems) {
+            sig.add(m.pinch).add(m.held).add(m.alpha)
+            for (j in m.joints) sig.add(j)
+        }
+        // Moving by themselves: a virtual place, the recording light, the floating camera, the tabletop model.
+        val always = uncounted || envShown() || recorder != null || tpCam.placed || tabletop.open
+        val turn = com.deskvr.core.render.FrameGate.quarterPixelRad(s.fovDeg.toFloat(), eyeWidth)
+        val draw = gate.shouldDraw(System.nanoTime(), headQ, headPos, sig.value, pics.value, turn, always)
+        if (draw) eyesDrawn++
+        return draw
+    }
+
     /** Every screen, into the bound target with [draw]'s current view-projection. */
     private fun drawScreens(nowMs: Long) {
         // Screens: rounded corners, unfocused ones dimmed, new ones scale up from 0.92 and fade in.
@@ -3496,8 +3564,6 @@ class VrScene(
             if (e.state.minimized || e.alpha < 0.01f) continue
             // Cinema mode fades the other screens out.
             val p = CubicBezier.STANDARD.ease(e.spawnProgress(nowMs)) * e.alpha
-            e.focusAnim.set(if (e.id == focusedId || screens.size == 1) 1f else 0f)
-            if (!recordingPass) e.focusAnim.step(16f, settings.reduceMotion)
             val r = e.rect
             val scale = if (settings.reduceMotion) 1f else GlassTokens.Motion.panelOpenFromScale + (1f - GlassTokens.Motion.panelOpenFromScale) * p
             val rect = r.copy(halfWidth = r.halfWidth * scale, halfHeight = r.halfHeight * scale)
@@ -3862,7 +3928,7 @@ class VrScene(
             }
         }
         handMeshRenderer?.let { hr ->
-            val items = handMeshItems()
+            val items = meshItems
             hr.draw(items, draw.viewProj)
         }
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
@@ -4076,7 +4142,7 @@ class VrScene(
         }
         if (RenderLayer.ANIMATED_HANDS in plan && !debugMask) {
             val r = handMeshRenderer ?: return
-            val items = handMeshItems()
+            val items = meshItems
             handDrawMeshes += items.size
             r.draw(items, draw.viewProj)
             return

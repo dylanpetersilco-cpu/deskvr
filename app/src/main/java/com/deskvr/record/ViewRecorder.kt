@@ -68,6 +68,7 @@ class ViewRecorder private constructor(
     /** Encoded samples that arrive before the muxer has every track (copied, then written in order). */
     private val pending = ArrayList<Triple<Boolean, ByteArray, MediaCodec.BufferInfo>>()
     private var failure: String? = null
+    private var finished = false
 
     private fun startThreads() {
         Thread({ drainVideo() }, "deskvr-rec-video").start()
@@ -102,6 +103,8 @@ class ViewRecorder private constructor(
             }
         } catch (e: Exception) {
             Log.e(TAG, "video encoder", e); fail("the video encoder stopped (${e.message})")
+            // No more pictures: end the sound too, or the file would never be finished.
+            stopping.set(true)
         }
         synchronized(lock) { videoDone = true }
         finishIfDone()
@@ -221,11 +224,12 @@ class ViewRecorder private constructor(
     private fun fail(reason: String) { synchronized(lock) { if (failure == null) failure = reason } }
 
     private fun finishIfDone() {
-        val ok: Boolean
+        var ok: Boolean
         synchronized(lock) {
-            if (!videoDone || !audioDone) return
+            if (!videoDone || !audioDone || finished) return
+            finished = true
             ok = muxerStarted && samplesWritten > 0
-            try { if (muxerStarted) muxer.stop() } catch (e: Exception) { Log.e(TAG, "muxer stop", e); fail("the file could not be finished") }
+            try { if (muxerStarted) muxer.stop() } catch (e: Exception) { Log.e(TAG, "muxer stop", e); fail("the file could not be finished"); ok = false }
             try { muxer.release() } catch (_: Exception) {}
         }
         try { video.stop() } catch (_: Exception) {}
@@ -235,10 +239,11 @@ class ViewRecorder private constructor(
         inputSurface.release()
         try { pfd.close() } catch (_: Exception) {}
         val reason = failure
-        if (ok && reason == null) {
+        // A file that closed properly is kept, also when the encoder stopped early: what was recorded still plays.
+        if (ok) {
             context.contentResolver.update(uri, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
             Log.i(TAG, "Saved $fileName")
-            onFinished?.invoke(uri, "Saved")
+            onFinished?.invoke(uri, if (reason == null) "Saved" else "Saved up to where $reason")
         } else {
             try { context.contentResolver.delete(uri, null, null) } catch (_: Exception) {}
             onFinished?.invoke(null, reason ?: "nothing was recorded")
