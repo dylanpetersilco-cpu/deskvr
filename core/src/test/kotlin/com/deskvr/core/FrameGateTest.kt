@@ -4,11 +4,11 @@ import com.deskvr.core.math.Quat
 import com.deskvr.core.math.Vec3
 import com.deskvr.core.render.FrameGate
 import com.deskvr.core.render.FrameSignature
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertNotEquals
-import kotlin.test.assertTrue
+import org.junit.Test
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 
 class FrameGateTest {
     private val turn = FrameGate.quarterPixelRad(95f, 1755)
@@ -18,7 +18,7 @@ class FrameGateTest {
     @Test fun samePictureIsDrawnOnce() {
         val g = FrameGate()
         assertTrue(g.at(1000))
-        for (ms in 1008L..2000L step 8) assertFalse(g.at(ms), "at $ms ms")
+        for (ms in 1008L..2000L step 8) assertFalse("at $ms ms", g.at(ms))
     }
 
     @Test fun anyVisibleChangeDrawsAtOnce() {
@@ -39,9 +39,9 @@ class FrameGateTest {
         for (i in 0..1000) {
             val yaw = i * 0.00005f
             if (g.at(1000L + i * 8, rot = Quat.fromYaw(yaw))) { drawnYaw = yaw; draws++ }
-            assertTrue(yaw - drawnYaw <= turn * 1.05f, "behind by ${yaw - drawnYaw}")
+            assertTrue("behind by ${yaw - drawnYaw}", yaw - drawnYaw <= turn * 1.05f)
         }
-        assertTrue(draws in 100..500, "$draws draws")
+        assertTrue("$draws draws", draws in 100..500)
     }
 
     @Test fun oneCameraPictureIsDrawnOncePerCameraFrame() {
@@ -65,7 +65,7 @@ class FrameGateTest {
     @Test fun manyVideosDrawNoMoreThanOneVideoNeeds() {
         val g = FrameGate()
         val draws = (0 until 120).count { g.at(1000L + it * 1000 / 120, content = it.toLong()) }
-        assertTrue(draws in 55..62, "$draws draws")
+        assertTrue("$draws draws", draws in 55..62)
     }
 
     @Test fun signatureSeesSmallChangesButNotNoise() {
