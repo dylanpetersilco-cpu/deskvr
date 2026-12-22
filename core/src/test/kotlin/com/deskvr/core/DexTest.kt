@@ -1,7 +1,6 @@
 package com.deskvr.core
 
 import com.deskvr.core.config.DeskVrSettings
-import com.deskvr.core.config.StartMode
 import com.deskvr.core.dex.Dex
 import com.deskvr.core.dex.DexApp
 import com.deskvr.core.dex.DexAppCatalog
@@ -11,7 +10,6 @@ import com.deskvr.core.dex.DexLaunch
 import com.deskvr.core.dex.DexSetup
 import com.deskvr.core.dex.DexSetupState
 import com.deskvr.core.dex.DexTouch
-import com.deskvr.core.menu.MenuConfig
 import com.deskvr.core.screens.ContentResolution
 import com.deskvr.core.screens.LayoutCodec
 import com.deskvr.core.screens.ScreenKind
@@ -29,8 +27,7 @@ class DexTest {
     private fun st(id: Int, kind: ScreenKind) =
         ScreenState(id, kind, ScreenPose(0f, 0f, 1.2f), ScreenSize(27f, 15f), source = if (kind == ScreenKind.DEX_APP) Dex.appSource("a.b/a.b.Main") else Dex.DESKTOP_SOURCE)
 
-    @Test fun startModeDefaultsToPc() {
-        assertEquals(StartMode.PC, DeskVrSettings().startMode)
+    @Test fun desktopDefaultsToBiggerText() {
         assertEquals(DexDesktopSize.BIGGER_TEXT, DeskVrSettings().dexDesktop)
     }
 
@@ -153,10 +150,4 @@ class DexTest {
         assertEquals(Dex.appSource("a.b/a.b.Main"), back[1].source)
     }
 
-    @Test fun dexMenuKeepsSameSlotsWithApps() {
-        assertEquals(MenuConfig.DEFAULT_ITEMS.size, MenuConfig.DEX_ITEMS.size)
-        assertTrue(MenuConfig.DEX_ITEMS.size <= MenuConfig.MAX_SLOTS)
-        assertTrue(MenuConfig.DEX_ITEMS.any { it.kind == ScreenKind.DEX_DESKTOP })
-        assertTrue(MenuConfig.DEX_ITEMS.none { it.kind == ScreenKind.PC_MONITOR })
-    }
 }

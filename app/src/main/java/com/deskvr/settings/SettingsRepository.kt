@@ -77,7 +77,6 @@ class SettingsRepository(private val context: Context) {
         val palmWidth = floatPreferencesKey("g_palm_width")
         val layout = stringPreferencesKey("saved_layout")
         /** DeX mode keeps its own screens (phone apps), separate from the PC layout. */
-        val dexLayout = stringPreferencesKey("saved_layout_dex")
         val uiScale = floatPreferencesKey("ui_scale")
         val reduceMotion = booleanPreferencesKey("ui_reduce_motion")
         val highContrast = booleanPreferencesKey("ui_high_contrast")
@@ -118,7 +117,7 @@ class SettingsRepository(private val context: Context) {
         // v2: 0 = automatic from the phone's decoder. The old key held a fixed 110 that shrank 3 monitors below 1080p.
         val streamBudget = floatPreferencesKey("stream_budget_mpps_v2")
         val deskLayout = stringPreferencesKey("desk_layout")
-        val startMode = stringPreferencesKey("start_mode")
+        val favorites = stringPreferencesKey("home_favorites")
         val dexDesktop = stringPreferencesKey("dex_desktop")
         val dexRecents = stringPreferencesKey("dex_recents")
         val fistCurl = floatPreferencesKey("g_fist_curl_v2") // v2: measured scale (Dec 10); old 1.0 values are ignored
@@ -162,7 +161,7 @@ class SettingsRepository(private val context: Context) {
             p[K.calX] = c.touchCalOffsetX; p[K.calY] = c.touchCalOffsetY; p[K.calScale] = c.touchCalScale
             p[K.reachCal] = c.reachCalibrated; p[K.debugPointer] = c.debugShowPointer; p[K.firstRun] = c.firstRunDone
             p[K.streamBudget] = c.streamBudgetMpps; p[K.deskLayout] = c.desktopLayoutPreset
-            p[K.startMode] = c.startMode.name; p[K.dexDesktop] = c.dexDesktop.name
+            p[K.favorites] = c.favorites.joinToString("\n"); p[K.dexDesktop] = c.dexDesktop.name
             p[K.dexRecents] = c.dexRecents.joinToString("\n")
             val g = c.gestures
             p[K.pinchClose] = g.pinchCloseRatio; p[K.pinchOpen] = g.pinchOpenRatio
@@ -180,8 +179,8 @@ class SettingsRepository(private val context: Context) {
     /** Stores only the PC certificate pin (learned on first connection), leaving other settings alone. */
     suspend fun savePcCertPin(pin: String) { context.dataStore.edit { it[K.pcPin] = pin } }
 
-    suspend fun saveLayout(text: String, dex: Boolean = false) { context.dataStore.edit { it[if (dex) K.dexLayout else K.layout] = text } }
-    fun loadLayoutBlocking(dex: Boolean = false): String = runBlocking { context.dataStore.data.first()[if (dex) K.dexLayout else K.layout] ?: "" }
+    suspend fun saveLayout(text: String) { context.dataStore.edit { it[K.layout] = text } }
+    fun loadLayoutBlocking(): String = runBlocking { context.dataStore.data.first()[K.layout] ?: "" }
 
     /** Named workspaces (Layouts > Save 1-3): whole arrangements in the same text format as the auto-saved layout. */
     private fun workspaceKey(slot: Int) = stringPreferencesKey("workspace_$slot")
@@ -286,7 +285,8 @@ class SettingsRepository(private val context: Context) {
             firstRunDone = this[K.firstRun] ?: d.firstRunDone,
             streamBudgetMpps = this[K.streamBudget] ?: d.streamBudgetMpps,
             desktopLayoutPreset = this[K.deskLayout] ?: d.desktopLayoutPreset,
-            startMode = enumOr(this[K.startMode], d.startMode),
+            // Never saved: the starting set. Saved empty: you removed them all.
+            favorites = this[K.favorites]?.split('\n')?.filter { it.isNotBlank() } ?: d.favorites,
             dexDesktop = enumOr(this[K.dexDesktop], d.dexDesktop),
             dexRecents = this[K.dexRecents]?.split('\n')?.filter { com.deskvr.core.dex.Dex.isComponent(it) } ?: d.dexRecents,
         ).clamped()

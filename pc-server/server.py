@@ -57,6 +57,7 @@ import deskvr_hands as hands
 import deskvr_mirror as mirror
 import deskvr_headset as headset
 import deskvr_modes as modes
+import deskvr_os as pc_os
 import deskvr_pairing as pairing
 import deskvr_perf as perf
 import deskvr_tls as tls
@@ -347,11 +348,20 @@ class Handler(BaseHTTPRequestHandler):
                 return self._deny(403, "mouse and keyboard control is off on the PC")
             mon = self._monitor(q)
             name = (q.get("name") or [""])[0].strip()
-            if mon is None or not name or len(name) > 80:
+            app_id = (q.get("id") or [""])[0]
+            if mon is None or not (name or app_id) or len(name) > 80:
                 return self._deny(400, "need a display and a program name")
             if int(q["monitor"][0]) in self.cfg.disabled_monitors:
                 return self._deny(403, "that display isn't shared with the headset")
+            if app_id:
+                # An icon pinched in the headset's Home: only an id from this PC's own Start menu starts anything.
+                app = pc_os.app_by_id(app_id, headset.start_apps())
+                if app is None:
+                    return self._deny(404, "that program isn't on this PC any more")
+                return self._json(headset.launch_app(app, mon, capture_windows))
             return self._json(headset.launch_on_display(name, mon, capture_windows))
+        if url.path in ("/apps", "/apps/icon", "/files", "/files/thumb", "/files/open", "/media", "/media/do"):
+            return self._home(url.path, q)
         if url.path == "/display/modes":
             return self._display_modes(q)
         if url.path == "/display/set":
@@ -363,6 +373,53 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/video":
             return self._video(q)
         return self._deny(404, "not found")
+
+    # ------------------------------------------------------------ Home in the headset: programs, files, media
+
+    def _home(self, path: str, q):
+        # Your programs, your files and your music: the same opt-in as moving this PC's mouse.
+        if not self.cfg.allow_control:
+            return self._deny(403, "tick \"Allow mouse and keyboard control\" in the DeskVR window on the PC")
+
+        def arg(name):
+            return (q.get(name) or [""])[0]
+        if path == "/apps":
+            return self._json({"apps": pc_os.app_list(headset.start_apps())})
+        if path == "/apps/icon":
+            app = pc_os.app_by_id(arg("id"), headset.start_apps())
+            return self._png(pc_os.app_icon(str(app["AppID"])) if app else None)
+        if path == "/media":
+            return self._json({"playing": pc_os.now_playing()})
+        if path == "/media/do":
+            if arg("action") not in pc_os.MEDIA_ACTIONS:
+                return self._deny(400, "action must be " + ", ".join(pc_os.MEDIA_ACTIONS))
+            return self._json({"done": pc_os.media_action(arg("action"))})
+        folders = pc_os.known_folders()
+        if path == "/files":
+            files = pc_os.list_files(arg("path"), folders)
+            return self._deny(404, "no such folder") if files is None else self._json({"files": files})
+        if path == "/files/thumb":
+            return self._png(pc_os.thumbnail(arg("path"), folders))
+        # /files/open: opens in this PC's own program for it, on the display the headset names.
+        mon = self._monitor(q)
+        full = pc_os.openable(arg("path"), folders)
+        if mon is None or full is None:
+            return self._deny(404, "no such file, or a kind that doesn't open from the headset")
+        if int(q["monitor"][0]) in self.cfg.disabled_monitors:
+            return self._deny(403, "that display isn't shared with the headset")
+        name = os.path.basename(full)
+        print(f"Open file from headset: {name}")
+        placed = headset.start_and_place(lambda: os.startfile(full), mon, capture_windows)
+        return self._json({"message": f"Opened {name} on the PC" if placed else f"Opened {name} on the PC (it may be on another display)"})
+
+    def _png(self, data: bytes | None) -> None:
+        if data is None:
+            return self._deny(404, "no picture")
+        self.send_response(200)
+        self.send_header("Content-Type", "image/png")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
 
     # ------------------------------------------------------------ display management from the headset
 

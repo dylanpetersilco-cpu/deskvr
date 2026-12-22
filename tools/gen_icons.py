@@ -44,6 +44,8 @@ ICONS = {
     "film": "film", "tabletop": "hand-platter", "camera3p": "video",
     "aurora": "sparkles", "ocean": "fish", "neon": "sunset", "blackHole": "aperture", "alien": "orbit",
     "volcano": "flame", "storm": "cloud-lightning", "warp": "rocket", "crystal": "gem", "blossom": "flower-2",
+    "favorite": "star", "folder": "folder", "photo": "image", "file": "file", "pdf": "file-text", "music": "eighth-notes",
+    "play": "play", "pause": "pause", "next": "skip-forward", "previous": "skip-back", "chevronLeft": "chevron-left",
 }
 
 def fmt(v):
