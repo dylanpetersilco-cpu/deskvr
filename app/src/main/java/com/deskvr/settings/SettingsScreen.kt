@@ -81,7 +81,7 @@ fun SettingsScreen(
     // the settings it read once: the next Start or slider then put back everything changed inside VR (lens
     // shape, environment, the PC's learned key...).
     LaunchedEffect(Unit) {
-        repo.settings.collect { if (pendingSaves.get() == 0 && it != lastSaved[0]) s = it }
+        repo.settings.collect { if (pendingSaves.get() == 0 && it != lastSaved[0]) { s = it; lastSaved[0] = null } }
     }
     val cur = s ?: run {
         VoidBackground { Text("Loading…", Modifier.padding(24.dp)) }
