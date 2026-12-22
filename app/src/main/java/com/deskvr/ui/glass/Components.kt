@@ -308,6 +308,8 @@ class EnvironmentsPanel : GlassPanel(1000f, 230f) {
     /** A place is being prepared (about a second the first time). */
     var preparing: String? = null
     var doubleTapOn = true
+    /** "Your room, rebuilt": the glowing outline of your real room in the places. */
+    var roomOutlineOn = true
 
     private val pad = S.md
     private val hintH = 34f
@@ -344,9 +346,17 @@ class EnvironmentsPanel : GlassPanel(1000f, 230f) {
             ctx.batch.text(f, sub, r.cx, r.cy + 34f, TextStyle.CAPTION, if (selected) C.onSelected else ctx.textSecondary, Align.CENTER,
                 maxW = r.w - 12f, z = lift + 0.5f)
         }
-        val hint = if (doubleTapOn) "Double-tap the side of your goggles to see your real room, and again to go back"
+        val hint = if (doubleTapOn) "Double-tap your goggles to see your real room, and again to go back"
             else "Double-tap to see your room is off (Settings)"
-        ctx.batch.text(f, hint, widthDp / 2f, heightDp - pad - hintH / 2f + 4f, TextStyle.CAPTION, ctx.textSecondary, Align.CENTER, maxW = widthDp - 2 * pad)
+        // Room outline on/off, at the right of the hint row.
+        val tw = 250f
+        val tr = Rect2(widthDp - pad - tw, heightDp - pad - hintH, tw, hintH)
+        button("room_outline", tr, "Room outline")
+        val ts = Controls.state(ctx, this, "room_outline")
+        Controls.button(ctx, f, tr, ts, if (roomOutlineOn) ControlStyle.SELECTED else ControlStyle.GHOST, radius = GlassTokens.Radius.card)
+        ctx.batch.text(f, if (roomOutlineOn) "Room outline: on" else "Room outline: off", tr.cx, tr.cy + 4f, TextStyle.CAPTION,
+            if (roomOutlineOn) C.onSelected else C.textPrimary, Align.CENTER, maxW = tw - 12f, z = 0.5f)
+        ctx.batch.text(f, hint, (widthDp - tw - S.xs) / 2f, heightDp - pad - hintH / 2f + 4f, TextStyle.CAPTION, ctx.textSecondary, Align.CENTER, maxW = widthDp - 2 * pad - tw - S.xs)
     }
 }
 

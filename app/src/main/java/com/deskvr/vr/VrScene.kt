@@ -261,6 +261,22 @@ class VrScene(
 
     // Cinema mode, tabletop world and the third-person camera (17 Dec, DECISIONS 124-126).
     private val cinema = com.deskvr.core.screens.CinemaMode()
+    // Step-through screens, giant mode and your room rebuilt (21 Dec, DECISIONS ST1-ST5, GM1-GM3, RR1-RR4).
+    private val step = com.deskvr.core.screens.StepThrough()
+    private val pushes = mapOf(Hand.LEFT to com.deskvr.core.screens.PushDetector(), Hand.RIGHT to com.deskvr.core.screens.PushDetector())
+    /** Where a push is filling its ring on a screen: (point, screen normal, progress). */
+    private val pushRings = HashMap<Hand, Triple<Vec3, Vec3, Float>>()
+    private var skyRenderer: com.deskvr.gl.SkyPortalRenderer? = null
+    private val giant = com.deskvr.core.screens.GiantMode()
+    /** Hands whose current pinch began on empty air (two of them = giant mode's spread and squeeze). */
+    private val airPinch = HashSet<Hand>()
+    private var giantToastMs = 0L
+    private val roomOutline = com.deskvr.core.room.RoomOutline()
+    private var roomRenderer: com.deskvr.room.RoomOutlineRenderer? = null
+    private val arToWorldM = FloatArray(16)
+    /** The ARCore camera whose room callbacks point here (it can be swapped when VR restarts). */
+    private var roomHooked: ArCoreCamera? = null
+    private var lastRoomLogMs = 0L
     private val tabletop = com.deskvr.core.screens.Tabletop()
     /** Hand that summoned the tabletop with its palm, and when it was last seen. */
     private var tabletopHand: Hand? = null
@@ -382,6 +398,8 @@ class VrScene(
         handMeshRenderer = com.deskvr.gl.HandMeshRenderer()
         solidRenderer = com.deskvr.gl.SolidMeshRenderer()
         roomPano.onContextLost()
+        skyRenderer?.onContextLost(); skyRenderer = com.deskvr.gl.SkyPortalRenderer()
+        roomRenderer?.onContextLost(); roomRenderer = com.deskvr.room.RoomOutlineRenderer(shaders)
         passthrough.initGl()
         glass?.release()
         glass = GlassRenderer(context).also { ui = UiCtx(it.batch) }
@@ -488,6 +506,8 @@ class VrScene(
         glass?.release(); glass = null
         leftEye?.release(); rightEye?.release()
         roomPano.release()
+        skyRenderer?.release(); skyRenderer = null
+        roomRenderer?.release(); roomRenderer = null
         solidRenderer?.release(); solidRenderer = null
         passthrough.release()
     }
@@ -531,6 +551,9 @@ class VrScene(
         processHandFrame(nowMs)
         updateHandsForDisplay()
         updateCinema(dt)
+        updateGiant(nowMs, dt)
+        updateStepThrough(nowMs, dt)
+        updateRoomScan(nowMs)
         updateTabletop(nowMs)
         updateThirdPersonCamera(dt)
         // Menu follows the hand holding the pose.
@@ -538,6 +561,7 @@ class VrScene(
         if (menu.state == WebMenuController.State.FOLLOWING && owner != null) owner.palmCenter()?.let { menu.follow(it, headYaw, dt, headPos) }
         updateSceneMoves(nowMs)
         updateGrabs(nowMs, dt)
+        updatePushes(nowMs)
         updateVoiceScroll(nowMs)
         if (jarvis.tick(nowMs)) feedback.toast()
         if (!settings.handTrackingEnabled) updateGaze(nowMs)
@@ -551,8 +575,12 @@ class VrScene(
         val fovHalf = Math.toRadians(settings.fovDeg / 2.0).toFloat()
         val fwd = headQ.forward()
         for (s in screens) {
-            val angle = acos(fwd.dot(s.direction).coerceIn(-1f, 1f))
-            val half = atan(s.state.size.widthM / 2f / s.state.pose.distance)
+            // From the rectangle as drawn (giant mode grows and moves it), seen from where your head is.
+            val drawn = s.rect
+            val toCenter = drawn.center - headPos
+            val dist = toCenter.length().coerceAtLeast(0.05f)
+            val angle = acos(fwd.dot(toCenter / dist).coerceIn(-1f, 1f))
+            val half = atan(drawn.halfWidth / dist)
             // A minimized screen counts as out of view, so its PC stream slows and then pauses.
             // Screens faded out by cinema mode count as out of view too: their streams slow and pause.
             val inView = !s.state.minimized && s.alpha > 0.05f && (s.inCinema || angle < fovHalf + half + 0.1f)
@@ -706,6 +734,7 @@ class VrScene(
         for (h in hands.values) {
             if (h.present && nowMs - h.lastSeenMs > handLostMs) {
                 h.present = false
+                airPinch -= h.hand
                 endTouch(h, nowMs, cancelled = true)
                 endTwoFingerScroll(h, lost = true)
                 h.gate.onLost()
@@ -726,10 +755,10 @@ class VrScene(
     private fun onGestureChanged(h: HandRuntime, nowMs: Long) {
         val pinching = h.gesture == HandGesture.PINCH
         when (h.pinchLife.onGesture(h.gesture, nowMs, touching = h.touching != null)) {
-            com.deskvr.core.interact.PinchLifecycle.Action.BEGIN -> { beginTouch(h, nowMs); h.pinchStartMs = nowMs }
+            com.deskvr.core.interact.PinchLifecycle.Action.BEGIN -> { airPinch -= h.hand; beginTouch(h, nowMs); h.pinchStartMs = nowMs }
             // A fist right after a pinch began is a fist forming: cancel, no click. Any other end is a release.
-            com.deskvr.core.interact.PinchLifecycle.Action.CANCEL -> endTouch(h, nowMs, cancelled = true)
-            com.deskvr.core.interact.PinchLifecycle.Action.END -> endTouch(h, nowMs, cancelled = false)
+            com.deskvr.core.interact.PinchLifecycle.Action.CANCEL -> { airPinch -= h.hand; endTouch(h, nowMs, cancelled = true) }
+            com.deskvr.core.interact.PinchLifecycle.Action.END -> { airPinch -= h.hand; endTouch(h, nowMs, cancelled = false) }
             com.deskvr.core.interact.PinchLifecycle.Action.NONE -> Unit
         }
         h.wasPinching = pinching
@@ -947,6 +976,9 @@ class VrScene(
         head.requestRecenter()
         positionFusion.recenter()
         feedback.recentered()
+        // Recenter is the way back from anywhere: normal-size screens, and out of any doorway (GM3, ST5).
+        if (giant.active) giant.reset()
+        if (step.active) step.close()
         if (cinema.active) {
             // In the cinema, recenter brings the big screen in front of you; your layout stays as it was.
             cinemaRecenterAtMs = nowMs + 150L
@@ -1015,8 +1047,9 @@ class VrScene(
             consider(Hit(target, r.t - 0.005f, r.point))
         }
         for (s in screens) {
-            // Screens faded away for cinema mode can't be touched.
+            // Screens faded away for cinema mode can't be touched, nor a screen that is a doorway.
             if (s.state.minimized || s.alpha < 0.5f) continue
+            if (step.active && s.id == step.screenId) continue
             val (part, t) = s.hitTest(ray, nowMs, s.id == focusedId) ?: continue
             consider(Hit(Target.ScreenPart(s, part), t, ray.at(t)))
         }
@@ -1270,6 +1303,8 @@ class VrScene(
         if (t == null) {
             // Pinch on empty space closes the menu.
             if (canPickMenu(h)) { menu.close(); feedback.panelClosed() }
+            // ...and is half of giant mode's two-hand spread (GM1).
+            airPinch += h.hand
             return
         }
         val aimRay = pre?.ray ?: ray
@@ -2094,12 +2129,24 @@ class VrScene(
                 id == "environment" -> {
                     environmentsPanel.chosen = roomFade.environment.name
                     environmentsPanel.doubleTapOn = settings.doubleTapRoom
+                    environmentsPanel.roomOutlineOn = settings.roomOutline
                     togglePopover(environmentsPanel)
                 }
                 id == "status" -> { syncSliders(); togglePopover(quick) }
             }
             environmentsPanel -> {
                 if (id.startsWith("env.")) chooseEnvironment(com.deskvr.core.env.Environment.parse(id.removePrefix("env.")), nowMs)
+                else if (id == "room_outline") {
+                    val on = !settings.roomOutline
+                    updateSettings(settings.copy(roomOutline = on), persist = true)
+                    environmentsPanel.roomOutlineOn = on
+                    Log.i(TAG, "Room outline: ${if (on) "on" else "off"}")
+                    showMessage(when {
+                        !on -> "Room outline off"
+                        arCamera == null -> "Room outline on. It needs position tracking (Settings) to see your room."
+                        else -> "Room outline on. Look around your room for a few seconds so the phone can find it."
+                    }, nowMs, icon = "layout")
+                }
             }
             tabletopPanel -> when {
                 id == "tt.done" -> closeTabletop(commit = true, nowMs = nowMs)
@@ -3494,6 +3541,8 @@ class VrScene(
         val dimK = GlassTokens.Motion.focusDim
         for (e in screens) {
             if (e.state.minimized || e.alpha < 0.01f) continue
+            // A screen that is a doorway is drawn as the doorway (drawStepSky), not as a picture.
+            if (step.active && e.id == step.screenId) continue
             // Cinema mode fades the other screens out.
             val p = CubicBezier.STANDARD.ease(e.spawnProgress(nowMs)) * e.alpha
             e.focusAnim.set(if (e.id == focusedId || screens.size == 1) 1f else 0f)
@@ -3554,6 +3603,10 @@ class VrScene(
             }
             drawPassthrough(env)
         }
+        // Step-through doorway / sky, then the glowing outline of your real room over the place (it stays
+        // visible inside a doorway too, so you never knock anything over).
+        drawStepSky(nowMs)
+        drawRoomOutline(nowMs)
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
         GLES30.glDepthFunc(GLES30.GL_LEQUAL)
 
@@ -3565,6 +3618,7 @@ class VrScene(
             GLES30.glEnable(GLES30.GL_DEPTH_TEST)
         }
         if (lensCheck && !recordingPass) drawLensGrid() else drawScreens(nowMs)
+        drawPushRings()
         // Hands are drawn AFTER the screens, so your hand is always in front of a screen (Dylan, 10 Dec: "my
         // hand should always be in front of the monitors"). The ghost hand is see-through, so the screen's
         // picture still shows through it; nothing cuts a hole in the screen.
@@ -3606,6 +3660,154 @@ class VrScene(
             val up = toHead.cross(right)
             draw.ring(pc + toHead * 0.02f, right, up, 0.06f, 0.008f, h.palmProgress, FOCUS_COLOR)
         }
+    }
+
+    // ------------------------------------------------------------------ giant mode (21 Dec, DECISIONS GM1-GM3)
+
+    /** Both hands pinching empty air: spread to grow every screen, squeeze to shrink them (Quest-style world scaling). */
+    private fun updateGiant(nowMs: Long, dt: Float) {
+        val l = hands.getValue(Hand.LEFT); val r = hands.getValue(Hand.RIGHT)
+        val both = Hand.LEFT in airPinch && Hand.RIGHT in airPinch && l.present && r.present &&
+            !cinema.visible && !tabletop.open && !step.active && !lensCheck
+        val wasGesturing = giant.gesturing
+        if (giant.update(if (both) l.palmCenter() else null, if (both) r.palmCenter() else null)) {
+            feedback.grab()
+            Log.i(TAG, "Giant mode: both hands pinched the air (from ${giant.label()})")
+        }
+        if (wasGesturing && !giant.gesturing) {
+            feedback.release()
+            Log.i(TAG, "Giant mode: let go at ${giant.label()} (x%.2f)".format(giant.target))
+            if (nowMs - giantToastMs > 1500L) {
+                giantToastMs = nowMs
+                showMessage(if (giant.target == 1f) "Screens back to normal size"
+                    else "Giant mode: ${giant.label()}. Pinch the air with both hands to change it, or recenter for normal.", nowMs, icon = "maximize")
+            }
+        }
+        giant.step(dt * 1000f, settings.reduceMotion)
+        for (e in screens) e.giant = giant
+    }
+
+    // ------------------------------------------------------------------ step-through screens (21 Dec, DECISIONS ST1-ST5)
+
+    /** Rotation only: show the "Step out" button once the doorway closing dialog has gone. */
+    private var stepOutPromptDue = false
+
+    /** Position tracking is running, so leaning in and out can be seen (else buttons step you in and out). */
+    private fun leanTracked(): Boolean = arCamera?.let { it.running && it.trackingState == "tracking" } == true
+
+    /** An open hand pushed into a screen's picture and held there opens it into a doorway. */
+    private fun updatePushes(nowMs: Long) {
+        pushRings.clear()
+        val blocked = cinema.visible || tabletop.open || step.active || giant.gesturing || lensCheck || menu.isOpen || calib.active
+        for (h in hands.values) {
+            val det = pushes.getValue(h.hand)
+            val ray = h.palmRay
+            val free = h.present && !h.touch.active && grabs.held(h.hand) == null && !h.web.isActive && !h.twoFinger.active
+            if (blocked || !free || ray == null) { det.reset(); continue }
+            val hit = findHit(null, ray, nowMs)
+            val sp = hit?.target as? Target.ScreenPart
+            val e = sp?.takeIf { it.part is ChromeHit.Content }?.entity
+            val palm = h.palmCenter()
+            val atSurface = e != null && palm != null && com.deskvr.core.screens.palmAtSurface(palm, e.rect)
+            val fired = det.update(nowMs, h.gesture == HandGesture.OPEN, e?.id, h.reach, atSurface)
+            if (det.targetId != null && hit != null && e != null) pushRings[h.hand] = Triple(hit.point, e.rect.normal, det.progress)
+            if (fired != null) screens.firstOrNull { it.id == fired }?.let { openDoorway(it, nowMs) }
+        }
+    }
+
+    private fun openDoorway(e: ScreenEntity, nowMs: Long) {
+        step.open(e.id, e.rect, headPos, e.content.contentAspect ?: e.state.size.aspect)
+        pushes.values.forEach { it.reset() }
+        focus(e)
+        feedback.panelOpened()
+        Log.i(TAG, "Step-through: screen ${e.id} (${e.state.kind}) opens into a doorway, sky ${step.skyMode}, lean ${if (leanTracked()) "tracked" else "by button"}")
+        if (leanTracked()) showMessage("Lean through the doorway to step inside. Lean back out and it shrinks to a window.", nowMs, icon = "maximize")
+    }
+
+    private fun updateStepThrough(nowMs: Long, dt: Float) {
+        step.screenId?.let { id -> if (screens.none { it.id == id }) step.reset() }
+        val e = step.screenId?.let { id -> screens.firstOrNull { it.id == id } }
+        if (e != null) step.pictureAspect(e.content.contentAspect ?: e.state.size.aspect)
+        val tracked = leanTracked()
+        when (step.step(dt * 1000f, headPos, tracked, settings.reduceMotion)) {
+            com.deskvr.core.screens.StepThrough.Event.OPENED -> if (!tracked) {
+                // Rotation only: no lean to see, so a button takes you through.
+                showMessage("The doorway is open. Step inside?", nowMs, actionLabel = "Step in", icon = "maximize") { post { step.stepIn(); feedback.placeEnter(); stepOutPromptDue = true } }
+            }
+            com.deskvr.core.screens.StepThrough.Event.STEPPED_IN -> {
+                feedback.placeEnter()
+                Log.i(TAG, "Step-through: inside (${step.skyMode})")
+            }
+            com.deskvr.core.screens.StepThrough.Event.STEPPED_OUT -> { feedback.placeLeave(); Log.i(TAG, "Step-through: leaned back out, shrinking") }
+            com.deskvr.core.screens.StepThrough.Event.CLOSED -> Log.i(TAG, "Step-through: back to a window")
+            com.deskvr.core.screens.StepThrough.Event.NONE -> Unit
+        }
+        if (stepOutPromptDue && step.inside && !dialog.visible) {
+            // Without leaning, the way out is a button (or recenter).
+            stepOutPromptDue = false
+            showMessage("You're inside the screen.", nowMs, actionLabel = "Step out", icon = "maximize") { post { step.stepOut(); feedback.placeLeave() } }
+        }
+        if (!step.inside) stepOutPromptDue = false
+        val others = step.othersAlpha()
+        for (s in screens) {
+            s.stepRect = if (step.active && s.id == step.screenId) step.rectFor(s.id, s.baseRect) else null
+            if (step.active && s.id != step.screenId) s.alpha *= others
+        }
+    }
+
+    /** The doorway (or the whole sky, once inside): drawn over your room or place, under the screens and hands. */
+    private fun drawStepSky(nowMs: Long) {
+        if (!step.active) return
+        val e = screens.firstOrNull { it.id == step.screenId } ?: return
+        val r = skyRenderer ?: return
+        Matrix.invertM(invVP, 0, draw.viewProj, 0)
+        r.draw(invVP, e.rect, step.inside, step.skyMode, e.content.contentAspect ?: e.state.size.aspect,
+            e.content.texture, e.content.topRowFirst, 1f, (nowMs % 600_000L) / 1000f)
+        GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
+    }
+
+    /** The ring that fills while an open hand is held pushed into a screen. */
+    private fun drawPushRings() {
+        for ((_, ring) in pushRings) {
+            val (point, n, progress) = ring
+            if (progress <= 0.02f) continue
+            val right = Vec3.UP.cross(n).let { if (it.length() < 1e-4f) Vec3.RIGHT else it.normalized() }
+            val up = n.cross(right).normalized()
+            draw.ring(point + n * 0.01f, right, up, 0.07f, 0.010f, progress, FOCUS_COLOR)
+        }
+    }
+
+    // ------------------------------------------------------------------ your room, rebuilt (21 Dec, DECISIONS RR1-RR4)
+
+    /** ARCore looks for your floor, desk and walls (and measures depth) only while a place hides your room. */
+    private fun updateRoomScan(nowMs: Long) {
+        val ar = arCamera
+        if (ar !== roomHooked) {
+            roomHooked = ar
+            ar?.onRoomSurfaces = { list -> roomOutline.setSurfaces(list) }
+            ar?.onRoomPoints = { pts, eye -> roomOutline.addPoints(pts, eye, SystemClock.uptimeMillis()) }
+        }
+        val want = settings.roomOutline && (roomFade.environment.isVirtual || step.active)
+        if (ar != null && ar.roomScanWanted != want) ar.roomScanWanted = want
+        if (want && nowMs - lastRoomLogMs > 10_000L) {
+            lastRoomLogMs = nowMs
+            Log.i(TAG, "Room outline: ${roomOutline.surfaceCount} surfaces, ${roomOutline.solidVoxelCount} boxes, " +
+                "depth ${when (ar?.depthSupported) { true -> "on"; false -> "not on this phone"; null -> "?" }}, ARCore ${ar?.trackingState ?: "off"}")
+        }
+    }
+
+    private fun roomOutlineAlpha(): Float {
+        if (!settings.roomOutline) return 0f
+        val inPlace = if (envShown()) 1f - roomFade.roomVisibility else 0f
+        return maxOf(inPlace, if (step.inside) 1f else 0f).coerceIn(0f, 1f)
+    }
+
+    private fun drawRoomOutline(nowMs: Long) {
+        val r = roomRenderer ?: return
+        val a = roomOutlineAlpha()
+        if (a <= 0.01f) return
+        if (!com.deskvr.room.RoomOutlineRenderer.arToWorldMatrix({ positionFusion.arToWorld(it) }, arToWorldM)) return
+        r.draw(roomOutline, draw.viewProj, arToWorldM, a, (nowMs % 600_000L) / 1000f)
     }
 
     // ------------------------------------------------------------------ cinema mode (DECISIONS 124)
