@@ -261,6 +261,22 @@ class VrScene(
 
     // Cinema mode, tabletop world and the third-person camera (17 Dec, DECISIONS 124-126).
     private val cinema = com.deskvr.core.screens.CinemaMode()
+    // Step-through screens, giant mode and your room rebuilt (21 Dec, DECISIONS ST1-ST5, GM1-GM3, RR1-RR4).
+    private val step = com.deskvr.core.screens.StepThrough()
+    private val pushes = mapOf(Hand.LEFT to com.deskvr.core.screens.PushDetector(), Hand.RIGHT to com.deskvr.core.screens.PushDetector())
+    /** Where a push is filling its ring on a screen: (point, screen normal, progress). */
+    private val pushRings = HashMap<Hand, Triple<Vec3, Vec3, Float>>()
+    private var skyRenderer: com.deskvr.gl.SkyPortalRenderer? = null
+    private val giant = com.deskvr.core.screens.GiantMode()
+    /** Hands whose current pinch began on empty air (two of them = giant mode's spread and squeeze). */
+    private val airPinch = HashSet<Hand>()
+    private var giantToastMs = 0L
+    private val roomOutline = com.deskvr.core.room.RoomOutline()
+    private var roomRenderer: com.deskvr.room.RoomOutlineRenderer? = null
+    private val arToWorldM = FloatArray(16)
+    /** The ARCore camera whose room callbacks point here (it can be swapped when VR restarts). */
+    private var roomHooked: ArCoreCamera? = null
+    private var lastRoomLogMs = 0L
     private val tabletop = com.deskvr.core.screens.Tabletop()
     /** Hand that summoned the tabletop with its palm, and when it was last seen. */
     private var tabletopHand: Hand? = null
@@ -382,6 +398,8 @@ class VrScene(
         handMeshRenderer = com.deskvr.gl.HandMeshRenderer()
         solidRenderer = com.deskvr.gl.SolidMeshRenderer()
         roomPano.onContextLost()
+        skyRenderer?.onContextLost(); skyRenderer = com.deskvr.gl.SkyPortalRenderer()
+        roomRenderer?.onContextLost(); roomRenderer = com.deskvr.room.RoomOutlineRenderer(shaders)
         passthrough.initGl()
         glass?.release()
         glass = GlassRenderer(context).also { ui = UiCtx(it.batch) }
@@ -488,6 +506,8 @@ class VrScene(
         glass?.release(); glass = null
         leftEye?.release(); rightEye?.release()
         roomPano.release()
+        skyRenderer?.release(); skyRenderer = null
+        roomRenderer?.release(); roomRenderer = null
         solidRenderer?.release(); solidRenderer = null
         passthrough.release()
     }
@@ -531,6 +551,9 @@ class VrScene(
         processHandFrame(nowMs)
         updateHandsForDisplay()
         updateCinema(dt)
+        updateGiant(nowMs, dt)
+        updateStepThrough(nowMs, dt)
+        updateRoomScan(nowMs)
         updateTabletop(nowMs)
         updateThirdPersonCamera(dt)
         // Menu follows the hand holding the pose.
@@ -538,6 +561,7 @@ class VrScene(
         if (menu.state == WebMenuController.State.FOLLOWING && owner != null) owner.palmCenter()?.let { menu.follow(it, headYaw, dt, headPos) }
         updateSceneMoves(nowMs)
         updateGrabs(nowMs, dt)
+        updatePushes(nowMs)
         updateVoiceScroll(nowMs)
         if (jarvis.tick(nowMs)) feedback.toast()
         if (!settings.handTrackingEnabled) updateGaze(nowMs)
@@ -551,8 +575,12 @@ class VrScene(
         val fovHalf = Math.toRadians(settings.fovDeg / 2.0).toFloat()
         val fwd = headQ.forward()
         for (s in screens) {
-            val angle = acos(fwd.dot(s.direction).coerceIn(-1f, 1f))
-            val half = atan(s.state.size.widthM / 2f / s.state.pose.distance)
+            // From the rectangle as drawn (giant mode grows and moves it), seen from where your head is.
+            val drawn = s.rect
+            val toCenter = drawn.center - headPos
+            val dist = toCenter.length().coerceAtLeast(0.05f)
+            val angle = acos(fwd.dot(toCenter / dist).coerceIn(-1f, 1f))
+            val half = atan(drawn.halfWidth / dist)
             // A minimized screen counts as out of view, so its PC stream slows and then pauses.
             // Screens faded out by cinema mode count as out of view too: their streams slow and pause.
             val inView = !s.state.minimized && s.alpha > 0.05f && (s.inCinema || angle < fovHalf + half + 0.1f)
@@ -706,6 +734,7 @@ class VrScene(
         for (h in hands.values) {
             if (h.present && nowMs - h.lastSeenMs > handLostMs) {
                 h.present = false
+                airPinch -= h.hand
                 endTouch(h, nowMs, cancelled = true)
                 endTwoFingerScroll(h, lost = true)
                 h.gate.onLost()
@@ -726,10 +755,10 @@ class VrScene(
     private fun onGestureChanged(h: HandRuntime, nowMs: Long) {
         val pinching = h.gesture == HandGesture.PINCH
         when (h.pinchLife.onGesture(h.gesture, nowMs, touching = h.touching != null)) {
-            com.deskvr.core.interact.PinchLifecycle.Action.BEGIN -> { beginTouch(h, nowMs); h.pinchStartMs = nowMs }
+            com.deskvr.core.interact.PinchLifecycle.Action.BEGIN -> { airPinch -= h.hand; beginTouch(h, nowMs); h.pinchStartMs = nowMs }
             // A fist right after a pinch began is a fist forming: cancel, no click. Any other end is a release.
-            com.deskvr.core.interact.PinchLifecycle.Action.CANCEL -> endTouch(h, nowMs, cancelled = true)
-            com.deskvr.core.interact.PinchLifecycle.Action.END -> endTouch(h, nowMs, cancelled = false)
+            com.deskvr.core.interact.PinchLifecycle.Action.CANCEL -> { airPinch -= h.hand; endTouch(h, nowMs, cancelled = true) }
+            com.deskvr.core.interact.PinchLifecycle.Action.END -> { airPinch -= h.hand; endTouch(h, nowMs, cancelled = false) }
             com.deskvr.core.interact.PinchLifecycle.Action.NONE -> Unit
         }
         h.wasPinching = pinching
@@ -947,6 +976,9 @@ class VrScene(
         head.requestRecenter()
         positionFusion.recenter()
         feedback.recentered()
+        // Recenter is the way back from anywhere: normal-size screens, and out of any doorway (GM3, ST5).
+        if (giant.active) giant.reset()
+        if (step.active) step.close()
         if (cinema.active) {
             // In the cinema, recenter brings the big screen in front of you; your layout stays as it was.
             cinemaRecenterAtMs = nowMs + 150L
@@ -1015,8 +1047,9 @@ class VrScene(
             consider(Hit(target, r.t - 0.005f, r.point))
         }
         for (s in screens) {
-            // Screens faded away for cinema mode can't be touched.
+            // Screens faded away for cinema mode can't be touched, nor a screen that is a doorway.
             if (s.state.minimized || s.alpha < 0.5f) continue
+            if (step.active && s.id == step.screenId) continue
             val (part, t) = s.hitTest(ray, nowMs, s.id == focusedId) ?: continue
             consider(Hit(Target.ScreenPart(s, part), t, ray.at(t)))
         }
@@ -1270,6 +1303,8 @@ class VrScene(
         if (t == null) {
             // Pinch on empty space closes the menu.
             if (canPickMenu(h)) { menu.close(); feedback.panelClosed() }
+            // ...and is half of giant mode's two-hand spread (GM1).
+            airPinch += h.hand
             return
         }
         val aimRay = pre?.ray ?: ray
