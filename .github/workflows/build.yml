@@ -3,9 +3,14 @@ name: Build and test
 on:
   push:
   workflow_dispatch:
+    inputs:
+      apk_tag:
+        description: "Only run the emulator check, on this test release's APK (e.g. test-1234567). Empty: build first."
+        default: ""
 
 jobs:
   android:
+    if: ${{ !inputs.apk_tag }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -85,18 +90,25 @@ jobs:
     # x86_64 with ARM translation, software GPU, fake camera. It proves DeskVR starts and keeps running.
     # Manual only (Actions > Build and test > Run workflow): GitHub's 2-core machines for private repos
     # often can't finish booting this emulator, and each attempt uses up the free Actions minutes.
-    if: github.event_name == 'workflow_dispatch'
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && needs.android.result != 'failure' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Two software GPUs: the emulator itself sometimes dies on one of them.
+        gpu: [swangle_indirect, swiftshader_indirect]
+    continue-on-error: ${{ matrix.gpu == 'swiftshader_indirect' }}
     needs: android
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 25
     permissions:
       contents: write   # the pictures go on the build's test release
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: deskvr-debug-apk
-          path: apk
+      - name: Get the APK from its test release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.apk_tag }}
+        run: gh release download "${TAG:-test-${GITHUB_SHA::7}}" -p DeskVR-debug.apk -D apk
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -111,7 +123,7 @@ jobs:
           ram-size: 4096M
           disk-size: 4096M
           # Always a cold boot: two runs hung after a failed snapshot load.
-          emulator-options: -no-window -no-snapshot -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back emulated
+          emulator-options: -no-window -no-snapshot -gpu ${{ matrix.gpu }} -noaudio -no-boot-anim -camera-back emulated
           emulator-boot-timeout: 900
           force-avd-creation: true
           disable-animations: true
@@ -120,18 +132,20 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: emulator-launch
+          name: emulator-launch-${{ matrix.gpu }}
           path: emulator-out
           if-no-files-found: ignore
       - name: Put the pictures and log on the test release
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.apk_tag }}
         run: |
-          tar czf emulator-launch.tgz emulator-out
-          gh release upload "test-${GITHUB_SHA::7}" emulator-launch.tgz --clobber
+          tar czf emulator-${{ matrix.gpu }}.tgz emulator-out
+          gh release upload "${TAG:-test-${GITHUB_SHA::7}}" emulator-${{ matrix.gpu }}.tgz --clobber
 
   pc-server:
+    if: ${{ !inputs.apk_tag }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -146,6 +160,7 @@ jobs:
           python -m pytest -q -s pc-server/tests
 
   pc-server-windows:
+    if: ${{ !inputs.apk_tag }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -166,6 +181,7 @@ jobs:
           python pc-server/tools/smoke_app_window.py
 
   virtual-displays-windows:
+    if: ${{ !inputs.apk_tag }}
     # Installs the free Virtual Display Driver on a throwaway Windows runner and checks that three
     # virtual monitors become three independent H.264 streams. Informational: a runner without
     # display-driver support must not block the build.

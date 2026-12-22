@@ -1167,7 +1167,7 @@ pose opens Home; the full set in the first version. Unanswered details follow hi
 Not tried on the phone. It must not be installed until the warping fix is confirmed in the goggles (his order).
 
 - OS1. Home is a place you stand in (core os/HomeWall, app vr/HomeOs): a curved wall of icons fixed around where you
-  were and faced when it opened. Pinch-drag or flick slides it. Icons themselves are flat and upright. A pinch opens a
+  were and faced when it opened. Pinch-drag or flick slides it. Each tile is flat and faces you. A pinch opens a
   tile on release, or after 350 ms held still, because his pinches last 1-8 s and drift. Hands stay in front.
 - OS2. One library, no start choice. This replaces the 10 Dec "My laptop / PC or Samsung DeX" question. Phone apps, PC
   programs and websites share one list; PC programs grey out when the PC doesn't answer. If the PC is off at the
