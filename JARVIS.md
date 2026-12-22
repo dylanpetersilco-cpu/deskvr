@@ -16,15 +16,15 @@ Commands that need words of your own (search, type, save a scene under a new nam
 *"Jarvis, search for"* ... *"What should I search for?"* ... *"spider man trailer"*.
 
 "It" means the screen you're looking at. You can also name a screen by its app: *"make YouTube bigger"*,
-*"close Netflix"*, *"bring my screen here"* (Jarvis's own).
+*"close Netflix"*, *"make my phone bigger"*, *"bring my screen here"* (Jarvis's own).
 
 | What | Say (examples) |
 |---|---|
-| Open | pull up / open / launch / show me + Instagram, YouTube, Claude, Netflix, Disney plus, Spotify, Twitch, Reddit, Gmail, Wikipedia, Amazon, Maps, the browser · show my PC · open all monitors · show yourself |
+| Open | pull up / open / launch / show me + Instagram, YouTube, Claude, Netflix, Disney plus, Spotify, Twitch, Reddit, Gmail, Wikipedia, Amazon, Maps, the browser · show my PC · open all monitors · show yourself · show my phone (the menu's Phone screen; the Apps list in phone-only mode) |
 | Search | search for ... · search YouTube for ... · go to github dot com |
-| One screen | bigger · smaller · make it sixty inches · move it left / right / up / down · closer · further · bring it here · maximize · minimize · close · curve it · pin it to the wall · release it · cinema mode |
+| One screen | bigger · smaller · make it sixty inches · move it left / right / up / down · closer · further · bring it here · maximize · minimize · close · pin it to the wall · release it · cinema mode · (screens are always flat, so "curve it" just says so) |
 | Pages | run the scroll command · scroll down / up / left / right · scroll down a little · page down · scroll to the top / bottom · keep scrolling · stop · click · go back · go forward · reload · pause / play · full screen · type ... · press enter · delete word |
-| All screens | close everything · show all · gather · row of three · two by two · tidy up · recenter · next screen · where are my screens |
+| All screens | close everything · show all · gather · row of three · two by two · tidy up · recenter · next screen · where are my screens · pin everything · release everything |
 | Scenes | switch to Work / Film / Gaming (or any name you saved) · next scene · previous scene · save this scene · save this as Study · what scenes do I have |
 | World | take me to space / the mountaintop / the cinema / the volcano ... · take me to your place (Jarvis's own deck) · back to my room · show my room · hide my room · passthrough on / off · open the tabletop · show the keyboard · hide my hands · low power mode |
 | Dictation | dictate · start whisper flow · stop dictating (see "Dictation" below) |

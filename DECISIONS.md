@@ -1103,3 +1103,14 @@ raw k1/k2 sliders, and a "Lens check" button that hides the screens and fills th
 (1.5 m away, lines every 15 cm, brighter every fourth, cyan centre cross) until he presses "Done checking lens"
 or closes Quick settings. The value saves like any slider. Log: "Lens check: on/off (k1, k2)". The grid is not
 drawn into recordings. The Settings screen keeps its separate k1/k2 controls for fine tuning.
+
+## JV1. Jarvis covers every menu and dock button (21 Dec)
+Dylan asked that Jarvis do everything listed for it ("fully control" VR, 18 Dec). A check of every hand-menu and dock
+button against the command list found two with no sentence: the menu's **Phone** screen (added 18 Dec, after Jarvis)
+and the dock's **Pin** button (pin or release every screen). Added `OpenPhoneScreen` ("show my phone", "mirror my
+phone", "open up my phone screen"; in phone-only mode it opens the Apps list, as that menu does), the phone screen as a
+named target ("close my phone", "make the phone screen bigger"), and `PinAll` ("pin everything" / "release
+everything"; pinning with some already pinned pins only the rest instead of toggling them off). "Open my phone" is a
+fixed phrase, so it is no longer sent to "open anything" (which would have looked for a PC program called "phone").
+JarvisTest.everyMenuAndDockButtonHasAVoiceCommand keeps the list complete, every place included. JARVIS.md no longer
+lists "curve it" as an action (DECISIONS 140).

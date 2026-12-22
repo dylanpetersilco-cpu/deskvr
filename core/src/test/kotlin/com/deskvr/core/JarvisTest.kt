@@ -32,6 +32,41 @@ class JarvisTest {
         assertEquals(JarvisCommand.Recenter, cmd("re center"))
     }
 
+    /** Dylan, 21 Dec: Jarvis must do everything listed for it. The hand menu's and dock's buttons each have a sentence. */
+    @Test fun everyMenuAndDockButtonHasAVoiceCommand() {
+        // Hand menu
+        for (app in JarvisApp.entries) assertEquals(app.name, JarvisCommand.OpenApp(app), cmd("open " + app.spoken.first()))
+        assertEquals(JarvisCommand.OpenPcScreen, cmd("show my pc"))
+        assertEquals(JarvisCommand.OpenJarvis, cmd("show yourself"))
+        assertEquals(JarvisCommand.OpenPhoneScreen, cmd("show my phone"))
+        assertEquals(JarvisCommand.OpenPhoneScreen, cmd("mirror my phone"))
+        assertEquals(JarvisCommand.OpenPhoneScreen, cmd("open up my phone screen"))
+        assertEquals(JarvisCommand.Recenter, cmd("recenter"))
+        // Dock
+        assertEquals(JarvisCommand.ShowAll, cmd("show all"))
+        assertEquals(JarvisCommand.Cinema(true), cmd("cinema mode"))
+        assertEquals(JarvisCommand.Dictate(true), cmd("dictate"))
+        assertEquals(JarvisCommand.Keyboard(true), cmd("show the keyboard"))
+        assertEquals(JarvisCommand.Passthrough(false), cmd("passthrough off"))
+        assertEquals(JarvisCommand.Record(true), cmd("start recording"))
+        assertEquals(JarvisCommand.ThirdPersonCamera(true), cmd("place the camera"))
+        assertEquals(JarvisCommand.Tabletop(true), cmd("open the tabletop"))
+        assertEquals(JarvisCommand.ListScenes, cmd("what scenes do i have"))
+        assertEquals(JarvisCommand.Status, cmd("status"))
+        assertEquals(JarvisCommand.PinAll(true), cmd("pin everything"))
+        assertEquals(JarvisCommand.PinAll(false), cmd("release everything"))
+        // Every place on the Environment panel, Jarvis's own included.
+        for (env in Environment.entries) {
+            val said = cat.phrases.entries.firstOrNull { (_, e) -> (e as? JarvisCatalog.Entry.Command)?.command == JarvisCommand.SetEnvironment(env) }
+            assertNotNull("no sentence takes you to ${env.label}", said)
+        }
+        // The phone screen by name, like any other screen.
+        assertEquals(JarvisCommand.Close(JarvisTarget.Phone), cmd("close my phone"))
+        assertEquals(JarvisCommand.Bigger(JarvisTarget.Phone), cmd("make the phone screen bigger"))
+        // "open my phone" is the phone screen, not a PC program or a web search for "my phone".
+        assertEquals(JarvisCommand.OpenPhoneScreen, cmd("open my phone"))
+    }
+
     @Test fun everyHandControlHasAVoiceCommand() {
         assertEquals(JarvisCommand.Bigger(), cmd("make it bigger"))
         assertEquals(JarvisCommand.Smaller(), cmd("make this screen smaller"))
