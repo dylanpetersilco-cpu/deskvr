@@ -33,7 +33,7 @@ class StepThroughGiantRoomTest {
         g.update(Vec3(-0.4f, 0f, -0.4f), Vec3(0.4f, 0f, -0.4f))       // 4x the spread
         assertTrue(g.target > 15f, "target ${g.target}")
         repeat(200) { g.step(16f, false) }
-        val big = g.apply(screen())
+        val big = g.scaled(screen())
         assertTrue(big.halfWidth * 2 > 10f, "a 32-inch screen goes past 10 m wide: ${big.halfWidth * 2}")
         assertTrue(big.center.length() > 10f && big.center.length() < 14f)
         g.update(null, null)
@@ -44,7 +44,7 @@ class StepThroughGiantRoomTest {
         g.update(Vec3(-0.01f, 0f, -0.4f), Vec3(0.02f, 0f, -0.4f))
         g.update(null, null)
         repeat(300) { g.step(16f, false) }
-        val tiny = g.apply(screen())
+        val tiny = g.scaled(screen())
         assertTrue(tiny.halfWidth * 2 < 0.10f, "phone-sized: ${tiny.halfWidth * 2}")
         assertTrue(tiny.center.length() >= GiantMode.MIN_DISTANCE_M - 1e-4f)
     }
@@ -56,7 +56,7 @@ class StepThroughGiantRoomTest {
         g.update(null, null)
         assertEquals(1f, g.target)
         repeat(100) { g.step(16f, false) }
-        assertEquals(screen(), g.apply(screen()))
+        assertEquals(screen(), g.scaled(screen()))
         assertFalse(g.active)
     }
 

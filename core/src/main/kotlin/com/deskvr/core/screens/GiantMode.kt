@@ -82,7 +82,7 @@ class GiantMode {
         if (s >= 1f) s.pow(DISTANCE_POWER_UP) else s.pow(DISTANCE_POWER_DOWN)
 
     /** [r] (a screen's own rectangle, around the seat at the world origin) as drawn at the current scale. */
-    fun apply(r: WorldRect): WorldRect {
+    fun scaled(r: WorldRect): WorldRect {
         if (scale == 1f) return r
         var d = distanceFactor()
         // Never closer than [MIN_DISTANCE_M]: a tiny screen floats just past your hands, not inside your head.
