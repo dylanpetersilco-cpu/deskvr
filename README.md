@@ -130,7 +130,7 @@ passthrough, so reach toward a screen as if it were in front of you.
 | Make a **fist** over a screen and move | Move the screen; push your hand forward or pull it back to change its distance |
 | Fist on a **corner** and pull | Resize, shape kept |
 | One fist on each side of a screen, spread or close your hands | Scale it |
-| "Web" pose: thumb, index and little finger out, middle and ring curled, held ¼ s | Opens the quick menu beside that hand; pick with your other hand |
+| "Web" pose: thumb, index and little finger out, middle and ring curled, held ¼ s | Opens **Home** around you (do it again to close it) |
 | Open palm facing the camera, held until the ring fills | Recenter (or press volume-down) |
 | **Both** open palms facing you for half a second | Quick recenter |
 | Bluetooth keyboard | Types into the focused screen |
@@ -139,7 +139,7 @@ Holding a pinch still is still a click when you let go (there is no right-click 
 Hands are drawn as your **real hands** cut out from the camera (Settings > Hands > Hand look:
 Real, Virtual, Both or Off). Settings > Hands > **Calibrate reach** (15 s) tunes touch to your arm.
 
-The **dock** floats below your screens: Home (gather screens), Browser, Claude, YouTube, PC (a dot means it's open), then Layouts, Keyboard, Passthrough, Recenter, and a pill with the clock and battery. Pinch that pill for **quick settings** (volume, passthrough, eye distance, lens sliders, low power, 60/120 Hz, Settings, Exit VR). Dictation is the mic key on the in-VR keyboard.
+The **dock** floats below your screens: Home, Browser, Claude, YouTube, PC (a dot means it's open), then Layouts, Keyboard, Passthrough, Recenter, and a pill with the clock and battery. Pinch that pill for **quick settings** (volume, passthrough, eye distance, lens sliders, low power, 60/120 Hz, Settings, Exit VR). Dictation is the mic key on the in-VR keyboard.
 
 To preview the whole interface without a headset, tap **UI gallery** at the bottom of the settings screen. Drag to look around; tap to cycle normal, high contrast, reduce motion and no blur. The look is described in `DESIGN_SYSTEM.md`.
 
@@ -199,41 +199,54 @@ The cable carries data, not video, so any USB-C cable that transfers data works.
    leave it. Works whenever the headset is connected to the PC (USB cable or Wi-Fi pairing). The phone
    only sends its view while this window is open, and says "Your view is showing on the PC" in VR.
    Tick **Open by itself when the headset connects** if you want it to pop up every time.
-8. The hand-pose app menu has **Browser, Claude, YouTube, Disney+, Instagram, PC Screen** and
-   **Recenter** (two rows).
+8. The programs in the PC's Start menu, its files and what is playing on it show up in Home (section 5e).
 
-## 5e. Samsung DeX mode (phone only, no PC)
+## 5e. Home: everything you have, in one place
 
-The start screen asks **Start with: My laptop / PC** or **Samsung DeX mode (phone only)**. DeX mode
-drops the PC entirely: your phone's own Android apps run on a desktop in the headset, plus up to three
-apps in floating windows of their own. It works on the phone alone (no PC, no dock, no cable).
+There is no laptop or DeX choice at the start any more. **Start VR** opens one system in which your phone's apps,
+your PC's programs and websites live together.
 
-What it is, honestly: Samsung's own DeX desktop only starts on a real HDMI/USB-C or Miracast screen,
-which a phone in a headset doesn't have. So DeskVR makes the same thing itself: a phone desktop
-(a virtual display) with Android apps in resizable windows, drawn straight into the headset. One
-desktop plus floating app windows, not several independent monitors (the PC mode is for that).
+**Open Home** with the "web" pose (thumb, index and little finger out), the dock's **Home** button, or "Jarvis, go
+home". App icons float in a curved wall around you. Pinch one to open it; pinch and flick the wall sideways to move
+through more. The same pose, or **Close Home** on the dock, puts it away and your screens come back.
 
-**One-time setup (about 5 minutes):** DeX mode needs **Shizuku**, a free, open-source app that lets
-DeskVR's helper use the phone's own "shell" rights (no PC, no root).
+The bar under the wall:
 
-1. On the start screen, under **Samsung DeX mode**, tap **Get Shizuku** and install it.
+- **Favorites**: the nine that used to be the hand menu, to start with. Pinch the heart, then any app, to add it or
+  take it out.
+- **All apps**, **Phone**, **PC** and **Web**: everything you can open, together or by kind. PC programs are greyed out while the PC isn't reachable.
+- **Open now**: a live card for each open screen. Pinch a card to go to it, or its X to close it.
+- **Files**: photos, videos and music on the phone, and the PC's Desktop, Documents, Downloads, Pictures, Videos and
+  Music. Phone photos and videos open on their own floating screen. PC files open on the PC. Other phone files open
+  in the phone's own Files app.
+- **Settings**: every setting in the app, changed live, without taking the headset off.
+- **Search**: pinch it, or just start typing on a Bluetooth keyboard. Enter opens the first result.
+- **What's playing** on the phone or PC, with previous, pause and next.
+
+**What each part needs:**
+
+- PC programs, files and playing controls: DeskVR running on the PC, connected, with **Allow mouse and keyboard
+  control** ticked there.
+- Phone photos, videos and music: Android asks once, before VR starts.
+- The phone's own apps in VR, and what is playing on the phone: **Shizuku** (below).
+
+If the PC isn't reachable when you start, Home opens instead, and your PC screens appear when the PC answers.
+
+### Phone apps: one-time setup (about 5 minutes)
+
+The phone's apps run on screens DeskVR makes itself (virtual displays), not in Samsung's own DeX. That needs
+**Shizuku**, a free, open-source app that lets DeskVR's helper use the phone's own "shell" rights (no PC, no root).
+
+1. In DeskVR's settings, under **Phone apps**, tap **Get Shizuku** and install it.
 2. Connect to any Wi-Fi (nothing leaves the phone; it talks to itself), tap **Open Shizuku** and
    choose **Start via Wireless debugging**. The first time it asks you to pair once through a
    notification; Shizuku shows each step.
 3. Back in DeskVR tap **Allow DeskVR** and choose **Allow**. The card says **Status: ready**.
 4. After every phone restart, open Shizuku and start it again (step 2, no pairing).
 
-Without Shizuku, DeX mode still starts, with DeskVR's built-in web screens (Browser, Claude,
-YouTube) instead of Android apps.
-
-**In VR:** the desktop opens in front of you. **Apps** (menu or dock) shows your phone's apps,
-recent ones first. Pinch an app: **On desktop** opens it in a window on the desktop, **Own window**
-gives it its own floating screen. A pinch is a tap, pinch-and-hold a long press, pinch-and-drag
-scrolls. The arrow on a screen's top bar is Android's **Back**. Type with a Bluetooth keyboard paired
-to the phone, the **Keyboard** button, or the app's own keyboard (it appears inside that screen).
-Browser, Claude and YouTube open in your phone's browser on the desktop. Hands are drawn in front of
-every screen, as in PC mode. **Exit VR closes the apps on these screens.**
-Desktop size: Settings > Samsung DeX mode > Desktop (**Bigger text** or **More space**).
+Without Shizuku everything else works; only the phone's own apps can't open in VR. Up to four phone app screens
+can be open at once. In them a pinch is a tap, pinch-and-hold a long press, pinch-and-drag scrolls, and the arrow on
+the top bar is Android's **Back**. **Exit VR closes the apps on these screens.**
 
 ## 5f. Jarvis (voice) and scenes
 

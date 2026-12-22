@@ -1159,3 +1159,30 @@ size or scene changes. Recenter is the way back from all of them. Untested on th
 - RR4. ARCore's world -> DeskVR's world with PositionFusion.arToWorld (as pinned screens), so recentering never
   moves the outline off the real furniture. Technique (plane polygons through centerPose, depth pixels through the
   texture intrinsics and camera pose) follows Google's ARCore SDK samples (Apache-2.0); no code copied.
+
+## OS1-OS8. Home, one operating system for the headset (22 Dec)
+Dylan asked for "a full OS for the actual VR" showing "all the apps and everything that I have access to", and to be
+asked first. His four card answers: apps floating around him in 3D; one OS with everything together; the Spider-Man
+pose opens Home; the full set in the first version. Unanswered details follow his rule: do it the way a Quest does.
+Not tried on the phone. It must not be installed until the warping fix is confirmed in the goggles (his order).
+
+- OS1. Home is a place you stand in (core os/HomeWall, app vr/HomeOs): a curved wall of icons fixed around where you
+  were and faced when it opened. Pinch-drag or flick slides it. Icons themselves are flat and upright. A pinch opens a
+  tile on release, or after 350 ms held still, because his pinches last 1-8 s and drift. Hands stay in front.
+- OS2. One library, no start choice. This replaces the 10 Dec "My laptop / PC or Samsung DeX" question. Phone apps, PC
+  programs and websites share one list; PC programs grey out when the PC doesn't answer. If the PC is off at the
+  start, its screens are parked (still saved), Home opens, and they return when it answers.
+- OS3. The Spider-Man pose toggles Home instead of the nine-button menu; those nine are the first favorites. The
+  dock's Home button does the same and no longer gathers screens (Gather is under Layouts). "Jarvis, go home" opens
+  Home too. Open screens fade out behind Home and come back when it closes or something opens.
+- OS4. "Open now" shows each open screen as a live card, with an X to close it.
+- OS5. Files: phone photos, videos and music through Android's own media permissions; anything else through the
+  phone's Files app, so DeskVR never asks for access to all files. On the PC only six folders in the user's own
+  profile (Desktop, Documents, Downloads, Pictures, Videos, Music) can be seen, only with "Allow mouse and keyboard
+  control" ticked, and files open on the PC itself.
+- OS6. Now playing: the PC through Windows' own media controls, the phone through the Shizuku helper. No notification
+  access, because he rejected phone notifications in VR.
+- OS7. One list of settings (core os/SettingsCatalog) draws both the phone's settings screen and Home's, so they can't
+  drift apart. Turning hand tracking off inside VR asks first, since hands are how you would turn it back on.
+- OS8. Installed apps show their own launcher icon, as every launcher does. DeskVR draws only generic symbols; it
+  ships no brand logos.
