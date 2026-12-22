@@ -159,6 +159,10 @@ fun SettingsScreen(
                 SwitchRow("Double-tap the goggles to see your room (in an environment)", cur.doubleTapRoom) {
                     update(cur.copy(doubleTapRoom = it))
                 }
+                // Your room, rebuilt (RR1): a neon outline of your real desk, walls and chair inside the places.
+                SwitchRow("Show my real room as a glowing outline in places (needs position tracking)", cur.roomOutline) {
+                    update(cur.copy(roomOutline = it))
+                }
             }
             GlassSection("Two-finger scroll") {
                 // Index and middle finger held together, pointed at any screen, then moved (DECISIONS 129).

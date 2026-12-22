@@ -1114,3 +1114,48 @@ everything"; pinning with some already pinned pins only the rest instead of togg
 fixed phrase, so it is no longer sent to "open anything" (which would have looked for a PC program called "phone").
 JarvisTest.everyMenuAndDockButtonHasAVoiceCommand keeps the list complete, every place included. JARVIS.md no longer
 lists "curve it" as an action (DECISIONS 140).
+
+## ST1-ST5, GM1-GM3, RR1-RR4. Step-through screens, giant mode, your room rebuilt (21 Dec)
+Dylan picked three from the coordinator's pitch ("I want you to add a couple") and said nothing else about them,
+so unanswered details follow his standing rule: do it the way a Quest does. All three are views: no saved layout,
+size or scene changes. Recenter is the way back from all of them. Untested on the phone.
+
+- ST1. Push to open (core PushDetector): the back of an OPEN hand toward a screen's picture, a quick reach out
+  (reach rises 0.32+ within 650 ms to 0.86+), held 550 ms while a ring fills on the screen. A reach that turns
+  into a fist (grab) or pinch (click) during the hold never opens. If you walked up and your palm is at or through
+  the picture (6DoF), being there 550 ms is enough. Thresholds are first guesses; tune on the goggles.
+- ST2. The doorway comes to you: the window grows (650 ms) into an upright, flat 0.84 x 1.9 m doorway 32 cm in
+  front of you toward the screen, so one lean from a chair takes your head through. Flat because Dylan chose flat
+  screens (140).
+- ST3. The picture is a sky on a sphere centred on your eyes (core StepThrough.skyUv, app SkyPortalRenderer, one
+  full-view pass: each pixel's ray is tested against the doorway, no stencil). It moves with your head's position,
+  so nothing in it bends as you lean, which is what made curved screens look warped. A 2:1 picture (a raw 360 video)
+  wraps the whole sphere; anything else is a front sky 100 degrees tall (16:9: ~178 wide) with a soft dark edge.
+  YouTube's own player in a browser screen flattens 360 videos into a normal view, so those show as the front sky,
+  not true 360 (no way to get the raw 360 frames out of the page).
+- ST4. Lean through (head 3 cm past the doorway, inside its frame plus 25 cm) = inside: the sky fills everything,
+  the other screens fade out, and the doorway behind you shows your room (or place) with a glowing cyan frame.
+  Leaning back out (8 cm back, hysteresis) shrinks it back to the window, as pitched. Without position tracking a
+  "Step in" / "Step out" dialog does the leaning. Clicks on the screen are off while it is a doorway.
+- ST5. Recenter closes the doorway. Push detection is off in cinema, tabletop, lens check, with the menu open, and
+  while a hand grabs, clicks or two-finger scrolls.
+- GM1. Giant mode: both hands pinching empty air (a pinch that began on no target) then spread or squeezed. Scale =
+  start x (hand gap ratio)^2.2, 0.12x to 16x. Size x scale, distance x scale^0.85 growing (16x: a 32-inch screen is
+  11 m wide, 12.6 m away) and x scale^0.4 shrinking (0.12x: 8.5 cm wide, ~0.5 m away, never closer than 0.4 m).
+- GM2. A view like cinema mode (ScreenEntity.baseRect), so hit-testing, clicks, buttons (sized for the drawn distance)
+  and stream in-view checks follow the drawn size. Within 15% of normal on release snaps to exactly normal.
+- GM3. Recenter returns to normal size. Off in cinema, tabletop, lens check and while a doorway is open.
+- RR1. Room outline: ARCore surface finding (horizontal + vertical) and Depth (AUTOMATIC, where the phone has it)
+  run ONLY while a place is chosen (or a doorway is open) and the setting is on, to keep the heat cuts (H1-H4).
+  Needs position tracking (ARCore). Setting "room_outline", default on; toggle on the Environment panel and in
+  Settings. Log tag DeskVR-ARCore "Room scan on/off", DeskVR-Scene "Room outline: N surfaces, M boxes".
+- RR2. Surfaces twice a second (tracked, not merged into another); depth four times a second, ~1000 points a read,
+  into 8 cm boxes in ARCore's world, a box counts after 3 sightings, 6000 boxes max (oldest forgotten). Boxes on a
+  surface already drawn, or at floor level, are left out.
+- RR3. Drawn after the place and before screens and hands (hands always in front): floor faint cyan grid, desk tops
+  bright cyan outline + 30 cm grid, walls violet, everything else (chair, monitor) magenta wire boxes. Additive, a
+  wide faint pass then a thin bright one, gently breathing. Fades with the place (gone when the real room shows) and
+  stays on inside a doorway, so the real desk is still there.
+- RR4. ARCore's world -> DeskVR's world with PositionFusion.arToWorld (as pinned screens), so recentering never
+  moves the outline off the real furniture. Technique (plane polygons through centerPose, depth pixels through the
+  texture intrinsics and camera pose) follows Google's ARCore SDK samples (Apache-2.0); no code copied.

@@ -16,6 +16,7 @@ import com.google.ar.core.Anchor
 import com.google.ar.core.ArCoreApk
 import com.google.ar.core.AugmentedImage
 import com.google.ar.core.AugmentedImageDatabase
+import com.google.ar.core.Plane
 import com.google.ar.core.Pose
 import com.google.ar.core.CameraConfig
 import com.google.ar.core.CameraConfigFilter
@@ -85,6 +86,7 @@ class ArCoreCamera(
                     return Start.INSTALLING
                 }
                 val s = Session(activity)
+                roomScanApplied = false; activeDb = null   // a new session: the old one's landmark list can't be reused
                 configure(s)
                 session = s
                 sessionId++
@@ -136,11 +138,105 @@ class ArCoreCamera(
     private fun baseConfig(s: Session, db: AugmentedImageDatabase?) = Config(s).apply {
         updateMode = Config.UpdateMode.LATEST_CAMERA_IMAGE // never block the 120 Hz render loop
         focusMode = Config.FocusMode.AUTO
-        planeFindingMode = Config.PlaneFindingMode.DISABLED
+        // Surfaces and depth only while "your room, rebuilt" is drawn (RR1): both cost the phone work and heat.
+        val scan = roomScanWanted
+        planeFindingMode = if (scan) Config.PlaneFindingMode.HORIZONTAL_AND_VERTICAL else Config.PlaneFindingMode.DISABLED
         lightEstimationMode = Config.LightEstimationMode.DISABLED
-        depthMode = Config.DepthMode.DISABLED
+        depthMode = if (scan && s.isDepthModeSupported(Config.DepthMode.AUTOMATIC)) Config.DepthMode.AUTOMATIC else Config.DepthMode.DISABLED
         // Room landmarks (pictures of flat, detailed spots) for pinned screens; see room.RoomPinning.
-        if (db != null) augmentedImageDatabase = db
+        val keep = db ?: activeDb
+        if (keep != null) augmentedImageDatabase = keep
+        activeDb = keep
+    }
+
+    // ------------------------------------------------------------------ your room, rebuilt (RR1-RR4)
+
+    /** Set from the GL thread: draw the room's outline, so ARCore should look for surfaces and measure depth. */
+    @Volatile var roomScanWanted = false
+    private var roomScanApplied = false
+    private var activeDb: AugmentedImageDatabase? = null
+    private var lastSurfacesMs = 0L
+    private var lastDepthMs = 0L
+    /** GL thread: surfaces found (ARCore world) and depth points (ARCore world) plus the camera's position. */
+    var onRoomSurfaces: ((List<com.deskvr.core.room.RoomOutline.Surface>) -> Unit)? = null
+    var onRoomPoints: ((List<Vec3>, Vec3) -> Unit)? = null
+    @Volatile var depthSupported: Boolean? = null
+        private set
+
+    private fun applyRoomScan(s: Session) {
+        if (roomScanApplied == roomScanWanted) return
+        roomScanApplied = roomScanWanted
+        try {
+            s.configure(baseConfig(s, null))
+            depthSupported = s.isDepthModeSupported(Config.DepthMode.AUTOMATIC)
+            Log.i(TAG, "Room scan ${if (roomScanWanted) "on" else "off"} (depth ${if (depthSupported == true) "yes" else "not on this phone"})")
+        } catch (e: Exception) { Log.w(TAG, "Room scan not switched: ${e.message}") }
+    }
+
+    private fun collectRoom(frame: com.google.ar.core.Frame, nowMs: Long) {
+        if (!roomScanApplied) return
+        if (nowMs - lastSurfacesMs >= SURFACES_EVERY_MS) {
+            lastSurfacesMs = nowMs
+            val out = ArrayList<com.deskvr.core.room.RoomOutline.Surface>()
+            for (plane in session?.getAllTrackables(Plane::class.java).orEmpty()) {
+                if (plane.trackingState != TrackingState.TRACKING || plane.subsumedBy != null) continue
+                val poly = plane.polygon ?: continue
+                val pose = plane.centerPose
+                val pts = ArrayList<Vec3>(poly.limit() / 2)
+                val local = FloatArray(3); val world = FloatArray(3)
+                poly.rewind()
+                while (poly.remaining() >= 2) {
+                    local[0] = poly.get(); local[1] = 0f; local[2] = poly.get()
+                    pose.transformPoint(local, 0, world, 0)
+                    pts += Vec3(world[0], world[1], world[2])
+                }
+                val y = pose.yAxis
+                out += com.deskvr.core.room.RoomOutline.Surface(plane.hashCode(), pts, Vec3(y[0], y[1], y[2]),
+                    plane.type != Plane.Type.VERTICAL)
+            }
+            onRoomSurfaces?.invoke(out)
+        }
+        if (depthSupported == true && nowMs - lastDepthMs >= DEPTH_EVERY_MS) {
+            lastDepthMs = nowMs
+            val img = try { frame.acquireDepthImage16Bits() } catch (_: Exception) { null } ?: return
+            try {
+                val cam = frame.camera
+                val k = cam.textureIntrinsics
+                val tw = k.imageDimensions[0].toFloat(); val th = k.imageDimensions[1].toFloat()
+                val w = img.width; val h = img.height
+                // Intrinsics of the depth picture: the GPU texture's, scaled to the depth picture's size.
+                val fx = k.focalLength[0] * w / tw; val fy = k.focalLength[1] * h / th
+                val cx = k.principalPoint[0] * w / tw; val cy = k.principalPoint[1] * h / th
+                val plane = img.planes[0]
+                val buf = plane.buffer.order(java.nio.ByteOrder.nativeOrder())
+                val rowStride = plane.rowStride; val pixStride = plane.pixelStride
+                val pose = cam.pose
+                val local = FloatArray(3); val world = FloatArray(3)
+                val pts = ArrayList<Vec3>(1200)
+                val step = maxOf(2, w / 40)
+                var v = step / 2
+                while (v < h) {
+                    var u = step / 2
+                    while (u < w) {
+                        val mm = buf.getShort(v * rowStride + u * pixStride).toInt() and 0xFFFF
+                        if (mm in 150..4000) {
+                            val d = mm / 1000f
+                            // Camera space: +x right, +y up, looking down -z (image rows run downward).
+                            local[0] = (u - cx) / fx * d; local[1] = -(v - cy) / fy * d; local[2] = -d
+                            pose.transformPoint(local, 0, world, 0)
+                            pts += Vec3(world[0], world[1], world[2])
+                        }
+                        u += step
+                    }
+                    v += step
+                }
+                onRoomPoints?.invoke(pts, Vec3(pose.tx(), pose.ty(), pose.tz()))
+            } catch (e: Exception) {
+                Log.w(TAG, "Depth read failed: ${e.message}")
+            } finally {
+                img.close()
+            }
+        }
     }
 
     // ------------------------------------------------------------------ room pinning (anchors + landmarks)
@@ -272,6 +368,7 @@ class ArCoreCamera(
             geometrySet = true
         }
         applyPendingDb(s)
+        applyRoomScan(s)
         val frame = try { s.update() } catch (e: Exception) { return null }
         passthrough.updateFromArCore(frame)
         collectSightings(frame)
@@ -285,6 +382,7 @@ class ArCoreCamera(
         }
         trackingState = "tracking"
         captureIfAsked(frame)
+        collectRoom(frame, android.os.SystemClock.uptimeMillis())
         val pose = cam.displayOrientedPose
         lastRotation = com.deskvr.core.math.Quat(pose.qw(), pose.qx(), pose.qy(), pose.qz())
         return Vec3(pose.tx(), pose.ty(), pose.tz()) to PositionFusion.yawFromZAxis(pose.zAxis)
@@ -391,6 +489,9 @@ class ArCoreCamera(
 
     companion object {
         private const val TAG = "DeskVR-ARCore"
+        /** Room outline (RR2): surfaces twice a second, depth four times a second; plenty for furniture that stands still. */
+        private const val SURFACES_EVERY_MS = 500L
+        private const val DEPTH_EVERY_MS = 250L
         /** Width of the picture hand tracking needs. */
         private const val HAND_SIDE = 640
     }
