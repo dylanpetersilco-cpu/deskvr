@@ -32,7 +32,19 @@ adb shell dumpsys activity activities | grep -E "ResumedActivity|topResumedActiv
 if running && ! crashed && grep -q "VrActivity" "$OUT/resumed.txt"; then echo "VR VIEW OK"; else echo "VR VIEW FAILED"; fail=1; fi
 
 # The VR view runs cinema mode, the tabletop and the third-person camera by itself (debug builds, CI extra).
-sleep 40
+# Home is photographed once a step has had time to draw.
+shots=" "
+for _ in $(seq 1 110); do
+  n=$(grep -o "CI: feature step [0-9]*" "$OUT/live-logcat.txt" | tail -1 | grep -o "[0-9]*$")
+  if [ -n "$n" ] && [ "$n" -ge 13 ] && [[ "$shots" != *" $n "* ]]; then
+    shots="$shots$n "
+    sleep 4
+    timeout 30 adb exec-out screencap -p > "$OUT/home-step-$n.png"
+  fi
+  grep -q "CI: feature run done" "$OUT/live-logcat.txt" && break
+  crashed && break
+  sleep 2
+done
 timeout 30 adb exec-out screencap -p > "$OUT/3-after-features.png"
 timeout 60 adb logcat -d > "$OUT/logcat.txt"
 if running && ! crashed && grep -q "CI: feature run done" "$OUT/logcat.txt"; then echo "NEW FEATURES OK"; else echo "NEW FEATURES FAILED"; fail=1; fi

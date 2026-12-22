@@ -3502,7 +3502,8 @@ class VrScene(
 
     private fun ciFeatures(nowMs: Long) {
         if (ciFeaturesAtMs == 0L || nowMs < ciFeaturesAtMs) return
-        ciFeaturesAtMs = nowMs + 2500L
+        // Home's steps wait longer, so the check has time to photograph each one.
+        ciFeaturesAtMs = nowMs + if (ciFeatureStep >= 13) 9000L else 2500L
         Log.i(TAG, "CI: feature step $ciFeatureStep")
         when (ciFeatureStep++) {
             0 -> { if (screens.isEmpty()) spawnScreen(ScreenKind.TEST_PATTERN, "") }
