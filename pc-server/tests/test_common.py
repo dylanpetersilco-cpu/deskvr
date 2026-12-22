@@ -97,3 +97,20 @@ def test_every_common_name_used_by_the_pc_app_exists():
                     and node.value.id == "common" and not hasattr(c, node.attr)):
                 missing.append(f"{name}:{node.lineno} common.{node.attr}")
     assert not missing, missing
+
+
+def test_broken_config_starts_fresh_and_is_kept(tmp_path):
+    for i, text in enumerate(('{"port": 87', "[]", "")):
+        p = tmp_path / f"c{i}.json"
+        p.write_text(text)
+        cfg = c.load_config(str(p))
+        assert cfg.port == 8765 and cfg.token
+        assert c.load_config(str(p)).token == cfg.token
+        assert (tmp_path / f"c{i}.json.bad").read_text() == text
+
+
+def test_config_saved_by_notepad_loads(tmp_path):
+    p = tmp_path / "config.json"
+    p.write_text('{"token": "abc", "allow_control": true}', encoding="utf-8-sig")
+    cfg = c.load_config(str(p))
+    assert cfg.token == "abc" and cfg.allow_control
