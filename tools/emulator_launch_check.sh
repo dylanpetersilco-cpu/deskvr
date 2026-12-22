@@ -28,6 +28,11 @@ sleep 20
 adb exec-out screencap -p > "$OUT/1-phone-screen.png"
 if running && ! crashed; then echo "PHONE SCREEN OK"; else echo "PHONE SCREEN FAILED"; fail=1; fi
 
+# Something to see under Files, and the phone held the way the headset holds it.
+adb push "$OUT/1-phone-screen.png" /sdcard/Pictures/deskvr-check.png
+adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Pictures/deskvr-check.png
+adb emu sensor set acceleration 9.81:0:0
+
 # -S stops the app first, so MainActivity.onCreate sees the extra (a running one only gets onNewIntent).
 adb shell am start -S -W -n com.deskvr/.MainActivity --ez deskvr.ci_enter_vr true
 sleep 40

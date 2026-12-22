@@ -194,4 +194,14 @@ class HomeOsTest {
         assertNull(MediaDump.parse("package=a.b\nstate=null\nmetadata:size=0, description=null"))
         assertNull(MediaDump.parse(""))
     }
+
+    @Test fun aFewTilesStandInOneRow() {
+        val w = HomeWall()
+        w.show(3, WallSpec.ICONS, reset = true)
+        val y = (0..2).map { w.tileRect(it).center.y }
+        assertTrue(y.max() - y.min() < 0.05f)
+        assertTrue(w.tileRect(0).center.x < w.tileRect(2).center.x)
+        w.show(30, WallSpec.ICONS, reset = true)
+        assertEquals(3, w.spec.rows)
+    }
 }

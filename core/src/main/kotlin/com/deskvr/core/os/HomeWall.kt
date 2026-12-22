@@ -69,7 +69,9 @@ class HomeWall {
 
     /** New content. [reset] goes back to the start; otherwise the scroll is kept (the list only refreshed). */
     fun show(count: Int, spec: WallSpec, reset: Boolean) {
-        this.count = count; this.spec = spec
+        this.count = count
+        // What fits in one row stands in one row at eye level, not in a column at the top.
+        this.spec = if (count <= spec.viewCols) spec.copy(rows = 1) else spec
         if (reset) { scroll = 0f; velocity = 0f; target = null; held = false }
         else scroll = scroll.coerceIn(0f, maxScroll)
     }

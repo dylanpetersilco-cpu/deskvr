@@ -3536,9 +3536,12 @@ class VrScene(
             15 -> { onPanelButton(home.bar, "next", nowMs); typeText("cam", nowMs) }
             16 -> onPanelButton(home.bar, "tab.OPEN", nowMs)
             17 -> onPanelButton(home.bar, "tab.FILES", nowMs)
-            18 -> onPanelButton(home.bar, "tab.SETTINGS", nowMs)
-            19 -> onPanelButton(home.panel, "sec.1", nowMs)
-            20 -> onPanelButton(dock, "home", nowMs)
+            18 -> home.activate(Target.HomeTile(0, false), nowMs) // the first folder: photos
+            19 -> home.activate(Target.HomeTile(0, false), nowMs) // its first photo, on a screen of its own
+            20 -> { if (!home.open) toggleHome(nowMs); onPanelButton(home.bar, "tab.SETTINGS", nowMs) }
+            21 -> onPanelButton(home.panel, "sec.1", nowMs)
+            22 -> onPanelButton(home.bar, "tab.OPEN", nowMs)
+            23 -> onPanelButton(dock, "home", nowMs)
             else -> { ciFeaturesAtMs = 0L; Log.i(TAG, "CI: feature run done") }
         }
     }
