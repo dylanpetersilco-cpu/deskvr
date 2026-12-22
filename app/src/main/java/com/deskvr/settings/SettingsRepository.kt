@@ -76,7 +76,6 @@ class SettingsRepository(private val context: Context) {
         val euroBeta = floatPreferencesKey("g_hand_smooth_beta_v3")
         val palmWidth = floatPreferencesKey("g_palm_width")
         val layout = stringPreferencesKey("saved_layout")
-        /** DeX mode keeps its own screens (phone apps), separate from the PC layout. */
         val uiScale = floatPreferencesKey("ui_scale")
         val reduceMotion = booleanPreferencesKey("ui_reduce_motion")
         val highContrast = booleanPreferencesKey("ui_high_contrast")

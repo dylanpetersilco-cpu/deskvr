@@ -9,9 +9,7 @@ import android.os.SystemClock
 import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import com.deskvr.content.TestPatternContent
-import com.deskvr.core.hand.Hand
 import com.deskvr.core.math.Vec3
-import com.deskvr.core.menu.WebMenuController
 import com.deskvr.core.render.EyeGeometry
 import com.deskvr.core.screens.ContentSizing
 import com.deskvr.core.screens.ScreenKind
@@ -33,7 +31,11 @@ import com.deskvr.ui.glass.GlassPanel
 import com.deskvr.ui.glass.GlassRenderer
 import com.deskvr.ui.glass.KeyboardPanel
 import com.deskvr.ui.glass.LayoutsPanel
-import com.deskvr.ui.glass.MenuGlass
+import com.deskvr.core.os.HomeState
+import com.deskvr.core.os.HomeTab
+import com.deskvr.core.os.NowPlaying
+import com.deskvr.ui.glass.HomeBar
+import com.deskvr.ui.glass.HomeSettingsPanel
 import com.deskvr.ui.glass.HandsGlass
 import com.deskvr.ui.glass.Ripple
 import com.deskvr.ui.glass.QuickSettingsPanel
@@ -123,7 +125,8 @@ class GalleryActivity : ComponentActivity() {
         private val dialog = DialogPanel()
         private val sheet = StatesSheet()
         private val toasts = ToastStack()
-        private val menu = WebMenuController()
+        private val homeBar = HomeBar(HomeState().also { it.open(HomeTab.ALL) }).also { it.canPage = true; it.playing = NowPlaying("A song title", "The artist", "Music", playing = true, onPc = false) }
+        private val homeSettings = HomeSettingsPanel()
         private var screen: ScreenEntity? = null
         private val proj = FloatArray(16); private val viewM = FloatArray(16); private val vp = FloatArray(16); private val inv = FloatArray(16)
         private val rot = FloatArray(16)
@@ -152,7 +155,8 @@ class GalleryActivity : ComponentActivity() {
             val st = ScreenState(1, ScreenKind.TEST_PATTERN, ScreenPose(0f, deg(8.0), 1.4f), size, false, ContentSizing.forSize(size, 1f), "")
             val content = TestPatternContent().also { it.initGl(draw, st.resolution) }
             screen = ScreenEntity(st, content, 0L).also { it.lastHoverMs = Long.MAX_VALUE / 2; it.hoveredButton = "size" }
-            menu.open(Hand.RIGHT, Vec3(0.55f, 0.05f, -0.75f), 0.6f, SystemClock.uptimeMillis()); menu.lock(SystemClock.uptimeMillis())
+            homeSettings.placeAt(deg(140.0), deg(4.0), 1.25f); homeSettings.visible = true
+            homeBar.placeAt(deg(140.0), deg(-23.0), 1.1f, deg(14.0)); homeBar.visible = true
         }
 
         override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) { w = width; h = height; GLES30.glViewport(0, 0, w, h) }
@@ -165,8 +169,6 @@ class GalleryActivity : ComponentActivity() {
             ctx.highContrast = mode == 1; ctx.reduceMotion = mode == 2; ctx.blur = mode != 3
             glass.highContrast = ctx.highContrast; glass.blurEnabled = false
             ctx.anim.step(dt, ctx.reduceMotion, now)
-            menu.updateHover(com.deskvr.core.math.Ray(Vec3.ZERO, menu.buttonCenter(1).normalized()), now)
-            menu.tick(now, dt / 1000f)
             if (now - lastToast > 3200) { lastToast = now; toasts.show(listOf("Passthrough on", "Recentered", "Layout saved")[((now / 3200) % 3).toInt()], now, "check") }
 
             EyeGeometry.perspective(75f, w.toFloat() / h, 0.05f, 100f, proj)
@@ -185,8 +187,7 @@ class GalleryActivity : ComponentActivity() {
             val b = ctx.batch
             b.clear()
             screen?.let { it.glowAnim.snap(0.6f); WindowChrome.compose(ctx, it, now, true, false, false) }
-            for (p in listOf(sheet, dialog, layouts, keyboard, quick, dockHover, dock)) p.compose(ctx)
-            MenuGlass.compose(ctx, menu)
+            for (p in listOf(homeSettings, homeBar, sheet, dialog, layouts, keyboard, quick, dockHover, dock)) p.compose(ctx)
             // Touch feedback: a looping ripple on the dock and the quick-settings panel (no pointer anywhere).
             val loop = (now % 900L)
             HandsGlass.composeRipples(ctx, listOf(

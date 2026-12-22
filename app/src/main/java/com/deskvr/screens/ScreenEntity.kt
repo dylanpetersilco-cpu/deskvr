@@ -77,7 +77,9 @@ class ScreenEntity(var state: ScreenState, val content: ScreenContent, val creat
         listOf("title", "cinema", "size", "lock", "res", "pin", "min", "max")
     // The phone screen: the three buttons a phone has (Back, Home, apps), then the usual window controls.
     else if (state.kind == com.deskvr.core.screens.ScreenKind.PHONE) listOf("back", "home", "apps", "title", "size", "pin", "min", "max")
-    // Phone (DeX mode) screens: Android's Back first, like a phone's back button. The picture has a fixed shape.
+    // A photo or video: its name, and nothing it can't do.
+    else if (state.kind == com.deskvr.core.screens.ScreenKind.MEDIA) listOf("title", "cinema", "size", "pin", "min", "max")
+    // Phone app screens: Android's Back first, like a phone's back button. The picture has a fixed shape.
     else if (state.isDex) listOf("back", "title", "cinema", "size", "lock", "pin", "min", "max")
     else listOf("title", "cinema", "size", "lock", "pin", "min", "max")
 

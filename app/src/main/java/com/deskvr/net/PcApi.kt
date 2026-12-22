@@ -9,6 +9,10 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import com.deskvr.core.net.CertPin
 import com.deskvr.core.net.ClockSync
+import com.deskvr.core.os.FileItem
+import com.deskvr.core.os.Files
+import com.deskvr.core.os.NowPlaying
+import com.deskvr.core.os.PcApp
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.SecureRandom
@@ -341,6 +345,58 @@ class PcApi(
             return if (j.optBoolean("launched", false)) j.optString("message", "Opened on the PC") else null
         }
     }
+
+    // ------------------------------------------------------------------ Home: the PC's programs, files and media (OS2, OS5, OS6)
+
+    /** The PC answered, but "Allow mouse and keyboard control" is off there, so it opens and lists nothing. */
+    class ControlOff : IllegalStateException("On the PC, tick \"Allow mouse and keyboard control\" in the DeskVR window first.")
+
+    private fun <T> home(path: String, vararg args: Pair<String, String>, read: (Response) -> T): T {
+        val u = baseUrl(path).newBuilder().apply { for ((k, v) in args) addQueryParameter(k, v) }.build()
+        client.newCall(Request.Builder().url(u).build()).execute().use { r ->
+            if (r.code == 403) { val why = r.body.string(); if ("shared" in why) throw IllegalStateException(why) else throw ControlOff() }
+            if (!r.isSuccessful) throw IllegalStateException(if (r.code == 404) "The PC doesn't have that (or its DeskVR app needs updating)." else "PC answered ${r.code}")
+            return read(r)
+        }
+    }
+
+    /** Blocking: every program in the PC's Start menu. */
+    fun homeApps(): List<PcApp> = home("apps") { r ->
+        val a = JSONObject(r.body.string()).getJSONArray("apps")
+        (0 until a.length()).map { i -> a.getJSONObject(i).let { PcApp(it.getString("id"), it.getString("name")) } }
+    }
+
+    fun homeAppIcon(id: String): ByteArray = home("apps/icon", "id" to id) { it.body.bytes() }
+
+    /** Starts the program with Start-menu id [id] on [monitor]; the PC's message, e.g. "Opened Steam on the PC". */
+    fun launchById(id: String, monitor: Int): String = home("launch", "id" to id, "monitor" to monitor.toString()) { r ->
+        JSONObject(r.body.string()).optString("message", "Opened on the PC")
+    }
+
+    /** What is in a PC folder ("" = the folders DeskVR shows: Desktop, Documents, Downloads...). */
+    fun homeFiles(path: String): List<FileItem> = home("files", "path" to path) { r ->
+        val a = JSONObject(r.body.string()).getJSONArray("files")
+        (0 until a.length()).map { i ->
+            val f = a.getJSONObject(i)
+            val name = f.getString("name")
+            FileItem(name, f.getString("path"), Files.kindOf(name, f.optBoolean("folder")), onPc = true, detail = if (path.isEmpty()) "PC" else "")
+        }
+    }
+
+    fun homeFileThumb(path: String): ByteArray = home("files/thumb", "path" to path) { it.body.bytes() }
+
+    fun homeOpenFile(path: String, monitor: Int): String = home("files/open", "path" to path, "monitor" to monitor.toString()) { r ->
+        JSONObject(r.body.string()).optString("message", "Opened on the PC")
+    }
+
+    fun homePlaying(): NowPlaying? = home("media") { r ->
+        JSONObject(r.body.string()).optJSONObject("playing")?.let {
+            NowPlaying(it.optString("title"), it.optString("artist"), it.optString("app"), it.optBoolean("playing"), onPc = true)
+        }
+    }
+
+    /** [action]: toggle, next or previous. */
+    fun homeMedia(action: String) = home("media/do", "action" to action) { }
 
     /** Opens the mouse/keyboard control WebSocket (only works if enabled in the PC's config). */
     fun openControl(controlPort: Int, listener: WebSocketListener): WebSocket {

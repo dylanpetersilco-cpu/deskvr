@@ -210,7 +210,7 @@ class HomeWall {
 
     companion object {
         const val RADIUS_M = 1.3f
-        const val CENTER_PITCH_DEG = 1f
+        const val CENTER_PITCH_DEG = 3f
         /** Tiles are solid to here on either side, then fade out. */
         const val EDGE_DEG = 52f
         const val FADE_DEG = 14f

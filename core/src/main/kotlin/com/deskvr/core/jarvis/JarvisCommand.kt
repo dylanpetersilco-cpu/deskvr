@@ -62,6 +62,8 @@ sealed interface JarvisCommand {
     data object OpenJarvis : JarvisCommand
     /** The phone's own screen in VR, as the hand menu's Phone button ("show my phone"). */
     data object OpenPhoneScreen : JarvisCommand
+    /** Home, the wall of everything you can open: shown, or put away. */
+    data class Home(val open: Boolean) : JarvisCommand
     data class Search(val query: String, val onYouTube: Boolean = false) : JarvisCommand
     data class GoTo(val address: String) : JarvisCommand
     /**

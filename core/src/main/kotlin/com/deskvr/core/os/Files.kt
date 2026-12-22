@@ -44,18 +44,16 @@ object Files {
         return (a.length - i).compareTo(b.length - j)
     }
 
-    /** Files DeskVR shows on a screen of its own: "photo:", "video:" or "pdf:" and the phone's address for it. */
+    /** Files DeskVR shows on a screen of its own: "photo:" or "video:" and the phone's address for it. */
     fun mediaSource(item: FileItem): String? = when (item.kind) {
         FileKind.PHOTO -> "photo:${item.path}"
         FileKind.VIDEO, FileKind.MUSIC -> "video:${item.path}"
-        FileKind.PDF -> "pdf:${item.path}"
         else -> null
     }
 
     /** The photos and videos next to [item] in [folder], for swiping through, and where [item] is in them. */
     fun album(folder: List<FileItem>, item: FileItem): Pair<List<FileItem>, Int> {
-        val list = if (item.kind == FileKind.PDF) listOf(item)
-            else folder.filter { it.onPc == item.onPc && it.kind in setOf(FileKind.PHOTO, FileKind.VIDEO, FileKind.MUSIC) }
+        val list = folder.filter { it.onPc == item.onPc && mediaSource(it) != null }
         val at = list.indexOf(item)
         return if (at < 0) listOf(item) to 0 else list to at
     }

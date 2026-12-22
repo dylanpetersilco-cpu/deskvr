@@ -33,7 +33,9 @@ sealed class SettingItem {
 
     /** [get] and [set] work in the units shown; [text] writes the value out. */
     class Slider(override val section: SettingsSection, override val label: String, val min: Float, val max: Float, val format: String,
-        val get: (S) -> Float, val set: (S, Float) -> S, override val shown: (S) -> Boolean = { true }, override val nextStart: Boolean = false) : SettingItem() {
+        val get: (S) -> Float, val set: (S, Float) -> S, override val shown: (S) -> Boolean = { true }, override val nextStart: Boolean = false,
+        /** Too heavy to follow a finger (new picture buffers): applied when you let go. */
+        val onRelease: Boolean = false) : SettingItem() {
         fun text(s: S): String = String.format(Locale.US, format, get(s))
     }
     class Switch(override val section: SettingsSection, override val label: String, val get: (S) -> Boolean, val set: (S, Boolean) -> S,
@@ -49,8 +51,9 @@ object SettingsCatalog {
     private val out = ArrayList<SettingItem>()
     private var sec = SettingsSection.LENSES
 
-    private fun slider(label: String, min: Float, max: Float, format: String, get: (S) -> Float, shown: (S) -> Boolean = { true }, nextStart: Boolean = false, set: S.(Float) -> S) {
-        out += SettingItem.Slider(sec, label, min, max, format, get, { s, v -> s.set(v) }, shown, nextStart)
+    private fun slider(label: String, min: Float, max: Float, format: String, get: (S) -> Float, shown: (S) -> Boolean = { true }, nextStart: Boolean = false,
+        onRelease: Boolean = false, set: S.(Float) -> S) {
+        out += SettingItem.Slider(sec, label, min, max, format, get, { s, v -> s.set(v) }, shown, nextStart, onRelease)
     }
     /** A slider on one of the gesture numbers. */
     private fun gesture(label: String, min: Float, max: Float, format: String, get: (GestureConfig) -> Float, set: GestureConfig.(Float) -> GestureConfig) =
@@ -73,7 +76,7 @@ object SettingsCatalog {
         slider("Field of view per eye", 60f, 120f, "%.0f°", { it.fovDeg }) { copy(fovDeg = it) }
         slider("Lens distortion k1", -0.5f, 1.5f, "%.3f", { it.k1 }) { copy(k1 = it) }
         slider("Lens distortion k2", -0.5f, 1.5f, "%.3f", { it.k2 }) { copy(k2 = it) }
-        slider("Sharpness (lowered by itself if the phone slows or heats up)", 0.6f, 2f, "%.2f", { it.renderScale }) { copy(renderScale = it) }
+        slider("Sharpness (lowered by itself if the phone slows or heats up)", 0.6f, 2f, "%.2f", { it.renderScale }, onRelease = true) { copy(renderScale = it) }
         switch("Sharp camera view (1920 x 1440 instead of 1280 x 960)", { it.passthroughHighRes }, nextStart = true) { copy(passthroughHighRes = it) }
         choice("Refresh rate", listOf("120 Hz" to 120, "60 Hz" to 60), { it.refreshHz }) { copy(refreshHz = it) }
 

@@ -113,7 +113,7 @@ class HomeOsTest {
         assertEquals(0f, w.maxScroll, 0f)
         val c = w.tileRect(1).center - w.origin
         val ahead = Quat.fromYaw(w.yaw).rotate(Vec3.FORWARD)
-        assertTrue(c.normalized().dot(ahead) > 0.999f)
+        assertTrue(c.normalized().dot(ahead) > 0.998f) // straight ahead, a touch above eye level
         assertEquals(IntRange.EMPTY, wall(0).visible())
     }
 

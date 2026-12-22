@@ -34,7 +34,10 @@ class JarvisTest {
 
     /** Dylan, 21 Dec: Jarvis must do everything listed for it. The hand menu's and dock's buttons each have a sentence. */
     @Test fun everyMenuAndDockButtonHasAVoiceCommand() {
-        // Hand menu
+        // Home and its first favourites
+        assertEquals(JarvisCommand.Home(true), cmd("go home"))
+        assertEquals(JarvisCommand.Home(true), cmd("open home"))
+        assertEquals(JarvisCommand.Home(false), cmd("close home"))
         for (app in JarvisApp.entries) assertEquals(app.name, JarvisCommand.OpenApp(app), cmd("open " + app.spoken.first()))
         assertEquals(JarvisCommand.OpenPcScreen, cmd("show my pc"))
         assertEquals(JarvisCommand.OpenJarvis, cmd("show yourself"))

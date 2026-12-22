@@ -127,6 +127,19 @@ class DexUserService(private val given: Context?) : IDexService.Stub() {
     }
 
     override fun lastError(): String = lastErr
+
+    /** Only the first part: with many apps the text is long, and a binder call carries at most ~1 MB. */
+    override fun mediaSessions(): String = guard("") {
+        val p = ProcessBuilder("dumpsys", "media_session").redirectErrorStream(true).start()
+        val out = StringBuilder()
+        p.inputStream.bufferedReader().use { r ->
+            val buf = CharArray(4096)
+            while (out.length < 60_000) { val n = r.read(buf); if (n < 0) break; out.append(buf, 0, n) }
+        }
+        p.destroy()
+        out.toString()
+    }
+
     override fun version(): Int = com.deskvr.BuildConfig.VERSION_CODE
 
     private fun inject(ev: InputEvent, displayId: Int) {

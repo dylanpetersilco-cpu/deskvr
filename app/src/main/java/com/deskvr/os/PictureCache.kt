@@ -1,0 +1,141 @@
+package com.deskvr.os
+
+import android.content.ComponentName
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.BitmapShader
+import android.graphics.Canvas
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Shader
+import android.net.Uri
+import android.opengl.GLES30
+import android.opengl.GLUtils
+import android.os.SystemClock
+import android.util.Log
+import android.util.Size
+import com.deskvr.gl.GlUtil
+import com.deskvr.net.PcApi
+import java.io.File
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.Executors
+
+/**
+ * The little pictures on Home's wall: app icons and photo, video and file previews, each a small mipmapped
+ * texture. Asked for by key while a tile is visible, loaded off the GL thread, the least recently seen thrown
+ * away. Keys: "app:<package/activity>", "pkg:<package>", "pc:<Start menu id>", "media:<content address>",
+ * "pcfile:<path>". GL thread, except the loading itself.
+ */
+class PictureCache(private val context: Context, private val pcApi: PcApi) {
+    private class Entry { var texture = 0; var seen = 0L; var failedMs = 0L; var loading = false }
+    private val entries = HashMap<String, Entry>()
+    private val done = ConcurrentLinkedQueue<Triple<Int, String, Bitmap?>>()
+    private val phone = Executors.newFixedThreadPool(2) { r -> Thread(r, "deskvr-pictures").apply { isDaemon = true; priority = Thread.MIN_PRIORITY } }
+    /** The PC's pictures wait on their own thread, so an unreachable PC never holds up the phone's. */
+    private val pc = Executors.newSingleThreadExecutor { r -> Thread(r, "deskvr-pc-pictures").apply { isDaemon = true } }
+    /** Kept between sessions, so PC programs still have their icons while the PC is off. */
+    private val iconDir = File(context.filesDir, "os/pc_icons")
+    private var frame = 0L
+    private var generation = 0
+
+    /** The texture for [key], or 0 while it loads (or if there is none). */
+    fun get(key: String): Int {
+        val e = entries.getOrPut(key) { Entry() }
+        e.seen = frame
+        val retry = e.failedMs == 0L || (isPc(key) && SystemClock.uptimeMillis() - e.failedMs > RETRY_MS)
+        if (e.texture == 0 && !e.loading && retry) {
+            e.loading = true
+            val gen = generation
+            (if (isPc(key)) pc else phone).execute {
+                // Scrolled past before its turn came: loaded only if it is still being shown.
+                val b = try { load(key) } catch (ex: Exception) { Log.d(TAG, "$key: ${ex.message}"); null } catch (ex: OutOfMemoryError) { null }
+                done.add(Triple(gen, key, b))
+            }
+        }
+        return e.texture
+    }
+
+    /** Once a frame: a few finished pictures go to the graphics chip. */
+    fun step() {
+        frame++
+        repeat(UPLOADS_PER_FRAME) {
+            val (gen, key, bmp) = done.poll() ?: return@repeat
+            val e = entries[key]
+            if (gen != generation || e == null) { bmp?.recycle(); return@repeat }
+            e.loading = false
+            if (bmp == null) e.failedMs = SystemClock.uptimeMillis() else { e.failedMs = 0L; e.texture = upload(bmp); bmp.recycle() }
+        }
+        if (entries.size > MAX) entries.entries.filter { !it.value.loading }.sortedBy { it.value.seen }.take(entries.size - MAX + 20).forEach { (k, e) ->
+            if (e.seen < frame - 2) { GlUtil.deleteTexture(e.texture); entries.remove(k) }
+        }
+    }
+
+    /** The GL context is gone, and every texture with it. */
+    fun onContextLost() { generation++; entries.clear() }
+
+    fun release() {
+        for (e in entries.values) GlUtil.deleteTexture(e.texture)
+        entries.clear(); generation++
+        phone.shutdownNow(); pc.shutdownNow()
+    }
+
+    private fun isPc(key: String) = key.startsWith("pc")
+
+    private fun upload(b: Bitmap): Int {
+        val t = GlUtil.genTexture()
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, t)
+        GLES30.glTexStorage2D(GLES30.GL_TEXTURE_2D, GlUtil.mipLevels(b.width, b.height), GLES30.GL_RGBA8, b.width, b.height)
+        GlUtil.setSharpParams()
+        GLUtils.texSubImage2D(GLES30.GL_TEXTURE_2D, 0, 0, 0, b)
+        GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
+        return t
+    }
+
+    private fun load(key: String): Bitmap? {
+        val v = key.substringAfter(':')
+        val pm = context.packageManager
+        return when (key.substringBefore(':')) {
+            "app" -> icon(pm.getActivityIcon(ComponentName.unflattenFromString(v) ?: return null))
+            "pkg" -> icon(pm.getApplicationIcon(v))
+            "media" -> square(context.contentResolver.loadThumbnail(Uri.parse(v), Size(SIZE * 2, SIZE * 2), null))
+            "pcfile" -> decode(pcApi.homeFileThumb(v))?.let { square(it) }
+            "pc" -> {
+                val f = File(iconDir, Integer.toHexString(v.hashCode()) + "_" + v.length + ".png")
+                val bytes = if (f.exists()) f.readBytes() else pcApi.homeAppIcon(v).also { iconDir.mkdirs(); f.writeBytes(it) }
+                decode(bytes)
+            }
+            else -> null
+        }
+    }
+
+    private fun decode(b: ByteArray): Bitmap? = BitmapFactory.decodeByteArray(b, 0, b.size)
+
+    private fun icon(d: android.graphics.drawable.Drawable): Bitmap {
+        val b = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
+        d.setBounds(0, 0, SIZE, SIZE)
+        d.draw(Canvas(b))
+        return b
+    }
+
+    /** The middle of [src] as a square with rounded corners. */
+    private fun square(src0: Bitmap): Bitmap {
+        val src = if (src0.config == Bitmap.Config.HARDWARE) src0.copy(Bitmap.Config.ARGB_8888, false) else src0
+        val out = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
+        val k = SIZE / minOf(src.width, src.height).toFloat()
+        val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        p.shader = BitmapShader(src, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
+            setLocalMatrix(Matrix().apply { setScale(k, k); postTranslate((SIZE - src.width * k) / 2f, (SIZE - src.height * k) / 2f) })
+        }
+        Canvas(out).drawRoundRect(0f, 0f, SIZE.toFloat(), SIZE.toFloat(), SIZE * 0.12f, SIZE * 0.12f, p)
+        return out
+    }
+
+    companion object {
+        private const val TAG = "DeskVR-Home"
+        private const val SIZE = 192
+        private const val MAX = 220
+        private const val UPLOADS_PER_FRAME = 2
+        private const val RETRY_MS = 15_000L
+    }
+}
