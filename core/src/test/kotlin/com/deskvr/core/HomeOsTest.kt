@@ -13,6 +13,7 @@ import com.deskvr.core.os.Files
 import com.deskvr.core.os.HomeState
 import com.deskvr.core.os.HomeTab
 import com.deskvr.core.os.HomeWall
+import com.deskvr.core.os.LibraryApp
 import com.deskvr.core.os.MediaDump
 import com.deskvr.core.os.PcApp
 import com.deskvr.core.os.WallSpec
@@ -68,7 +69,7 @@ class HomeOsTest {
     @Test fun letterTiles() {
         assertEquals("7", AppLibrary.letter("(7-Zip)"))
         assertEquals("?", AppLibrary.letter("--"))
-        assertEquals(AppLibrary.plateColor("Spotify"), AppLibrary.plateColor("spotify"))
+        assertEquals(AppLibrary.plate(LibraryApp("phone:a/b", "Spotify", AppOrigin.PHONE)), AppLibrary.plate(LibraryApp("pc:x", "spotify", AppOrigin.PC)))
     }
 
     // ---------------------------------------------------------------- home state

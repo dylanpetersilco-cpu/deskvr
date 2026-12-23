@@ -264,10 +264,23 @@ def find_start_app(name: str, apps: list[dict]) -> dict | None:
 
 
 _start_apps: dict = {"at": 0.0, "apps": []}
+_start_apps_lock = threading.Lock()
+
+
+def start_app_by_id(app_id: str) -> dict | None:
+    """One Start-menu entry by its id. The list already in memory will do, however old: a wall of icons asking one
+    by one must not start PowerShell again."""
+    from deskvr_os import app_by_id
+    return app_by_id(app_id, _start_apps["apps"]) or app_by_id(app_id, start_apps())
 
 
 def start_apps(run=subprocess.run, now=time.monotonic) -> list[dict]:
     """This PC's Start-menu apps (PowerShell Get-StartApps: desktop programs and Store apps), cached for 5 minutes."""
+    with _start_apps_lock:  # several requests at once wait for one answer
+        return _read_start_apps(run, now)
+
+
+def _read_start_apps(run, now) -> list[dict]:
     if _start_apps["apps"] and now() - _start_apps["at"] < 300:
         return _start_apps["apps"]
     apps: list[dict] = []

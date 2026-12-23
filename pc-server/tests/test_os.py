@@ -142,3 +142,14 @@ def test_real_windows_icons_folders_and_media():
     assert "Documents" in folders
     from winrt.windows.media.control import GlobalSystemMediaTransportControlsSessionManager  # noqa: F401
     print("Now playing:", o.now_playing())  # nothing plays on a build machine: None, without an error
+
+
+def test_an_icon_wall_does_not_start_powershell_for_every_icon(monkeypatch):
+    import deskvr_headset as hs
+    calls = []
+    monkeypatch.setattr(hs, "_start_apps", {"at": -1e9, "apps": list(APPS)})  # listed long ago
+    monkeypatch.setattr(hs, "start_apps", lambda: calls.append(1) or APPS)
+    assert hs.start_app_by_id("Valve.Steam")["Name"] == "Steam"
+    assert not calls
+    assert hs.start_app_by_id("gone") is None and len(calls) == 1
+    assert hs.start_app_by_id("") is None and len(calls) == 1

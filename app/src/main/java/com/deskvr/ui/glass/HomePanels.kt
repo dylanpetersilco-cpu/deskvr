@@ -18,6 +18,9 @@ private val S = GlassTokens.Space
 class HomeBar(private val state: HomeState) : GlassPanel(1100f, 152f) {
     override val maxUiScale = 1f
     var canPage = false
+    /** Where the wall stands between its ends (0..1), and how much of it is in view. */
+    var at = 0f
+    var shown = 1f
     var folder: FileItem? = null
     var playing: NowPlaying? = null
     /** Short line in the middle of the second row (Files: where you are; Settings: a hint). */
@@ -53,12 +56,20 @@ class HomeBar(private val state: HomeState) : GlassPanel(1100f, 152f) {
             ctx.batch.roundRect(f, r.x, r.y, r.w, r.h, r.h / 2f, if (state.typing) C.selectedFill else Controls.lerpColor(ctx.raised, C.surfaceHover, s.hover), z = 0.2f)
             val fg = if (state.typing) C.onSelected else if (state.query.isEmpty()) ctx.textSecondary else C.textPrimary
             ctx.batch.icon(f, "search", r.x + 28f, r.cy, GlassTokens.Size.iconSm, fg, z = 0.4f)
-            ctx.batch.text(f, if (state.typing) state.query + "▏" else state.query.ifEmpty { "Search everything" }, r.x + 48f, r.cy, TextStyle.BODY, fg, maxW = r.w - 64f, z = 0.4f)
+            ctx.batch.text(f, if (state.typing) state.query + "▏" else state.query.ifEmpty { "Search apps and sites" }, r.x + 48f, r.cy, TextStyle.BODY, fg, maxW = r.w - 64f, z = 0.4f)
             x += r.w + S.xs
             if (state.searching) small("search.clear", "close", "Clear search")
             else small("edit", "favorite", if (state.editing) "Done choosing favorites" else "Choose favorites", if (state.editing) ControlStyle.SELECTED else ControlStyle.DEFAULT)
         }
-        if (canPage) { small("prev", "chevronLeft", "Left"); small("next", "chevronRight", "Right") }
+        if (canPage) {
+            small("prev", "chevronLeft", "Left")
+            // How far along the wall you are.
+            val track = 84f; val knob = track * shown
+            ctx.batch.roundRect(f, x, y + rowH / 2f - 3f, track, 6f, 3f, 0x2EFFFFFFL, z = 0.2f)
+            ctx.batch.roundRect(f, x + (track - knob) * at, y + rowH / 2f - 3f, knob, 6f, 3f, 0xE6FFFFFFL, z = 0.4f)
+            x += track + S.xs
+            small("next", "chevronRight", "Right")
+        }
 
         // Now playing, at the right end.
         val p = playing

@@ -110,7 +110,22 @@ object AppLibrary {
     /** The big letter on an app without a picture. */
     fun letter(label: String): String = label.firstOrNull { it.isLetterOrDigit() }?.uppercase() ?: "?"
 
-    /** Its plate colour (0xAARRGGBB), always the same for the same name. */
-    fun plateColor(label: String): Long = PLATES[Math.floorMod(label.lowercase().hashCode(), PLATES.size)]
+    /** The plate behind a letter or glyph, top and bottom colour (0xAARRGGBB), always the same for the same app. */
+    fun plate(app: LibraryApp): Pair<Long, Long> = shade(TOOL_PLATES[app.target.takeIf { app.origin == AppOrigin.DESKVR }] ?: PLATES[Math.floorMod(app.label.lowercase().hashCode(), PLATES.size)])
+
+    /** [color] a little lighter, and a good deal darker: a plate lit from above. */
+    fun shade(color: Long): Pair<Long, Long> = mix(color, 0xFFFFFF, 0.14f) to mix(color, 0x05070C, 0.34f)
+
+    private fun mix(c: Long, with: Long, k: Float): Long = 0xFF000000L or listOf(16, 8, 0).fold(0L) { acc, s ->
+        val a = (c shr s) and 0xFF; val b = (with shr s) and 0xFF
+        acc or ((a + ((b - a) * k).toLong()).coerceIn(0, 255) shl s)
+    }
+
+    /** DeskVR's own screens and tools: one steady colour each, so they are found by colour as well as by sign. */
+    private val TOOL_PLATES = mapOf(
+        "PC_MONITOR" to 0xFF2F6FE4L, "PHONE" to 0xFF2E9E5BL, "DEX_DESKTOP" to 0xFF1C8C94L, "JARVIS" to 0xFF1295B8L, "recenter" to 0xFF5A6A86L,
+        "environment" to 0xFF2C8F6FL, "layouts" to 0xFF6B57D8L, "cinema" to 0xFFB23A4EL, "tabletop" to 0xFFB9762AL, "camera" to 0xFF8A4FC0L,
+        "record" to 0xFFD0433DL, "keyboard" to 0xFF4C5A73L,
+    )
     private val PLATES = listOf(0xFF3B6FE0L, 0xFF7A4FD6L, 0xFFB8468FL, 0xFFC2553FL, 0xFF9A6B1FL, 0xFF3F8A4BL, 0xFF1F8A8AL, 0xFF5B6475L)
 }

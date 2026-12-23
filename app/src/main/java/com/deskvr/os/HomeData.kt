@@ -32,6 +32,8 @@ class HomeData(private val context: Context, private val pcApi: PcApi, private v
     /** The whole library, A to Z (until the first load only DeskVR's own tools and the websites). */
     var apps: List<LibraryApp> = AppLibrary.build(emptyList(), emptyList(), context.packageName); private set
     var phoneApps: List<DexApp> = emptyList(); private set
+    /** A PC has been paired, there or not. */
+    val pcPaired: Boolean get() = pcApi.configured
     /** The PC answered the last question. */
     var pcOnline = false; private set
     /** The PC answers but won't open or list anything: "Allow mouse and keyboard control" is off there. */
@@ -84,7 +86,8 @@ class HomeData(private val context: Context, private val pcApi: PcApi, private v
             var online = true; var off = false; var now: NowPlaying? = null; var found: List<PcApp>? = null
             try {
                 now = pcApi.homePlaying()
-                if (list) found = pcApi.homeApps()
+                // Slow the first time (Windows gathers its Start menu); late is not the same as gone.
+                if (list) found = try { pcApi.homeApps().ifEmpty { null } } catch (e: java.io.IOException) { Log.d(TAG, "PC programs: ${e.message}"); null }
             } catch (_: PcApi.ControlOff) { off = true
             } catch (e: java.io.IOException) { online = false
             } catch (e: Exception) { Log.d(TAG, "PC: ${e.message}") } // answered, but e.g. an older PC app

@@ -6,9 +6,12 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.BitmapShader
 import android.graphics.Canvas
+import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Shader
+import android.graphics.drawable.AdaptiveIconDrawable
 import android.net.Uri
 import android.opengl.GLES30
 import android.opengl.GLUtils
@@ -25,19 +28,23 @@ import java.util.concurrent.Executors
  * The little pictures on Home's wall: app icons and photo, video and file previews, each a small mipmapped
  * texture. Asked for by key while a tile is visible, loaded off the GL thread, the least recently seen thrown
  * away. Keys: "app:<package/activity>", "pkg:<package>", "pc:<Start menu id>", "media:<content address>",
- * "pcfile:<path>". GL thread, except the loading itself.
+ * "pcfile:<path>", "web:<address>" (the site's own icon). Icons all come out in one shape. GL thread, except the loading itself.
  */
 class PictureCache(private val context: Context, private val pcApi: PcApi) {
-    private class Entry { var texture = 0; var seen = 0L; var failedMs = 0L; var loading = false }
+    private class Entry { var texture = 0; @Volatile var seen = 0L; var failedMs = 0L; var loading = false }
     private val entries = HashMap<String, Entry>()
     private val done = ConcurrentLinkedQueue<Triple<Int, String, Bitmap?>>()
+    private val skipped = ConcurrentLinkedQueue<Pair<Int, String>>()
+    /** Websites can be slow or blocked: on threads of their own. */
+    private val web = Executors.newFixedThreadPool(3) { r -> Thread(r, "deskvr-web-icons").apply { isDaemon = true; priority = Thread.MIN_PRIORITY } }
     private val phone = Executors.newFixedThreadPool(2) { r -> Thread(r, "deskvr-pictures").apply { isDaemon = true; priority = Thread.MIN_PRIORITY } }
     /** The PC's pictures wait on their own thread, so an unreachable PC never holds up the phone's. */
     private val pc = Executors.newSingleThreadExecutor { r -> Thread(r, "deskvr-pc-pictures").apply { isDaemon = true } }
     /** Kept between sessions, so PC programs still have their icons while the PC is off. */
     private val iconDir = File(context.filesDir, "os/pc_icons")
-    private var frame = 0L
+    @Volatile private var frame = 0L
     private var generation = 0
+    private val webIcons = WebIcons(pcApi.client, File(context.filesDir, "os/web_icons"))
 
     /** The texture for [key], or 0 while it loads (or if there is none). */
     fun get(key: String): Int {
@@ -47,8 +54,9 @@ class PictureCache(private val context: Context, private val pcApi: PcApi) {
         if (e.texture == 0 && !e.loading && retry) {
             e.loading = true
             val gen = generation
-            (if (isPc(key)) pc else phone).execute {
-                // Scrolled past before its turn came: loaded only if it is still being shown.
+            (if (isPc(key)) pc else if (key.startsWith("web")) web else phone).execute {
+                // Scrolled past before its turn came: not loaded, and asked for again when it is back in view.
+                if (frame - e.seen > SKIP_FRAMES) { skipped.add(gen to key); return@execute }
                 val b = try { load(key) } catch (ex: Exception) { Log.d(TAG, "$key: ${ex.message}"); null } catch (ex: OutOfMemoryError) { null }
                 done.add(Triple(gen, key, b))
             }
@@ -56,9 +64,13 @@ class PictureCache(private val context: Context, private val pcApi: PcApi) {
         return e.texture
     }
 
+    /** [key] was tried and has no picture. */
+    fun missing(key: String): Boolean = entries[key]?.let { it.failedMs != 0L } == true
+
     /** Once a frame: a few finished pictures go to the graphics chip. */
     fun step() {
         frame++
+        while (true) { val (gen, key) = skipped.poll() ?: break; if (gen == generation) entries[key]?.loading = false }
         repeat(UPLOADS_PER_FRAME) {
             val (gen, key, bmp) = done.poll() ?: return@repeat
             val e = entries[key]
@@ -77,7 +89,7 @@ class PictureCache(private val context: Context, private val pcApi: PcApi) {
     fun release() {
         for (e in entries.values) GlUtil.deleteTexture(e.texture)
         entries.clear(); generation++
-        phone.shutdownNow(); pc.shutdownNow()
+        phone.shutdownNow(); pc.shutdownNow(); web.shutdownNow()
     }
 
     private fun isPc(key: String) = key.startsWith("pc")
@@ -102,9 +114,16 @@ class PictureCache(private val context: Context, private val pcApi: PcApi) {
             "pcfile" -> decode(pcApi.homeFileThumb(v))?.let { square(it) }
             "pc" -> {
                 val f = File(iconDir, Integer.toHexString(v.hashCode()) + "_" + v.length + ".png")
-                val bytes = if (f.exists()) f.readBytes() else pcApi.homeAppIcon(v).also { iconDir.mkdirs(); f.writeBytes(it) }
-                decode(bytes)
+                val b = (if (f.exists()) decode(f.readBytes()) else null) ?: run {
+                    val bytes = pcApi.homeAppIcon(v)
+                    decode(bytes)?.also {
+                        // Written beside it first: a half-written file would stay a missing icon for ever.
+                        iconDir.mkdirs(); val part = File(iconDir, f.name + ".part"); part.writeBytes(bytes); part.renameTo(f)
+                    }
+                }
+                b?.let { plated(it) }
             }
+            "web" -> webIcons.load(v)?.let { plated(it) }
             else -> null
         }
     }
@@ -113,9 +132,38 @@ class PictureCache(private val context: Context, private val pcApi: PcApi) {
 
     private fun icon(d: android.graphics.drawable.Drawable): Bitmap {
         val b = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
+        val c = Canvas(b)
+        if (d is AdaptiveIconDrawable) {
+            // Made to be cut to any shape: both layers are half as big again as what shows.
+            val over = (SIZE * AdaptiveIconDrawable.getExtraInsetFraction()).toInt()
+            for (layer in listOfNotNull(d.background, d.foreground)) { layer.setBounds(-over, -over, SIZE + over, SIZE + over); layer.draw(c) }
+            return shaped(b)
+        }
         d.setBounds(0, 0, SIZE, SIZE)
-        d.draw(Canvas(b))
-        return b
+        d.draw(c)
+        return plated(b)
+    }
+
+    /** An icon that fills its square is cut to the shape; one with an outline of its own sits on a plate. */
+    private fun plated(src: Bitmap): Bitmap {
+        val w = src.width - 1; val h = src.height - 1; val m = w / 12
+        val fills = listOf(m to m, w - m to m, m to h - m, w - m to h - m).all { (x, y) -> android.graphics.Color.alpha(src.getPixel(x, y)) > 250 }
+        val out = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
+        val c = Canvas(out)
+        val s = SIZE.toFloat()
+        val inset = if (fills) 0f else s * 0.15f
+        if (!fills) c.drawPaint(Paint().apply { shader = LinearGradient(0f, 0f, 0f, s, 0xFFF7F9FC.toInt(), 0xFFD3DAE6.toInt(), Shader.TileMode.CLAMP) })
+        c.drawBitmap(src, null, RectF(inset, inset, s - inset, s - inset), Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+        return shaped(out)
+    }
+
+    /** Cut to the tile's rounded shape. */
+    private fun shaped(src: Bitmap): Bitmap {
+        val out = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = BitmapShader(src, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }
+        val s = SIZE.toFloat()
+        Canvas(out).drawRoundRect(0f, 0f, s, s, s * ICON_CORNER, s * ICON_CORNER, p)
+        return out
     }
 
     /** The middle of [src] as a square with rounded corners. */
@@ -137,5 +185,8 @@ class PictureCache(private val context: Context, private val pcApi: PcApi) {
         private const val MAX = 220
         private const val UPLOADS_PER_FRAME = 2
         private const val RETRY_MS = 15_000L
+        private const val SKIP_FRAMES = 20
+        /** Corner radius of an icon as a share of its width (the plates behind letters use the same). */
+        const val ICON_CORNER = 0.24f
     }
 }

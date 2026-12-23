@@ -4590,7 +4590,7 @@ class VrScene(
         private const val TAG = "DeskVR-Scene"
         /** The dock's buttons that don't close Home. */
         private val DOCK_BESIDE_HOME = setOf("home", "passthrough", "record", "recenter", "keyboard")
-        private const val HOME_VEIL = 0.35f
+        private const val HOME_VEIL = 0.45f
         /** With nothing to show at the start, Home opens once head tracking has settled. */
         private const val HOME_AT_START_MS = 900L
         /** The window's own depth and stencil (default framebuffer names), dropped after the lens pass. */

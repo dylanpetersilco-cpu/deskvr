@@ -14,6 +14,7 @@ import com.deskvr.core.os.FileKind
 import com.deskvr.core.os.HomeState
 import com.deskvr.core.os.HomeTab
 import com.deskvr.core.os.HomeWall
+import com.deskvr.core.os.look
 import com.deskvr.core.os.LibraryApp
 import com.deskvr.core.os.SettingItem
 import com.deskvr.core.os.SettingsCatalog
@@ -157,7 +158,8 @@ class HomeOs(private val context: Context, pcApi: PcApi, private val feedback: F
 
     private fun usable(a: LibraryApp) = (a.origin != AppOrigin.PC && a.id != AppLibrary.PC_SCREENS.id) || data.pcOnline
 
-    private fun rebuild(reset: Boolean) {
+    /** [reset]: something else is shown, from its start. [enter]: the tiles float in (not while typing: they would flicker at every letter). */
+    private fun rebuild(reset: Boolean, enter: Boolean = reset) {
         val s = act.settings
         val apps = state.tab.showsApps || state.searching
         tiles = when {
@@ -167,7 +169,7 @@ class HomeOs(private val context: Context, pcApi: PcApi, private val feedback: F
             else -> emptyList()
         }
         wall.show(tiles.size, if (apps) WallSpec.ICONS else if (state.tab == HomeTab.OPEN) WallSpec.CARDS else WallSpec.FILES, reset)
-        if (reset) shownAtMs = android.os.SystemClock.uptimeMillis()
+        if (enter) shownAtMs = android.os.SystemClock.uptimeMillis()
         note = when {
             tiles.isNotEmpty() || state.tab == HomeTab.SETTINGS -> ""
             state.searching -> "Nothing called \"${state.query}\""
@@ -205,6 +207,8 @@ class HomeOs(private val context: Context, pcApi: PcApi, private val feedback: F
         // A pinch held in place opens its tile without waiting for the fingers to part.
         if (pressedTile >= 0 && !pressDone && wall.heldLongEnough(nowMs)) { pressDone = true; openPressed(pressedTile, nowMs) }
         wall.step(dt, s.reduceMotion)
+        bar.at = if (wall.maxScroll > 0f) (wall.scroll / wall.maxScroll).coerceIn(0f, 1f) else 0f
+        bar.shown = if (wall.columns > 0) (wall.spec.viewCols / wall.columns.toFloat()).coerceIn(0.12f, 1f) else 1f
         bar.canPage = wall.maxScroll > 0f && !panel.visible
         bar.folder = folders.lastOrNull()
         bar.playing = data.playing
@@ -388,7 +392,7 @@ class HomeOs(private val context: Context, pcApi: PcApi, private val feedback: F
         if (panel.editing != null) { panel.buffer = (panel.buffer + text.filter { !it.isISOControl() }).take(200); return }
         if (!state.searching) state.startSearch()
         state.type(text)
-        rebuild(reset = true)
+        rebuild(reset = true, enter = false)
     }
 
     fun key(event: KeyEvent, nowMs: Long) {
@@ -399,7 +403,7 @@ class HomeOs(private val context: Context, pcApi: PcApi, private val feedback: F
                 state.query.isNotEmpty() && tiles.isNotEmpty() -> openTile(0, nowMs)
             }
             KeyEvent.KEYCODE_DEL -> if (panel.editing != null) panel.buffer = panel.buffer.dropLast(1)
-                else if (state.query.isNotEmpty()) { state.backspace(); rebuild(reset = true) }
+                else if (state.query.isNotEmpty()) { state.backspace(); rebuild(reset = true, enter = false) }
             KeyEvent.KEYCODE_ESCAPE, KeyEvent.KEYCODE_BACK -> when {
                 panel.editing != null -> commitText(false)
                 state.searching -> onBar("search.clear", nowMs)
@@ -424,6 +428,7 @@ class HomeOs(private val context: Context, pcApi: PcApi, private val feedback: F
         val o = fade.value
         if (o <= 0.01f) return
         val b = ctx.batch
+        header(ctx, o)
         if (note.isNotEmpty() && state.open) {
             val q = com.deskvr.core.math.Quat.fromYaw(wall.yaw)
             val f = Frame(wall.origin + q.rotate(Vec3(0f, 0.05f, -HomeWall.RADIUS_M)), q.rotate(Vec3.RIGHT), Vec3.UP, 900f, 80f, HomeWall.RADIUS_M * 0.001f, 1f, o)
@@ -455,40 +460,71 @@ class HomeOs(private val context: Context, pcApi: PcApi, private val feedback: F
         }
     }
 
+    private var time = ""
+    private var day = ""
+    private var clockMs = 0L
+
+    /** The time and the day over the wall, the way a phone's home screen greets you. */
+    private fun header(ctx: UiCtx, alpha: Float) {
+        if (time.isEmpty() || ctx.nowMs - clockMs > 1000L) {
+            clockMs = ctx.nowMs
+            val now = java.util.Date()
+            time = android.text.format.DateFormat.getTimeFormat(context).format(now)
+            day = android.text.format.DateFormat.format("EEEE, MMMM d", now).toString()
+        }
+        val pc = if (!data.pcPaired) "" else if (data.pcOnline) "PC connected" else "PC not connected"
+        val q = com.deskvr.core.math.Quat.fromYaw(wall.yaw)
+        val dir = q.rotate(Vec3(0f, kotlin.math.sin(rad(HEADER_PITCH_DEG)), -kotlin.math.cos(rad(HEADER_PITCH_DEG))))
+        val f = Frame(wall.origin + dir * HomeWall.RADIUS_M, q.rotate(Vec3.RIGHT), Vec3.UP, 700f, 76f, HomeWall.RADIUS_M * 0.001f, 1f, alpha)
+        val b = ctx.batch
+        val sub = if (pc.isEmpty()) day else "$day   ·   $pc"
+        val tw = b.measure(time, TextStyle.DISPLAY, 1.15f); val sw = b.measure(sub, TextStyle.LABEL)
+        val w = tw + sw + 72f
+        val x = (700f - w) / 2f
+        b.roundRect(f, x, 8f, w, 60f, 30f, ctx.panelTint, 0x40FFFFFFL, 1f, glass = true, strokeBottom = 0x0CFFFFFFL)
+        b.text(f, time, x + 26f, 38f, TextStyle.DISPLAY, GlassTokens.Color.textPrimary, z = 0.4f, sizeMul = 1.15f)
+        b.text(f, sub, x + 26f + tw + 20f, 39f, TextStyle.LABEL, ctx.textSecondary, z = 0.4f)
+    }
+
     private fun draw(ctx: UiCtx, t: Tile, i: Int, f: Frame, r: WorldRect, a: Float, hov: Float, onClose: Boolean, favorites: Set<String>) {
         val b = ctx.batch
         val w = f.widthDp; val h = f.heightDp
         val colW = Math.toRadians(wall.spec.colDeg.toDouble()).toFloat() * 1000f
         val on = (t as? Tile.App)?.on != false
         val text = if (on) GlassTokens.Color.textPrimary else GlassTokens.Color.textDisabled
-        val radius = if (t is Tile.App) w * 0.24f else 14f
-        if (hov > 0.01f) b.glow(f, 0f, 0f, w, h, radius, 26f, GlassTokens.Color.hoverGlow, hov)
-        b.shadow(f, 0f, 0f, w, h, radius, 16f, 10f, 0.8f)
-        val key: String; val glyph: String; val label: String; val plate: Long
+        val radius = if (t is Tile.App) w * PictureCache.ICON_CORNER else 14f
+        // Under a fingertip a tile comes forward: a bright rim, and its shadow falls further and softer.
+        if (hov > 0.01f) b.glow(f, 0f, 0f, w, h, radius, 30f, GlassTokens.Color.accent, hov * 0.55f)
+        b.shadow(f, 2f, 2f, w - 4f, h - 4f, radius, 14f + 14f * hov, 9f + 9f * hov, 0.62f)
+        var key: String; val glyph: String; val label: String; val plate: Pair<Long, Long>; var second = ""
         when (t) {
             is Tile.App -> {
                 label = t.app.label; glyph = t.app.icon
                 key = when (t.app.origin) {
                     AppOrigin.PHONE -> "app:${t.app.target}"
                     AppOrigin.PC -> t.app.id
-                    AppOrigin.WEB -> if (t.app.phonePackage.isNotEmpty()) "pkg:${t.app.phonePackage}" else ""
+                    AppOrigin.WEB -> { second = "web:${t.app.target}"; if (t.app.phonePackage.isNotEmpty()) "pkg:${t.app.phonePackage}" else second }
                     AppOrigin.DESKVR -> ""
                 }
-                plate = if (glyph.isEmpty()) AppLibrary.plateColor(label) else PLATE
+                plate = AppLibrary.plate(t.app)
             }
             is Tile.Item -> {
-                label = t.file.name; glyph = t.file.kind.icon; plate = PLATE
+                label = t.file.name; glyph = t.file.look().icon; plate = AppLibrary.shade(t.file.look().color)
                 key = when (t.file.kind) {
                     FileKind.PHOTO, FileKind.VIDEO, FileKind.MUSIC -> if (t.file.onPc) (if (t.file.kind == FileKind.MUSIC) "" else "pcfile:${t.file.path}") else "media:${t.file.path}"
                     else -> ""
                 }
             }
-            is Tile.Card -> { label = act.titleOf(t.screen) + if (t.screen.state.minimized) " (minimized)" else ""; glyph = "window"; key = ""; plate = PLATE }
+            is Tile.Card -> { label = act.titleOf(t.screen) + if (t.screen.state.minimized) " (minimized)" else ""; glyph = "window"; key = ""; plate = PLATE to PLATE }
         }
         val card = (t as? Tile.Card)?.screen
+        // A website shows its installed app's icon, else the site's own.
+        if (second.isNotEmpty() && key != second && pictures.missing(key)) key = second
         val tex = card?.content?.texture ?: if (key.isEmpty()) 0 else pictures.get(key)
-        // An icon with a shape of its own needs no plate; pictures and letters sit on one.
-        if (tex == 0 || t !is Tile.App) b.roundRect(f, 0f, 0f, w, h, radius, if (on) plate else OFF_PLATE, 0x26FFFFFFL, 1f, alpha = 0.96f)
+        // An icon fills its tile; pictures, glyphs and letters sit on a plate lit from above.
+        if (tex == 0 || t !is Tile.App) b.roundRect(f, 0f, 0f, w, h, radius, if (on) plate.first else OFF_PLATE, 0x66FFFFFFL, 1.2f,
+            fillBottom = if (on) plate.second else OFF_PLATE, strokeBottom = 0x14FFFFFFL)
+        else over += { b.roundRect(f, 0f, 0f, w, h, radius, 0x00FFFFFFL, 0x59FFFFFFL, 1.2f, z = 2f, strokeBottom = 0x0FFFFFFFL) }
         if (tex == 0) {
             if (glyph.isNotEmpty()) b.icon(f, glyph, w / 2f, h / 2f, w.coerceAtMost(h) * 0.46f, text, z = 0.6f)
             else b.text(f, AppLibrary.letter(label), w / 2f, h / 2f, TextStyle.DISPLAY, text, Align.CENTER, z = 0.6f, sizeMul = 1.7f)
@@ -552,6 +588,7 @@ class HomeOs(private val context: Context, pcApi: PcApi, private val feedback: F
         private const val OFF_PLATE = 0xFF1E222AL
         /** The corner of an open screen's card that closes it, metres from the corner (easy to hit at 1.3 m). */
         private const val CLOSE_ZONE_M = 0.055f
+        private const val HEADER_PITCH_DEG = 24.2f
         private val OFF_TINT = floatArrayOf(0.45f, 0.45f, 0.5f, 0.55f)
     }
 }

@@ -1,9 +1,20 @@
 package com.deskvr.core.os
 
-enum class FileKind(val icon: String) { FOLDER("folder"), PHOTO("photo"), VIDEO("film"), PDF("pdf"), MUSIC("music"), OTHER("file") }
+/** [icon] a DeskVR glyph, [color] its plate (0xAARRGGBB). */
+enum class FileKind(val icon: String, val color: Long) {
+    FOLDER("folder", 0xFF2F6FE4L), PHOTO("photo", 0xFFC9632EL), VIDEO("film", 0xFF7A4FD6L), PDF("pdf", 0xFFC0392FL), MUSIC("music", 0xFFC23B78L), OTHER("file", 0xFF5A6A86L)
+}
 
 /** Something in Home's Files. [path] is a folder path or file address in [onPc]'s own form. */
 data class FileItem(val name: String, val path: String, val kind: FileKind, val onPc: Boolean, val detail: String = "")
+
+/** The folders everyone has look like what is in them. */
+fun FileItem.look(): FileKind = if (kind != FileKind.FOLDER) kind else when (name) {
+    "Photos", "Pictures", "Camera", "Screenshots" -> FileKind.PHOTO
+    "Videos", "Movies" -> FileKind.VIDEO
+    "Music" -> FileKind.MUSIC
+    else -> FileKind.FOLDER
+}
 
 /** Naming, kinds and order of files. Pure logic, tested in FilesTest. */
 object Files {

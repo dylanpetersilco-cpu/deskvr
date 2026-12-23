@@ -120,7 +120,7 @@ jobs:
           api-level: 30
           target: google_apis
           arch: x86_64
-          profile: Galaxy Nexus   # 720 x 1280: small enough for a software GPU, big enough to read
+          profile: ${{ matrix.gpu == 'swangle_indirect' && 'pixel_4' || 'Galaxy Nexus' }}   # one as sharp as a real phone (1080 x 2280), one light on the software GPU
           ram-size: 4096M
           disk-size: 4096M
           # Always a cold boot: two runs hung after a failed snapshot load.

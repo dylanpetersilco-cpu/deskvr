@@ -355,7 +355,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._deny(403, "that display isn't shared with the headset")
             if app_id:
                 # An icon pinched in the headset's Home: only an id from this PC's own Start menu starts anything.
-                app = pc_os.app_by_id(app_id, headset.start_apps())
+                app = headset.start_app_by_id(app_id)
                 if app is None:
                     return self._deny(404, "that program isn't on this PC any more")
                 return self._json(headset.launch_app(app, mon, capture_windows))
@@ -386,7 +386,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/apps":
             return self._json({"apps": pc_os.app_list(headset.start_apps())})
         if path == "/apps/icon":
-            app = pc_os.app_by_id(arg("id"), headset.start_apps())
+            app = headset.start_app_by_id(arg("id"))
             return self._png(pc_os.app_icon(str(app["AppID"])) if app else None)
         if path == "/media":
             return self._json({"playing": pc_os.now_playing()})

@@ -351,9 +351,9 @@ class PcApi(
     /** The PC answered, but "Allow mouse and keyboard control" is off there, so it opens and lists nothing. */
     class ControlOff : IllegalStateException("On the PC, tick \"Allow mouse and keyboard control\" in the DeskVR window first.")
 
-    private fun <T> home(path: String, vararg args: Pair<String, String>, read: (Response) -> T): T {
+    private fun <T> home(path: String, vararg args: Pair<String, String>, http: OkHttpClient = client, read: (Response) -> T): T {
         val u = baseUrl(path).newBuilder().apply { for ((k, v) in args) addQueryParameter(k, v) }.build()
-        client.newCall(Request.Builder().url(u).build()).execute().use { r ->
+        http.newCall(Request.Builder().url(u).build()).execute().use { r ->
             if (r.code == 403) { val why = r.body.string(); if ("shared" in why) throw IllegalStateException(why) else throw ControlOff() }
             if (!r.isSuccessful) throw IllegalStateException(if (r.code == 404) "The PC doesn't have that (or its DeskVR app needs updating)." else "PC answered ${r.code}")
             return read(r)
@@ -361,7 +361,7 @@ class PcApi(
     }
 
     /** Blocking: every program in the PC's Start menu. */
-    fun homeApps(): List<PcApp> = home("apps") { r ->
+    fun homeApps(): List<PcApp> = home("apps", http = pollClient) { r ->
         val a = JSONObject(r.body.string()).getJSONArray("apps")
         (0 until a.length()).map { i -> a.getJSONObject(i).let { PcApp(it.getString("id"), it.getString("name")) } }
     }

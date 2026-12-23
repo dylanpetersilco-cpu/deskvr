@@ -107,6 +107,8 @@ class MediaContent(
     private fun openPhoto(uri: Uri, source: String) {
         val bmp = ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { d, info, _ ->
             d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            // The headset draws plain sRGB; the camera saves wider colours, which looked washed out unconverted.
+            d.setTargetColorSpace(android.graphics.ColorSpace.get(android.graphics.ColorSpace.Named.SRGB))
             val k = MAX_PX / maxOf(info.size.width, info.size.height).toFloat()
             if (k < 1f) d.setTargetSize((info.size.width * k).toInt().coerceAtLeast(1), (info.size.height * k).toInt().coerceAtLeast(1))
         }
