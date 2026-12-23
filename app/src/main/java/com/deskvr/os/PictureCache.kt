@@ -44,13 +44,13 @@ class PictureCache(private val context: Context, private val pcApi: PcApi) {
     private val iconDir = File(context.filesDir, "os/pc_icons")
     @Volatile private var frame = 0L
     private var generation = 0
-    private val webIcons = WebIcons(pcApi.client, File(context.filesDir, "os/web_icons"))
+    private val webIcons = WebIcons(File(context.filesDir, "os/web_icons"))
 
     /** The texture for [key], or 0 while it loads (or if there is none). */
     fun get(key: String): Int {
         val e = entries.getOrPut(key) { Entry() }
         e.seen = frame
-        val retry = e.failedMs == 0L || (isPc(key) && SystemClock.uptimeMillis() - e.failedMs > RETRY_MS)
+        val retry = e.failedMs == 0L || ((isPc(key) || key.startsWith("web")) && SystemClock.uptimeMillis() - e.failedMs > RETRY_MS)
         if (e.texture == 0 && !e.loading && retry) {
             e.loading = true
             val gen = generation

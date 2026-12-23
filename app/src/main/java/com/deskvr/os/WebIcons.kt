@@ -2,6 +2,7 @@ package com.deskvr.os
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.util.Log
 import com.deskvr.core.os.SiteIcon
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -12,8 +13,9 @@ import java.util.concurrent.TimeUnit
  * A website's own icon, fetched from the website itself the way a browser fetches one for a bookmark (no icon
  * service in between, no cookies), then kept on the phone. DeskVR ships no logos (OS8). Blocking.
  */
-class WebIcons(client: OkHttpClient, private val dir: File) {
-    private val http = client.newBuilder().connectTimeout(5, TimeUnit.SECONDS).readTimeout(6, TimeUnit.SECONDS).callTimeout(12, TimeUnit.SECONDS).build()
+class WebIcons(private val dir: File) {
+    // Its own connection: the PC's one trusts nothing but the PC's certificate.
+    private val http = OkHttpClient.Builder().connectTimeout(5, TimeUnit.SECONDS).readTimeout(6, TimeUnit.SECONDS).callTimeout(12, TimeUnit.SECONDS).build()
 
     /** The icon, or null when the site has none big enough (asked again after a week) or can't be reached now. */
     fun load(url: String): Bitmap? {
@@ -39,6 +41,7 @@ class WebIcons(client: OkHttpClient, private val dir: File) {
         }
         val found = SiteIcon.usual(url).firstNotNullOfOrNull { icon(it) }
             ?: get(url, MAX_PAGE)?.let { page -> SiteIcon.inPage(String(page), url).take(4).firstNotNullOfOrNull { icon(it) } }
+        Log.d("DeskVR-Home", "icon of $url: ${found?.second?.width ?: if (answered) "none" else "no answer"}")
         if (found == null && !answered) return null // no internet: nothing learned
         dir.mkdirs()
         val part = File(dir, f.name + ".part")

@@ -123,7 +123,7 @@ class HomeSettingsPanel : GlassPanel(1180f, 600f) {
             Controls.button(ctx, f, r, Controls.state(ctx, this, id), if (on) ControlStyle.SELECTED else ControlStyle.GHOST)
             val fg = if (on) C.onSelected else C.textPrimary
             b.icon(f, sec.icon, r.x + 24f, r.cy, GlassTokens.Size.iconSm, fg, z = 1f)
-            b.text(f, sec.label, r.x + 44f, r.cy, TextStyle.BODY, fg, maxW = r.w - 56f, z = 1f)
+            b.text(f, sec.label, r.x + 44f, r.cy, TextStyle.LABEL, fg, maxW = r.w - 56f, z = 1f)
         }
         val x0 = pad + listW + S.lg
         val w = widthDp - x0 - pad
@@ -161,12 +161,19 @@ class HomeSettingsPanel : GlassPanel(1180f, 600f) {
         val i = SettingsCatalog.ITEMS.indexOf(item)
         val id = "set.$i"
         val s = preview?.takeIf { it.first == i }?.second ?: settings
-        val label = item.label + if (item.nextStart) " (next start)" else ""
+        // "Name (what it does)": the name in front, the rest small.
+        val name = item.label.substringBefore(" (")
+        val detail = listOf(item.label.substringAfter(" (", "").removeSuffix(")"), if (item.nextStart) "from the next start" else "").filter { it.isNotEmpty() }.joinToString("  ·  ")
+        fun label(maxW: Float) {
+            b.text(f, name, r.x, if (detail.isEmpty()) r.cy else r.cy - 12f, TextStyle.LABEL, C.textPrimary, maxW = maxW, z = 0.2f)
+            if (detail.isNotEmpty()) b.text(f, detail, r.x, r.cy + 13f, TextStyle.CAPTION, ctx.textSecondary, maxW = maxW, z = 0.2f)
+        }
         val st = Controls.state(ctx, this, id)
         val ctlW = 380f
         when (item) {
             is SettingItem.Slider -> {
-                b.text(f, label, r.x, r.y + 18f, TextStyle.BODY, C.textPrimary, maxW = r.w - 130f)
+                val nw = b.text(f, name, r.x, r.y + 18f, TextStyle.LABEL, C.textPrimary, maxW = r.w - 130f)
+                if (detail.isNotEmpty() && r.w - 150f - nw > 80f) b.text(f, detail, r.x + nw + 14f, r.y + 19f, TextStyle.CAPTION, ctx.textSecondary, maxW = r.w - 150f - nw)
                 val track = Controls.slider(ctx, f, Rect2(r.x, r.y + 30f, r.w - 12f, r.h - 34f), st, "", item.text(s),
                     (item.get(s) - item.min) / (item.max - item.min), labelW = 16f, valueW = 130f)
                 sliderRegion(id, item.label, track, r.h - 26f, item.min, item.max, item.format)
@@ -174,14 +181,14 @@ class HomeSettingsPanel : GlassPanel(1180f, 600f) {
             is SettingItem.Switch -> {
                 button(id, r, item.label)
                 b.roundRect(f, r.x - 8f, r.y + 4f, r.w + 8f, r.h - 8f, GlassTokens.Radius.card, Controls.lerpColor(0x00FFFFFFL, ctx.raised, st.hover))
-                b.text(f, label, r.x, r.cy, TextStyle.BODY, C.textPrimary, maxW = r.w - 110f, z = 0.2f)
+                label(r.w - 110f)
                 val on = item.get(s)
                 val sw = Rect2(r.right - 84f, r.cy - 18f, 68f, 36f)
                 b.roundRect(f, sw.x, sw.y, sw.w, sw.h, 18f, if (on) C.accentStrong else 0x33FFFFFFL, z = 0.3f)
                 b.circle(f, if (on) sw.right - 18f else sw.x + 18f, sw.cy, 14f, 0xFFFFFFFFL, z = 0.6f)
             }
             is SettingItem.Choice -> {
-                b.text(f, label, r.x, r.cy, TextStyle.BODY, C.textPrimary, maxW = r.w - ctlW - 24f)
+                label(r.w - ctlW - 24f)
                 val left = Rect2(r.right - ctlW, r.cy - 28f, 60f, 56f); val right = Rect2(r.right - 60f, r.cy - 28f, 60f, 56f)
                 button("$id.prev", left, "Previous"); button("$id.next", right, "Next")
                 Controls.button(ctx, f, left, Controls.state(ctx, this, "$id.prev"), icon = "chevronLeft")
@@ -189,7 +196,7 @@ class HomeSettingsPanel : GlassPanel(1180f, 600f) {
                 b.text(f, item.options.getOrElse(item.get(s)) { "?" }, (left.right + right.x) / 2f, r.cy, TextStyle.LABEL, C.textPrimary, Align.CENTER, maxW = ctlW - 136f)
             }
             is SettingItem.Text -> {
-                b.text(f, label, r.x, r.cy, TextStyle.BODY, C.textPrimary, maxW = r.w - ctlW - 24f)
+                label(r.w - ctlW - 24f)
                 val box = Rect2(r.right - ctlW, r.cy - 28f, ctlW, 56f)
                 button(id, box, item.label)
                 val typing = editing == i

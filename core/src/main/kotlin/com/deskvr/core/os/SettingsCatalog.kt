@@ -117,7 +117,7 @@ object SettingsCatalog {
         choice("When resizing", listOf("Reflow (more content)" to ResizeMode.REFLOW, "Zoom" to ResizeMode.ZOOM), { it.resizeMode }) { copy(resizeMode = it) }
 
         sec = SettingsSection.PHONE_APPS
-        choice("Phone apps and desktop: text size", DexDesktopSize.entries.map { it.label to it }, { it.dexDesktop }) { copy(dexDesktop = it) }
+        choice("Text size in phone apps and desktop", DexDesktopSize.entries.map { it.label to it }, { it.dexDesktop }) { copy(dexDesktop = it) }
 
         sec = SettingsSection.PC
         choice("Connection", listOf("USB-C cable" to PcConnection.USB, "Wi-Fi" to PcConnection.WIFI), { it.pcConnection }) { copy(pcConnection = it) }

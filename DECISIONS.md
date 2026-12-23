@@ -1186,3 +1186,16 @@ Not tried on the phone. It must not be installed until the warping fix is confir
   drift apart. Turning hand tracking off inside VR asks first, since hands are how you would turn it back on.
 - OS8. Installed apps show their own launcher icon, as every launcher does. DeskVR draws only generic symbols; it
   ships no brand logos.
+
+## OS9-OS11. Home polished (23 Dec)
+Dylan, before trying it: "polish it, make it look better, check for any problems in the code, and then redo it."
+
+- OS9. Every icon has one shape. Android's two-layer icons are cut to it; other icons sit on a light plate. DeskVR's own
+  tools have one steady colour each, lit from above. Names stand on a dark strip so they read over a bright room. A
+  clock, the date and the PC's state stand over the wall, and a marker shows how far along the wall you are.
+- OS10. A website shows its installed app's icon, else its own icon, fetched from that website the way a browser does
+  for a bookmark (no icon service in between, no cookies), kept on the phone. DeskVR still ships no logos (OS8). A site
+  is contacted only when its tile is in view. Without one, a letter.
+- OS11. Faults found by reading: a PC slow to list its programs counted as switched off; an icon file cut short stayed
+  missing for good; photos in wide colour looked washed out; fast scrolling loaded every picture passed; tiles
+  flickered at each letter typed; every icon could start PowerShell again after five minutes.

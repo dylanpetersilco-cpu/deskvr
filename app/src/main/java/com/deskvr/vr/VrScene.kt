@@ -3602,7 +3602,7 @@ class VrScene(
             lastStatusMs = nowMs
             val (pct, charging) = host.battery()
             sysStatus.batteryPct = pct; sysStatus.charging = charging
-            sysStatus.clock = android.text.format.DateFormat.format("HH:mm", System.currentTimeMillis()).toString()
+            sysStatus.clock = android.text.format.DateFormat.format(if (android.text.format.DateFormat.is24HourFormat(context)) "HH:mm" else "h:mm", System.currentTimeMillis()).toString()
             sysStatus.pcConfigured = pcApi.configured
             sysStatus.pcConnected = home.data.pcOnline || (pcInfo != null && screens.any { it.state.kind == ScreenKind.PC_MONITOR })
             sysStatus.keyboardConnected = host.keyboardConnected()
