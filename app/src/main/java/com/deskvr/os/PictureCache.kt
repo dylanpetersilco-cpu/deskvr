@@ -144,20 +144,41 @@ class PictureCache(private val context: Context, private val pcApi: PcApi) {
         return plated(b)
     }
 
-    /** An icon that fills its square is cut to the shape; one with an outline of its own sits on a plate. */
-    private fun plated(src: Bitmap): Bitmap {
-        val w = src.width - 1; val h = src.height - 1; val m = w / 12
-        val fills = listOf(m to m, w - m to m, m to h - m, w - m to h - m).all { (x, y) -> android.graphics.Color.alpha(src.getPixel(x, y)) > 250 }
+    /**
+     * An icon made as a square (or rounded square) becomes a circle: its own edge colour is carried out to the
+     * circle and its picture sits a little smaller inside, so nothing is cut off. One with a busy edge is cut
+     * to the circle as it is, and one with an outline of its own sits on a light circle.
+     */
+    private fun plated(src0: Bitmap): Bitmap {
+        val src = if (src0.config == Bitmap.Config.HARDWARE) src0.copy(Bitmap.Config.ARGB_8888, false) else src0
+        val w = src.width - 1; val h = src.height - 1; val m = maxOf(w / 16, 1)
+        val top = src.getPixel(w / 2, m); val bottom = src.getPixel(w / 2, h - m)
+        val left = src.getPixel(m, h / 2); val right = src.getPixel(w - m, h / 2)
+        val solid = listOf(top, bottom, left, right).all { android.graphics.Color.alpha(it) > 250 }
+        val middle = mean(top, bottom)
+        val even = solid && apart(left, middle) < EVEN && apart(right, middle) < EVEN && apart(top, bottom) < 3 * EVEN
+        val corners = listOf(m to m, w - m to m, m to h - m, w - m to h - m).all { (x, y) -> android.graphics.Color.alpha(src.getPixel(x, y)) > 250 }
         val out = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
         val c = Canvas(out)
         val s = SIZE.toFloat()
-        val inset = if (fills) 0f else s * 0.15f
-        if (!fills) c.drawPaint(Paint().apply { shader = LinearGradient(0f, 0f, 0f, s, 0xFFF7F9FC.toInt(), 0xFFD3DAE6.toInt(), Shader.TileMode.CLAMP) })
+        val colors = when { even -> top to bottom; solid && corners -> null; else -> 0xFFF7F9FC.toInt() to 0xFFD3DAE6.toInt() }
+        val inset = when { even -> s * (1f - IN_CIRCLE) / 2f; colors == null -> 0f; else -> s * 0.2f }
+        // The edge's colours reach the picture's own top and bottom, so the two meet without a step.
+        if (colors != null) c.drawPaint(Paint().apply { shader = LinearGradient(0f, inset, 0f, s - inset, colors.first, colors.second, Shader.TileMode.CLAMP) })
         c.drawBitmap(src, null, RectF(inset, inset, s - inset, s - inset), Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
         return shaped(out)
     }
 
-    /** Cut to the tile's rounded shape. */
+    private fun mean(a: Int, b: Int): Int = android.graphics.Color.rgb(
+        (android.graphics.Color.red(a) + android.graphics.Color.red(b)) / 2, (android.graphics.Color.green(a) + android.graphics.Color.green(b)) / 2,
+        (android.graphics.Color.blue(a) + android.graphics.Color.blue(b)) / 2)
+
+    /** The biggest difference in any one colour, 0..255. */
+    private fun apart(a: Int, b: Int): Int = maxOf(
+        kotlin.math.abs(android.graphics.Color.red(a) - android.graphics.Color.red(b)), kotlin.math.abs(android.graphics.Color.green(a) - android.graphics.Color.green(b)),
+        kotlin.math.abs(android.graphics.Color.blue(a) - android.graphics.Color.blue(b)))
+
+    /** Cut to the tile's shape, a circle. */
     private fun shaped(src: Bitmap): Bitmap {
         val out = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
         val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = BitmapShader(src, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }
@@ -186,7 +207,11 @@ class PictureCache(private val context: Context, private val pcApi: PcApi) {
         private const val UPLOADS_PER_FRAME = 2
         private const val RETRY_MS = 15_000L
         private const val SKIP_FRAMES = 20
-        /** Corner radius of an icon as a share of its width (the plates behind letters use the same). */
-        const val ICON_CORNER = 0.24f
+        /** Edge colours closer than this count as one colour. */
+        private const val EVEN = 24
+        /** Corner radius of an icon as a share of its width: a circle (Dylan picked it, 23 Dec). The plates behind letters use the same. */
+        const val ICON_CORNER = 0.5f
+        /** How much of the circle an icon's own square picture takes: its corners stay inside. */
+        private const val IN_CIRCLE = 0.8f
     }
 }

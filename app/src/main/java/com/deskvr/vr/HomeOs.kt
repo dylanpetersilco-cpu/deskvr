@@ -87,6 +87,9 @@ class HomeOs(private val context: Context, pcApi: PcApi, private val feedback: F
     val showsCards: Boolean get() = state.open && state.tab == HomeTab.OPEN && !state.searching
     /** 0 = closed .. 1 = open; the open screens fade out against it. */
     val fade = AnimValue(0f, GlassTokens.Motion.baseMs)
+    /** Your real room shows behind Home instead of its background (double tap on the goggles, or the dock's eye). */
+    var roomBehind = false
+    val yaw: Float get() = wall.yaw
 
     private var tiles: List<Tile> = emptyList()
     private var note = ""
@@ -127,7 +130,7 @@ class HomeOs(private val context: Context, pcApi: PcApi, private val feedback: F
     fun close() {
         if (!state.open) return
         commitText(false)
-        state.close()
+        state.close(); roomBehind = false
         bar.visible = false; panel.visible = false
         wall.release(); pressedTile = -1; holder = null
         act.homeClosed()
@@ -423,7 +426,8 @@ class HomeOs(private val context: Context, pcApi: PcApi, private val feedback: F
     private val over = ArrayList<() -> Unit>()
 
     /** Plates, shadows and names (behind the pictures). [hovered]: tiles under a fingertip. */
-    fun composeUnder(ctx: UiCtx, hovered: Set<Target.HomeTile>) {
+    fun composeUnder(ctx: UiCtx, hovered: Set<Target.HomeTile>, backdrop: Float) {
+        this.backdrop = backdrop
         pics.clear(); over.clear()
         val o = fade.value
         if (o <= 0.01f) return
@@ -460,6 +464,8 @@ class HomeOs(private val context: Context, pcApi: PcApi, private val feedback: F
         }
     }
 
+    /** How much of Home's own background shows, 0..1. */
+    private var backdrop = 0f
     private var time = ""
     private var day = ""
     private var clockMs = 0L
@@ -492,10 +498,6 @@ class HomeOs(private val context: Context, pcApi: PcApi, private val feedback: F
         val colW = Math.toRadians(wall.spec.colDeg.toDouble()).toFloat() * 1000f
         val on = (t as? Tile.App)?.on != false
         val text = if (on) GlassTokens.Color.textPrimary else GlassTokens.Color.textDisabled
-        val radius = if (t is Tile.App) w * PictureCache.ICON_CORNER else 14f
-        // Under a fingertip a tile comes forward: a bright rim, and its shadow falls further and softer.
-        if (hov > 0.01f) b.glow(f, 0f, 0f, w, h, radius, 30f, GlassTokens.Color.accent, hov * 0.55f)
-        b.shadow(f, 2f, 2f, w - 4f, h - 4f, radius, 14f + 14f * hov, 9f + 9f * hov, 0.62f)
         var key: String; val glyph: String; val label: String; val plate: Pair<Long, Long>; var second = ""
         when (t) {
             is Tile.App -> {
@@ -518,13 +520,19 @@ class HomeOs(private val context: Context, pcApi: PcApi, private val feedback: F
             is Tile.Card -> { label = act.titleOf(t.screen) + if (t.screen.state.minimized) " (minimized)" else ""; glyph = "window"; key = ""; plate = PLATE to PLATE }
         }
         val card = (t as? Tile.Card)?.screen
+        // Apps and folders are circles; photos, videos and screens keep corners, so their picture isn't cut.
+        val round = t is Tile.App || (t is Tile.Item && key.isEmpty())
+        val radius = if (round) w * PictureCache.ICON_CORNER else 14f
+        // Under a fingertip a tile comes forward: a bright rim, and its shadow falls further and softer.
+        if (hov > 0.01f) b.glow(f, 0f, 0f, w, h, radius, 30f, GlassTokens.Color.accent, hov * 0.55f)
+        b.shadow(f, 2f, 2f, w - 4f, h - 4f, radius, 14f + 14f * hov, 9f + 9f * hov, 0.62f)
         // A website shows its installed app's icon, else the site's own.
         if (second.isNotEmpty() && key != second && pictures.missing(key)) key = second
         val tex = card?.content?.texture ?: if (key.isEmpty()) 0 else pictures.get(key)
         // An icon fills its tile; pictures, glyphs and letters sit on a plate lit from above.
-        if (tex == 0 || t !is Tile.App) b.roundRect(f, 0f, 0f, w, h, radius, if (on) plate.first else OFF_PLATE, 0x66FFFFFFL, 1.2f,
+        if (tex == 0 || t !is Tile.App) b.roundRect(f, 0f, 0f, w, h, radius, if (on) plate.first else OFF_PLATE, 0x40FFFFFFL, 1.2f,
             fillBottom = if (on) plate.second else OFF_PLATE, strokeBottom = 0x14FFFFFFL)
-        else over += { b.roundRect(f, 0f, 0f, w, h, radius, 0x00FFFFFFL, 0x59FFFFFFL, 1.2f, z = 2f, strokeBottom = 0x0FFFFFFFL) }
+        else over += { b.roundRect(f, 0f, 0f, w, h, radius, 0x00FFFFFFL, 0x40FFFFFFL, 1.2f, z = 2f, strokeBottom = 0x0FFFFFFFL) }
         if (tex == 0) {
             if (glyph.isNotEmpty()) b.icon(f, glyph, w / 2f, h / 2f, w.coerceAtMost(h) * 0.46f, text, z = 0.6f)
             else b.text(f, AppLibrary.letter(label), w / 2f, h / 2f, TextStyle.DISPLAY, text, Align.CENTER, z = 0.6f, sizeMul = 1.7f)
@@ -541,10 +549,10 @@ class HomeOs(private val context: Context, pcApi: PcApi, private val feedback: F
             is Tile.Item -> t.file.detail.ifEmpty { null }
             is Tile.Card -> null
         }
-        // The name on a dark strip: your real room behind it may be white.
+        // Over your real room the name needs a dark strip (a wall may be white); over Home's own background it doesn't.
         val nameW = minOf(maxOf(b.measure(label, TextStyle.LABEL), under?.let { b.measure(it, TextStyle.CAPTION) } ?: 0f), colW - 26f)
         val stripW = nameW + 22f
-        b.roundRect(f, (w - stripW) / 2f, h + 7f, stripW, if (under != null) 48f else 28f, 13f, 0xB3101419L)
+        if (backdrop < 0.99f) b.roundRect(f, (w - stripW) / 2f, h + 7f, stripW, if (under != null) 48f else 28f, 13f, (0xB3 * (1f - backdrop)).toLong() shl 24 or 0x101419L)
         b.text(f, label, w / 2f, h + 21f, TextStyle.LABEL, text, Align.CENTER, maxW = nameW + 2f, z = 0.4f)
         if (under != null) b.text(f, under, w / 2f, h + 42f, TextStyle.CAPTION, if (on) 0xD9E6ECF5L else text, Align.CENTER, maxW = nameW + 2f, z = 0.4f)
         // On top of the pictures.
@@ -554,8 +562,8 @@ class HomeOs(private val context: Context, pcApi: PcApi, private val feedback: F
         }
         if (t is Tile.App && state.editing) over += {
             val fav = t.app.id in favorites
-            b.circle(f, w - 8f, 8f, 17f, if (fav) GlassTokens.Color.accentStrong else 0xE6202530L, z = 4f)
-            b.icon(f, if (fav) "check" else "favorite", w - 8f, 8f, 18f, 0xFFFFFFFFL, z = 5f)
+            b.circle(f, w - 17f, 17f, 17f, if (fav) GlassTokens.Color.accentStrong else 0xE6202530L, z = 4f)
+            b.icon(f, if (fav) "check" else "favorite", w - 17f, 17f, 18f, 0xFFFFFFFFL, z = 5f)
         }
         if (t is Tile.Item && t.file.kind == FileKind.VIDEO && tex != 0) over += {
             b.circle(f, w / 2f, h / 2f, 22f, 0xB3000000L, z = 4f)

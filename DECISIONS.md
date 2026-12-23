@@ -1199,3 +1199,13 @@ Dylan, before trying it: "polish it, make it look better, check for any problems
 - OS11. Faults found by reading: a PC slow to list its programs counted as switched off; an icon file cut short stayed
   missing for good; photos in wide colour looked washed out; fast scrolling loaded every picture passed; tiles
   flickered at each letter typed; every icon could start PowerShell again after five minutes.
+
+## OS12-OS13. Circles and Home's own background (23 Dec)
+Dylan saw the pictures and disliked the icon shape and the background (the test phone's fake camera picture), was shown
+four shapes and four backgrounds, and picked "Circles" and "Soft glow".
+
+- OS12. App icons are circles, and so are folders and other tiles without a picture. A square icon isn't chopped: its
+  edge colour is carried out to the circle and the picture sits inside. Photos, videos and live screens keep corners.
+- OS13. Home covers your room with its own still background, painted once (env/HomeBackdrop), so the eyes are not redrawn
+  for each camera picture while it shows. Your room is one step away: double-tap the goggles, pinch the dock's eye, or
+  "Jarvis, show my room". Closing Home brings back your room or place. Over it, hands are the animated ones, as in any place.

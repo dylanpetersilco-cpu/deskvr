@@ -114,7 +114,7 @@ object AppLibrary {
     fun plate(app: LibraryApp): Pair<Long, Long> = shade(TOOL_PLATES[app.target.takeIf { app.origin == AppOrigin.DESKVR }] ?: PLATES[Math.floorMod(app.label.lowercase().hashCode(), PLATES.size)])
 
     /** [color] a little lighter, and a good deal darker: a plate lit from above. */
-    fun shade(color: Long): Pair<Long, Long> = mix(color, 0xFFFFFF, 0.14f) to mix(color, 0x05070C, 0.34f)
+    fun shade(color: Long): Pair<Long, Long> = mix(color, 0xFFFFFF, 0.2f) to mix(color, 0x05070C, 0.26f)
 
     private fun mix(c: Long, with: Long, k: Float): Long = 0xFF000000L or listOf(16, 8, 0).fold(0L) { acc, s ->
         val a = (c shr s) and 0xFF; val b = (with shr s) and 0xFF

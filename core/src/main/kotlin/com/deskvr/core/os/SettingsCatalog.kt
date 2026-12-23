@@ -92,7 +92,7 @@ object SettingsCatalog {
         choice("Camera", listOf("Main wide" to CameraLens.MAIN_WIDE, "Ultrawide" to CameraLens.ULTRAWIDE), { it.cameraLens }, nextStart = true) { copy(cameraLens = it) }
         // ARCore then owns the camera: passthrough and hands use its picture, and it always uses the main camera.
         switch("Position tracking (lean and move, uses ARCore; main camera only)", { it.positionTracking }, nextStart = true) { copy(positionTracking = it) }
-        switch("Double-tap the goggles to see your room (in a place)", { it.doubleTapRoom }) { copy(doubleTapRoom = it) }
+        switch("Double-tap the goggles to see your room (in a place or Home)", { it.doubleTapRoom }) { copy(doubleTapRoom = it) }
         switch("My real room as a glowing outline in places (needs position tracking)", { it.roomOutline }) { copy(roomOutline = it) }
 
         sec = SettingsSection.SCROLL

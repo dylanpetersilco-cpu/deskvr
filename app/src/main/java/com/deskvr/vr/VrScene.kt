@@ -230,6 +230,9 @@ class VrScene(
     /** How much of your real room shows over a virtual environment (smooth fade, double-tap peek). */
     private val roomFade = com.deskvr.core.env.RoomFade()
     private var envRenderer: com.deskvr.env.EnvironmentRenderer? = null
+    private val homeBackdrop = com.deskvr.env.HomeBackdrop(context)
+    /** 0 = your room or place shows behind Home .. 1 = Home's own background covers it. */
+    private val backdrop = com.deskvr.core.ui.AnimValue(0f, GlassTokens.Motion.baseMs)
     /** Where the wave between your room and a place starts (world direction you faced when it began). */
     private val waveOrigin = floatArrayOf(0f, 0f, -1f)
     /** Screens pinned to real places in the room (ARCore anchors + saved landmarks). */
@@ -431,7 +434,7 @@ class VrScene(
         handMeshRenderer = com.deskvr.gl.HandMeshRenderer()
         solidRenderer = com.deskvr.gl.SolidMeshRenderer()
         roomPano.onContextLost()
-        home.onContextLost()
+        home.onContextLost(); homeBackdrop.onContextLost()
         skyRenderer?.onContextLost(); skyRenderer = com.deskvr.gl.SkyPortalRenderer()
         roomRenderer?.onContextLost(); roomRenderer = com.deskvr.room.RoomOutlineRenderer(shaders)
         passthrough.initGl()
@@ -579,6 +582,10 @@ class VrScene(
         updateCinema(dt)
         updateGiant(nowMs, dt)
         updateStepThrough(nowMs, dt)
+        val wantBackdrop = home.open && !home.roomBehind && !roomFade.peek
+        if (wantBackdrop) homeBackdrop.prepare()
+        backdrop.set(if (wantBackdrop && homeBackdrop.ready) 1f else 0f)
+        backdrop.step(dt * 1000f, settings.reduceMotion)
         // While Home is open your screens fade away behind it.
         val behindHome = 1f - home.fade.value
         if (behindHome < 1f) for (s in screens) s.alpha *= behindHome
@@ -860,7 +867,7 @@ class VrScene(
         val aspect = passthrough.uprightAspect
         // The animated hand replaces the camera picture of your hand: in its own look, and over an environment
         // for the camera looks (no real-room pixels around your hand there, Dylan 17 Dec).
-        val animated = RenderPlan.layers(settings, inEnvironment = envShown()).contains(RenderLayer.ANIMATED_HANDS)
+        val animated = RenderPlan.layers(settings, inEnvironment = envShown() || backdrop.value > 0.5f).contains(RenderLayer.ANIMATED_HANDS)
         meshReady.clear()
         for (h in hands.values) {
             if (!h.present) { h.touchRay = null; h.scrollRay = null; h.palmRay = null; h.steadyRay = null; h.mask = null; h.frontMask = null; h.world = null; h.shown = null; meshDepth.remove(h.hand); continue }
@@ -2252,7 +2259,7 @@ class VrScene(
                     togglePopover(layoutsPanel)
                 }
                 id == "keyboard" -> showKeyboard(!keyboardPanel.visible)
-                id == "passthrough" -> setPassthrough(!settings.passthroughEnabled, nowMs)
+                id == "passthrough" -> if (home.open) roomBehindHome(nowMs) else setPassthrough(!settings.passthroughEnabled, nowMs)
                 id == "recenter" -> recenter(nowMs)
                 id == "dictate" -> dictate(!wisprDictating, nowMs, byVoice = false)?.let { if (it.isNotBlank()) jarvis.say(it) }
                 id == "record" -> toggleRecording(nowMs, thirdPerson = false)
@@ -2862,6 +2869,7 @@ class VrScene(
                 if (cmd.environment.isVirtual) "Welcome to ${cmd.environment.label}." else "Back in your room."
             }
             is JarvisCommand.PeekRoom -> when {
+                home.open && !roomFade.environment.isVirtual -> { if (cmd.on != home.roomBehind) roomBehindHome(nowMs); if (cmd.on) "Here's your room." else "Your room is hidden." }
                 !roomFade.environment.isVirtual -> "You're already in your room."
                 cmd.on == roomFade.peek -> if (cmd.on) "Your room is showing." else "Your room is already hidden."
                 else -> { roomFade.togglePeek(); if (roomFade.peek) "Here's your room." else roomFade.environment.label + "." }
@@ -3163,6 +3171,7 @@ class VrScene(
     fun onHeadsetDoubleTap() {
         val nowMs = SystemClock.uptimeMillis()
         if (!settings.doubleTapRoom) return
+        if (home.open) { roomBehindHome(nowMs); return }
         if (!roomFade.togglePeek()) {
             Log.i(TAG, "Double tap: no environment chosen, nothing to do")
             return
@@ -3170,6 +3179,16 @@ class VrScene(
         feedback.click()
         showMessage(if (roomFade.peek) "Your room" else roomFade.environment.label, nowMs,
             icon = if (roomFade.peek) "passthrough" else roomFade.environment.icon)
+    }
+
+    /** Home open: your real room instead of what is behind Home, or back. */
+    private fun roomBehindHome(nowMs: Long) {
+        // In a place the room comes through both, so Home's background and the place give way together.
+        val on = if (roomFade.environment.isVirtual) { if (!roomFade.togglePeek()) return; roomFade.peek }
+            else { home.roomBehind = !home.roomBehind; home.roomBehind }
+        if (on && !settings.passthroughEnabled) updateSettings(settings.copy(passthroughEnabled = true), persist = true)
+        feedback.click()
+        showMessage(if (on) "Your room" else "Home", nowMs, icon = if (on) "passthrough" else "home")
     }
 
     private fun setPassthrough(on: Boolean, nowMs: Long) {
@@ -3612,7 +3631,7 @@ class VrScene(
         dock.homeOpen = home.open
         keyboardPanel.typingInto = home.typingText
         dock.running = screens.map { it.state.kind.name }.toSet()
-        dock.passthroughOn = settings.passthroughEnabled
+        dock.passthroughOn = settings.passthroughEnabled && !(home.open && backdrop.target > 0.5f)
         dock.recording = recorder?.isStopping == false && !recordThirdPerson
         dock.dictating = wisprDictating
         dock.cinemaOn = cinema.active
@@ -3629,7 +3648,7 @@ class VrScene(
 
         val b = ctx.batch
         b.clear()
-        plan = RenderPlan.layers(settings, inEnvironment = envShown())
+        plan = RenderPlan.layers(settings, inEnvironment = envShown() || backdrop.value > 0.5f)
         // World layer: far to near so translucent layers blend in order.
         for (e in screens) {
             e.focusAnim.set(if (e.id == focusedId || screens.size == 1) 1f else 0f)
@@ -3642,7 +3661,7 @@ class VrScene(
             val resizing = GrabMode.RESIZE in held || GrabMode.SCALE in held
             WindowChrome.compose(ctx, e, nowMs, e.id == focusedId, moving, resizing, glow = RenderLayer.HOVER_GLOW in plan)
         }
-        home.composeUnder(ctx, hands.values.mapNotNull { it.hoverTarget as? Target.HomeTile }.toSet())
+        home.composeUnder(ctx, hands.values.mapNotNull { it.hoverTarget as? Target.HomeTile }.toSet(), backdrop.value)
         homeEnd = b.vertexCount
         home.composeOver()
         for (p in panels.asReversed()) p.compose(ctx)
@@ -3748,9 +3767,9 @@ class VrScene(
         val g = glass
         val sig = sceneSig.reset()
         val pics = contentSig.reset()
-        sig.add(settingsSerial).add(passthrough.hasFrame).add(passthrough.frameSerial).add(passthrough.oesTexture)
+        sig.add(settingsSerial).add(passthrough.hasFrame).add(if (backdrop.value > 0.999f) 0L else passthrough.frameSerial).add(passthrough.oesTexture)
         sig.add(g?.batch?.signature ?: 0L).add(worldEnd).add(homeEnd).add(g?.blurReady == true).add(g?.blurEnabled == true)
-        sig.add(roomFade.roomVisibility).add(veil()).add(lensCheck).add(debugMask).add(plan.hashCode())
+        sig.add(roomFade.roomVisibility).add(backdrop.value).add(home.yaw).add(veil()).add(lensCheck).add(debugMask).add(plan.hashCode())
         var uncounted = false
         for (e in screens) {
             sig.add(e.id).add(e.state.minimized)
@@ -3776,7 +3795,7 @@ class VrScene(
         home.sign(sig, pics)
         for ((point, _, progress) in pushRings.values) sig.add(point).add(progress)
         // Moving by themselves: a doorway you lean through, a virtual place, the recording light, the floating camera, the tabletop model.
-        val always = uncounted || step.active || envShown() || recorder != null || tpCam.placed || tabletop.open
+        val always = uncounted || step.active || (envShown() && backdrop.value <= 0.999f) || recorder != null || tpCam.placed || tabletop.open
         val turn = com.deskvr.core.render.FrameGate.quarterPixelRad(s.fovDeg.toFloat(), eyeWidth)
         val draw = gate.shouldDraw(System.nanoTime(), headQ, headPos, sig.value, pics.value, turn, always)
         if (draw) eyesDrawn++
@@ -3820,7 +3839,7 @@ class VrScene(
     }
 
     /** How dark the world behind the screens is: a cinema, or a little while Home is open. */
-    private fun veil(): Float = maxOf(cinema.dim, HOME_VEIL * home.fade.value)
+    private fun veil(): Float = maxOf(cinema.dim, HOME_VEIL * home.fade.value) * (1f - backdrop.value)
 
     /** The glass layer in the world, with Home's icons and pictures between its plates and what lies on them. */
     private fun drawUi(g: GlassRenderer, rotation: FloatArray) {
@@ -3841,7 +3860,9 @@ class VrScene(
         val showPass = settings.passthroughEnabled && passthrough.hasFrame
         val env = envShown()
         val wave = env && roomFade.inTransition
-        if (wave) {
+        if (backdrop.value > 0.999f) {
+            // Home's own background covers everything: nothing behind it needs drawing.
+        } else if (wave) {
             // The wave between your room and the place: your room first (camera, or the void without one),
             // then the place over it wherever the front has brought it, with the front's glow.
             Matrix.invertM(invVP, 0, draw.viewProj, 0)
@@ -3864,6 +3885,10 @@ class VrScene(
         // Step-through doorway / sky, then the glowing outline of your real room over the place (it stays
         // visible inside a doorway too, so you never knock anything over).
         drawStepSky(nowMs)
+        if (backdrop.value > 0.003f) {
+            Matrix.invertM(invVP, 0, draw.viewProj, 0)
+            homeBackdrop.draw(invVP, home.yaw, backdrop.value)
+        }
         drawRoomOutline(nowMs)
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
         GLES30.glDepthFunc(GLES30.GL_LEQUAL)
@@ -4056,7 +4081,7 @@ class VrScene(
     private fun roomOutlineAlpha(): Float {
         if (!settings.roomOutline) return 0f
         val inPlace = if (envShown()) 1f - roomFade.roomVisibility else 0f
-        return maxOf(inPlace, if (step.inside) 1f else 0f).coerceIn(0f, 1f)
+        return maxOf(inPlace, if (step.inside) 1f else 0f, backdrop.value).coerceIn(0f, 1f)
     }
 
     private fun drawRoomOutline(nowMs: Long) {
@@ -4299,6 +4324,7 @@ class VrScene(
             roomPano.draw(tpInv)
             if (envShown()) envRenderer?.draw(tpInv, draw.viewProj)   // the wave, over your room
         }
+        homeBackdrop.draw(tpInv, home.yaw, backdrop.value)
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
         GLES30.glDepthFunc(GLES30.GL_LEQUAL)
         drawScreens(nowMs)
@@ -4492,7 +4518,7 @@ class VrScene(
     private fun envShown() = roomFade.environmentVisible && envRenderer?.ready == true
 
     /** Your real room is what you mainly see (for glass blur and the recording's field of view). */
-    private fun roomShown() = settings.passthroughEnabled && passthrough.hasFrame && (!envShown() || roomFade.roomVisibility > 0.5f)
+    private fun roomShown() = settings.passthroughEnabled && passthrough.hasFrame && backdrop.value < 0.5f && (!envShown() || roomFade.roomVisibility > 0.5f)
 
     /**
      * Camera picture of your room. Over an environment it cross-fades with [RoomFade] and is fully solid when
