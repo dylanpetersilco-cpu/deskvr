@@ -113,7 +113,7 @@ class HomeSettingsPanel : GlassPanel(1180f, 600f) {
         glassBackground(ctx, f)
         val pad = S.md
         val b = ctx.batch
-        val listW = 270f
+        val listW = 300f
         val sh = (heightDp - 2 * pad - (SettingsSection.entries.size - 1) * 2f) / SettingsSection.entries.size
         for ((i, sec) in SettingsSection.entries.withIndex()) {
             val r = Rect2(pad, pad + i * (sh + 2f), listW, sh)
@@ -166,14 +166,14 @@ class HomeSettingsPanel : GlassPanel(1180f, 600f) {
         val detail = listOf(item.label.substringAfter(" (", "").removeSuffix(")"), if (item.nextStart) "from the next start" else "").filter { it.isNotEmpty() }.joinToString("  ·  ")
         fun label(maxW: Float) {
             b.text(f, name, r.x, if (detail.isEmpty()) r.cy else r.cy - 12f, TextStyle.LABEL, C.textPrimary, maxW = maxW, z = 0.2f)
-            if (detail.isNotEmpty()) b.text(f, detail, r.x, r.cy + 13f, TextStyle.CAPTION, ctx.textSecondary, maxW = maxW, z = 0.2f)
+            if (detail.isNotEmpty()) b.text(f, detail, r.x, r.cy + 13f, TextStyle.BODY, SMALL_PRINT, maxW = maxW, z = 0.2f)
         }
         val st = Controls.state(ctx, this, id)
         val ctlW = 380f
         when (item) {
             is SettingItem.Slider -> {
                 val nw = b.text(f, name, r.x, r.y + 18f, TextStyle.LABEL, C.textPrimary, maxW = r.w - 130f)
-                if (detail.isNotEmpty() && r.w - 150f - nw > 80f) b.text(f, detail, r.x + nw + 14f, r.y + 19f, TextStyle.CAPTION, ctx.textSecondary, maxW = r.w - 150f - nw)
+                if (detail.isNotEmpty() && r.w - 150f - nw > 80f) b.text(f, detail, r.x + nw + 14f, r.y + 19f, TextStyle.BODY, SMALL_PRINT, maxW = r.w - 150f - nw)
                 val track = Controls.slider(ctx, f, Rect2(r.x, r.y + 30f, r.w - 12f, r.h - 34f), st, "", item.text(s),
                     (item.get(s) - item.min) / (item.max - item.min), labelW = 16f, valueW = 130f)
                 sliderRegion(id, item.label, track, r.h - 26f, item.min, item.max, item.format)
@@ -207,5 +207,9 @@ class HomeSettingsPanel : GlassPanel(1180f, 600f) {
         }
     }
 
-    companion object { const val ROWS = 7 }
+    companion object {
+        const val ROWS = 7
+        /** Thin letters need more light than ordinary secondary text to be read through the lenses. */
+        private const val SMALL_PRINT = 0xD9E6ECF5L
+    }
 }
