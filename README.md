@@ -209,6 +209,8 @@ your PC's programs and websites live together.
 **Open Home** with the "web" pose (thumb, index and little finger out), the dock's **Home** button, or "Jarvis, go
 home". App icons float in a curved wall around you. Pinch one to open it; pinch and flick the wall sideways to move
 through more. The same pose, or **Close Home** on the dock, puts it away and your screens come back.
+Home has its own soft blue and purple background. To see your real room behind it, double-tap your goggles or pinch
+the eye on the dock; the same again goes back.
 
 The bar under the wall:
 
