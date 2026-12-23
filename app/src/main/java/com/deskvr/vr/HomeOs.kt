@@ -171,7 +171,7 @@ class HomeOs(private val context: Context, pcApi: PcApi, private val feedback: F
         note = when {
             tiles.isNotEmpty() || state.tab == HomeTab.SETTINGS -> ""
             state.searching -> "Nothing called \"${state.query}\""
-            state.tab == HomeTab.FAVORITES -> "No favorites yet. Pinch the heart below, then the apps you want here."
+            state.tab == HomeTab.FAVORITES -> "No favorites yet. Pinch the star below, then the apps you want here."
             state.tab == HomeTab.OPEN -> "Nothing is open. Pinch an app to open it."
             state.tab == HomeTab.FILES -> filesNote
             state.tab == HomeTab.PC -> if (data.pcControlOff) "On the PC, tick \"Allow mouse and keyboard control\" in the DeskVR window." else "Start DeskVR on your PC to see its programs."

@@ -212,7 +212,7 @@ through more. The same pose, or **Close Home** on the dock, puts it away and you
 
 The bar under the wall:
 
-- **Favorites**: the nine that used to be the hand menu, to start with. Pinch the heart, then any app, to add it or
+- **Favorites**: the nine that used to be the hand menu, to start with. Pinch the star, then any app, to add it or
   take it out.
 - **All apps**, **Phone**, **PC** and **Web**: everything you can open, together or by kind. PC programs are greyed out while the PC isn't reachable.
 - **Open now**: a live card for each open screen. Pinch a card to go to it, or its X to close it.
