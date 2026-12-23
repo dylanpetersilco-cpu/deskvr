@@ -500,13 +500,17 @@ class HomeOs(private val context: Context, pcApi: PcApi, private val feedback: F
             val inset = if (t is Tile.App) 1f else 0.95f
             pics += Pic(r.copy(center = r.center + r.normal * 0.0015f, halfWidth = r.halfWidth * inset, halfHeight = r.halfHeight * inset), tex, a, !on, true, 0L, 0f)
         }
-        b.text(f, label, w / 2f, h + 20f, TextStyle.BODY, text, Align.CENTER, maxW = colW - 14f)
         val under = when (t) {
             is Tile.App -> if (state.searching || state.tab == HomeTab.ALL || state.tab == HomeTab.FAVORITES) t.app.origin.label.takeIf { t.app.origin != AppOrigin.DESKVR } else null
             is Tile.Item -> t.file.detail.ifEmpty { null }
             is Tile.Card -> null
         }
-        if (under != null) b.text(f, under, w / 2f, h + 39f, TextStyle.MICRO, if (on) ctx.textSecondary else text, Align.CENTER, maxW = colW - 14f)
+        // The name on a dark strip: your real room behind it may be white.
+        val nameW = minOf(maxOf(b.measure(label, TextStyle.LABEL), under?.let { b.measure(it, TextStyle.CAPTION) } ?: 0f), colW - 26f)
+        val stripW = nameW + 22f
+        b.roundRect(f, (w - stripW) / 2f, h + 7f, stripW, if (under != null) 48f else 28f, 13f, 0xB3101419L)
+        b.text(f, label, w / 2f, h + 21f, TextStyle.LABEL, text, Align.CENTER, maxW = nameW + 2f, z = 0.4f)
+        if (under != null) b.text(f, under, w / 2f, h + 42f, TextStyle.CAPTION, if (on) ctx.textSecondary else text, Align.CENTER, maxW = nameW + 2f, z = 0.4f)
         // On top of the pictures.
         if (card != null) over += {
             b.circle(f, w - 16f, 16f, if (onClose) 21f else 18f, if (onClose) GlassTokens.Color.dangerFill else 0xE6202530L, z = 4f)

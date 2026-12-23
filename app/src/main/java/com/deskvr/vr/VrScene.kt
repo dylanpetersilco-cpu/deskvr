@@ -3507,7 +3507,7 @@ class VrScene(
         ciFeaturesAtMs = nowMs + if (ciFeatureStep >= 13) 9000L else 2500L
         Log.i(TAG, "CI: feature step $ciFeatureStep")
         when (ciFeatureStep++) {
-            0 -> { if (screens.isEmpty()) spawnScreen(ScreenKind.TEST_PATTERN, "") }
+            0 -> { recenter(nowMs); if (screens.isEmpty()) spawnScreen(ScreenKind.TEST_PATTERN, "") }
             1 -> onPanelButton(dock, "cinema", nowMs)
             2 -> onPanelButton(dock, "cinema", nowMs)
             3 -> onPanelButton(dock, "tabletop", nowMs)

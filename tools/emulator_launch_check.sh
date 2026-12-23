@@ -31,6 +31,8 @@ if running && ! crashed; then echo "PHONE SCREEN OK"; else echo "PHONE SCREEN FA
 # Something to see under Files, and the phone held the way the headset holds it.
 adb push "$OUT/1-phone-screen.png" /sdcard/Pictures/deskvr-check.png
 adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Pictures/deskvr-check.png
+adb shell content call --uri content://media/ --method scan_volume --arg external_primary
+adb shell content query --uri content://media/external/images/media --projection _id:_display_name
 adb emu sensor set acceleration 9.81:0:0
 
 # -S stops the app first, so MainActivity.onCreate sees the extra (a running one only gets onNewIntent).

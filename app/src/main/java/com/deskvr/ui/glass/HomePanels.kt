@@ -133,16 +133,16 @@ class HomeSettingsPanel : GlassPanel(1180f, 600f) {
         if (pages > 1) { btn("page.prev", null, "chevronLeft", 60f, page > 0); btn("page.next", null, "chevronRight", 60f, page < pages - 1)
             b.text(f, "${page + 1} of $pages", x + 4f, by + 28f, TextStyle.CAPTION, ctx.textSecondary); x += 64f }
         when (section) {
-            SettingsSection.LENSES -> btn("act.lens", "Lens check", "lens", 180f)
+            SettingsSection.LENSES -> btn("act.lens", "Lens check", "lens", 190f)
             SettingsSection.HANDS -> btn("act.calibrate", "Calibrate reach", "hand", 220f)
             else -> Unit
         }
         btn("act.phone", when (section) {
             SettingsSection.PC -> "Pair on the phone"; SettingsSection.JARVIS -> "Gemini key: on the phone"; SettingsSection.PHONE_APPS -> "Set up Shizuku on the phone"
-            else -> "Phone's settings page"
-        }, "phone", 330f)
-        x = widthDp - pad - 200f
-        btn("act.reset", "Reset all", "back", 200f)
+            else -> "Phone page"
+        }, "phone", if (section == SettingsSection.PC || section == SettingsSection.JARVIS || section == SettingsSection.PHONE_APPS) 330f else 200f)
+        x = widthDp - pad - 170f
+        btn("act.reset", "Reset all", "back", 170f)
     }
 
     private fun row(ctx: UiCtx, f: Frame, item: SettingItem, r: Rect2) {
