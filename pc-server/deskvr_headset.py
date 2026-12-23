@@ -270,6 +270,8 @@ _start_apps_lock = threading.Lock()
 def start_app_by_id(app_id: str) -> dict | None:
     """One Start-menu entry by its id. The list already in memory will do, however old: a wall of icons asking one
     by one must not start PowerShell again."""
+    if not app_id:
+        return None
     from deskvr_os import app_by_id
     return app_by_id(app_id, _start_apps["apps"]) or app_by_id(app_id, start_apps())
 
