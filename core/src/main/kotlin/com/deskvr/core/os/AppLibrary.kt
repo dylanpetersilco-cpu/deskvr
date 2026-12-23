@@ -123,9 +123,9 @@ object AppLibrary {
 
     /** DeskVR's own screens and tools: one steady colour each, so they are found by colour as well as by sign. */
     private val TOOL_PLATES = mapOf(
-        "PC_MONITOR" to 0xFF2F6FE4L, "PHONE" to 0xFF2E9E5BL, "DEX_DESKTOP" to 0xFF1C8C94L, "JARVIS" to 0xFF1295B8L, "recenter" to 0xFF5A6A86L,
-        "environment" to 0xFF2C8F6FL, "layouts" to 0xFF6B57D8L, "cinema" to 0xFFB23A4EL, "tabletop" to 0xFFB9762AL, "camera" to 0xFF8A4FC0L,
-        "record" to 0xFFD0433DL, "keyboard" to 0xFF4C5A73L,
+        "PC_MONITOR" to 0xFF6F5CEBL, "PHONE" to 0xFF33B065L, "DEX_DESKTOP" to 0xFF159FA8L, "JARVIS" to 0xFF18AFD0L, "recenter" to 0xFF5F78B0L,
+        "environment" to 0xFF1FA47CL, "layouts" to 0xFF7A5FF0L, "cinema" to 0xFFE0455FL, "tabletop" to 0xFFE08A2AL, "camera" to 0xFFA052E0L,
+        "record" to 0xFFE8433DL, "keyboard" to 0xFF4F6BA8L,
     )
-    private val PLATES = listOf(0xFF3B6FE0L, 0xFF7A4FD6L, 0xFFB8468FL, 0xFFC2553FL, 0xFF9A6B1FL, 0xFF3F8A4BL, 0xFF1F8A8AL, 0xFF5B6475L)
+    private val PLATES = listOf(0xFF3A74F2L, 0xFF8450F0L, 0xFFDB479FL, 0xFFE85B3FL, 0xFFD98A1CL, 0xFF35A750L, 0xFF129E9EL, 0xFF5670B5L)
 }
