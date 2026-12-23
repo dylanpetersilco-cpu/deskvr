@@ -1073,6 +1073,15 @@ setting; DynamicResolution still steps in only when the phone is already slow or
   Needs a phone A/B: if CPU inference is slower than ~30 ms or the phone is hotter, flip the default back.
 - H4. ARCore path never sends the same camera picture to the hand model twice (the render loop runs up to 4
   times per camera frame).
+- H5 (22 Dec). The eyes are drawn again only when their picture would change (core FrameGate, unit-tested). With
+  position tracking the view turns with the ~30 Hz camera picture while the loop runs at up to 120 Hz, so most
+  frames redrew exactly the same picture at 1.5x per eye. Those frames now only repeat the lens pass on the kept
+  eye pictures. Drawn at once: head moved a quarter of a rendered pixel or 0.2 mm, new camera frame, any change in
+  the glass UI (fingerprint of its vertices), hands, screens or settings. New pictures inside screens alone redraw
+  at most ~60-70 times a second (videos are at most 60). Always drawn: virtual places, recording, the floating
+  camera, the tabletop. No resolution, refresh rate or feature changes. Anything new that VrScene.renderEye draws
+  must be added to eyesChanged(). Calculated, NOT measured on the phone; the perf report has the new line "eye
+  pictures drawn per second" next to "frame rate (fps)".
 - Measuring on the phone: the perf report already records battery temperature (C), thermal status, fps, GPU
   busy, render scale, hand inference ms; it now also records "hand model rate allowed now". Compare a 10-minute
   session against the 18 Dec numbers above.
@@ -1094,3 +1103,109 @@ raw k1/k2 sliders, and a "Lens check" button that hides the screens and fills th
 (1.5 m away, lines every 15 cm, brighter every fourth, cyan centre cross) until he presses "Done checking lens"
 or closes Quick settings. The value saves like any slider. Log: "Lens check: on/off (k1, k2)". The grid is not
 drawn into recordings. The Settings screen keeps its separate k1/k2 controls for fine tuning.
+
+## JV1. Jarvis covers every menu and dock button (21 Dec)
+Dylan asked that Jarvis do everything listed for it ("fully control" VR, 18 Dec). A check of every hand-menu and dock
+button against the command list found two with no sentence: the menu's **Phone** screen (added 18 Dec, after Jarvis)
+and the dock's **Pin** button (pin or release every screen). Added `OpenPhoneScreen` ("show my phone", "mirror my
+phone", "open up my phone screen"; in phone-only mode it opens the Apps list, as that menu does), the phone screen as a
+named target ("close my phone", "make the phone screen bigger"), and `PinAll` ("pin everything" / "release
+everything"; pinning with some already pinned pins only the rest instead of toggling them off). "Open my phone" is a
+fixed phrase, so it is no longer sent to "open anything" (which would have looked for a PC program called "phone").
+JarvisTest.everyMenuAndDockButtonHasAVoiceCommand keeps the list complete, every place included. JARVIS.md no longer
+lists "curve it" as an action (DECISIONS 140).
+
+## ST1-ST5, GM1-GM3, RR1-RR4. Step-through screens, giant mode, your room rebuilt (21 Dec)
+Dylan picked three from the coordinator's pitch ("I want you to add a couple") and said nothing else about them,
+so unanswered details follow his standing rule: do it the way a Quest does. All three are views: no saved layout,
+size or scene changes. Recenter is the way back from all of them. Untested on the phone.
+
+- ST1. Push to open (core PushDetector): the back of an OPEN hand toward a screen's picture, a quick reach out
+  (reach rises 0.32+ within 650 ms to 0.86+), held 550 ms while a ring fills on the screen. A reach that turns
+  into a fist (grab) or pinch (click) during the hold never opens. If you walked up and your palm is at or through
+  the picture (6DoF), being there 550 ms is enough. Thresholds are first guesses; tune on the goggles.
+- ST2. The doorway comes to you: the window grows (650 ms) into an upright, flat 0.84 x 1.9 m doorway 32 cm in
+  front of you toward the screen, so one lean from a chair takes your head through. Flat because Dylan chose flat
+  screens (140).
+- ST3. The picture is a sky on a sphere centred on your eyes (core StepThrough.skyUv, app SkyPortalRenderer, one
+  full-view pass: each pixel's ray is tested against the doorway, no stencil). It moves with your head's position,
+  so nothing in it bends as you lean, which is what made curved screens look warped. A 2:1 picture (a raw 360 video)
+  wraps the whole sphere; anything else is a front sky 100 degrees tall (16:9: ~178 wide) with a soft dark edge.
+  YouTube's own player in a browser screen flattens 360 videos into a normal view, so those show as the front sky,
+  not true 360 (no way to get the raw 360 frames out of the page).
+- ST4. Lean through (head 3 cm past the doorway, inside its frame plus 25 cm) = inside: the sky fills everything,
+  the other screens fade out, and the doorway behind you shows your room (or place) with a glowing cyan frame.
+  Leaning back out (8 cm back, hysteresis) shrinks it back to the window, as pitched. Without position tracking a
+  "Step in" / "Step out" dialog does the leaning. Clicks on the screen are off while it is a doorway.
+- ST5. Recenter closes the doorway. Push detection is off in cinema, tabletop, lens check, with the menu open, and
+  while a hand grabs, clicks or two-finger scrolls.
+- GM1. Giant mode: both hands pinching empty air (a pinch that began on no target) then spread or squeezed. Scale =
+  start x (hand gap ratio)^2.2, 0.12x to 16x. Size x scale, distance x scale^0.85 growing (16x: a 32-inch screen is
+  11 m wide, 12.6 m away) and x scale^0.4 shrinking (0.12x: 8.5 cm wide, ~0.5 m away, never closer than 0.4 m).
+- GM2. A view like cinema mode (ScreenEntity.baseRect), so hit-testing, clicks, buttons (sized for the drawn distance)
+  and stream in-view checks follow the drawn size. Within 15% of normal on release snaps to exactly normal.
+- GM3. Recenter returns to normal size. Off in cinema, tabletop, lens check and while a doorway is open.
+- RR1. Room outline: ARCore surface finding (horizontal + vertical) and Depth (AUTOMATIC, where the phone has it)
+  run ONLY while a place is chosen (or a doorway is open) and the setting is on, to keep the heat cuts (H1-H4).
+  Needs position tracking (ARCore). Setting "room_outline", default on; toggle on the Environment panel and in
+  Settings. Log tag DeskVR-ARCore "Room scan on/off", DeskVR-Scene "Room outline: N surfaces, M boxes".
+- RR2. Surfaces twice a second (tracked, not merged into another); depth four times a second, ~1000 points a read,
+  into 8 cm boxes in ARCore's world, a box counts after 3 sightings, 6000 boxes max (oldest forgotten). Boxes on a
+  surface already drawn, or at floor level, are left out.
+- RR3. Drawn after the place and before screens and hands (hands always in front): floor faint cyan grid, desk tops
+  bright cyan outline + 30 cm grid, walls violet, everything else (chair, monitor) magenta wire boxes. Additive, a
+  wide faint pass then a thin bright one, gently breathing. Fades with the place (gone when the real room shows) and
+  stays on inside a doorway, so the real desk is still there.
+- RR4. ARCore's world -> DeskVR's world with PositionFusion.arToWorld (as pinned screens), so recentering never
+  moves the outline off the real furniture. Technique (plane polygons through centerPose, depth pixels through the
+  texture intrinsics and camera pose) follows Google's ARCore SDK samples (Apache-2.0); no code copied.
+
+## OS1-OS8. Home, one operating system for the headset (22 Dec)
+Dylan asked for "a full OS for the actual VR" showing "all the apps and everything that I have access to", and to be
+asked first. His four card answers: apps floating around him in 3D; one OS with everything together; the Spider-Man
+pose opens Home; the full set in the first version. Unanswered details follow his rule: do it the way a Quest does.
+Not tried on the phone. It must not be installed until the warping fix is confirmed in the goggles (his order).
+
+- OS1. Home is a place you stand in (core os/HomeWall, app vr/HomeOs): a curved wall of icons fixed around where you
+  were and faced when it opened. Pinch-drag or flick slides it. Each tile is flat and faces you. A pinch opens a
+  tile on release, or after 350 ms held still, because his pinches last 1-8 s and drift. Hands stay in front.
+- OS2. One library, no start choice. This replaces the 10 Dec "My laptop / PC or Samsung DeX" question. Phone apps, PC
+  programs and websites share one list; PC programs grey out when the PC doesn't answer. If the PC is off at the
+  start, its screens are parked (still saved), Home opens, and they return when it answers.
+- OS3. The Spider-Man pose toggles Home instead of the nine-button menu; those nine are the first favorites. The
+  dock's Home button does the same and no longer gathers screens (Gather is under Layouts). "Jarvis, go home" opens
+  Home too. Open screens fade out behind Home and come back when it closes or something opens.
+- OS4. "Open now" shows each open screen as a live card, with an X to close it.
+- OS5. Files: phone photos, videos and music through Android's own media permissions; anything else through the
+  phone's Files app, so DeskVR never asks for access to all files. On the PC only six folders in the user's own
+  profile (Desktop, Documents, Downloads, Pictures, Videos, Music) can be seen, only with "Allow mouse and keyboard
+  control" ticked, and files open on the PC itself.
+- OS6. Now playing: the PC through Windows' own media controls, the phone through the Shizuku helper. No notification
+  access, because he rejected phone notifications in VR.
+- OS7. One list of settings (core os/SettingsCatalog) draws both the phone's settings screen and Home's, so they can't
+  drift apart. Turning hand tracking off inside VR asks first, since hands are how you would turn it back on.
+- OS8. Installed apps show their own launcher icon, as every launcher does. DeskVR draws only generic symbols; it
+  ships no brand logos.
+
+## OS9-OS11. Home polished (23 Dec)
+Dylan, before trying it: "polish it, make it look better, check for any problems in the code, and then redo it."
+
+- OS9. Every icon has one shape. Android's two-layer icons are cut to it; other icons sit on a light plate. DeskVR's own
+  tools have one steady colour each, lit from above. Names stand on a dark strip so they read over a bright room. A
+  clock, the date and the PC's state stand over the wall, and a marker shows how far along the wall you are.
+- OS10. A website shows its installed app's icon, else its own icon, fetched from that website the way a browser does
+  for a bookmark (no icon service in between, no cookies), kept on the phone. DeskVR still ships no logos (OS8). A site
+  is contacted only when its tile is in view. Without one, a letter.
+- OS11. Faults found by reading: a PC slow to list its programs counted as switched off; an icon file cut short stayed
+  missing for good; photos in wide colour looked washed out; fast scrolling loaded every picture passed; tiles
+  flickered at each letter typed; every icon could start PowerShell again after five minutes.
+
+## OS12-OS13. Circles and Home's own background (23 Dec)
+Dylan saw the pictures and disliked the icon shape and the background (the test phone's fake camera picture), was shown
+four shapes and four backgrounds, and picked "Circles" and "Soft glow".
+
+- OS12. App icons are circles, and so are folders and other tiles without a picture. A square icon isn't chopped: its
+  edge colour is carried out to the circle and the picture sits inside. Photos, videos and live screens keep corners.
+- OS13. Home covers your room with its own still background, painted once (env/HomeBackdrop), so the eyes are not redrawn
+  for each camera picture while it shows. Your room is one step away: double-tap the goggles, pinch the dock's eye, or
+  "Jarvis, show my room". Closing Home brings back your room or place. Over it, hands are the animated ones, as in any place.

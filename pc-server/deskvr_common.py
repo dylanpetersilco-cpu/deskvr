@@ -67,8 +67,19 @@ def load_config(path: str) -> Config:
         cfg = Config()
         save_config(path, cfg)
         return cfg
-    with open(path, "r", encoding="utf-8") as f:
-        raw = json.load(f)
+    try:
+        with open(path, "r", encoding="utf-8-sig") as f:  # -sig: Notepad may add a byte order mark
+            raw = json.load(f)
+        if not isinstance(raw, dict):
+            raise ValueError("not a settings object")
+    except ValueError as e:
+        # Half-written (power cut) or mistyped by hand: start with fresh settings instead of not starting at
+        # all, and keep the old file to look at. The phone has to be paired again.
+        print(f"config.json could not be read ({e}); starting with fresh settings, old file kept as config.json.bad")
+        os.replace(path, path + ".bad")
+        cfg = Config()
+        save_config(path, cfg)
+        return cfg
     known = {k: v for k, v in raw.items() if k in Config.__dataclass_fields__}
     cfg = Config(**known)
     if (cfg.max_width, cfg.max_height) == LEGACY_MAX_SIZE:
@@ -82,8 +93,11 @@ def load_config(path: str) -> Config:
 
 
 def save_config(path: str, cfg: Config) -> None:
-    with open(path, "w", encoding="utf-8") as f:
+    # Written next to it and swapped in, so a crash or power cut mid-write can't leave half a file.
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
         json.dump(asdict(cfg), f, indent=2)
+    os.replace(tmp, path)
 
 
 def token_ok(expected: str, given: str | None) -> bool:

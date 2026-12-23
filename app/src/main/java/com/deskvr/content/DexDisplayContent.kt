@@ -20,7 +20,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * DeX mode: one of the phone's own virtual displays as a screen in the headset, either the desktop
+ * One of the phone's own virtual displays as a screen in the headset, either the desktop
  * (apps open on it in windows) or a single app in its own floating window.
  *
  * The display draws straight into this screen's SurfaceTexture (made by the DeX helper with the
@@ -59,6 +59,10 @@ class DexDisplayContent(
     private val texMatrix = FloatArray(16)
     private val frameAvailable = AtomicBoolean(false)
     @Volatile private var hasFrame = false
+    /** A picture was taken from the display but not copied yet (it arrived while the screen was out of view). */
+    private var copyPending = false
+    override var frameSerial = 0L
+        private set
     @Volatile private var statusText: String? = "Starting the phone display…"
     @Volatile private var panelAspect = 0f
     @Volatile private var downTime = 0L
@@ -144,7 +148,7 @@ class DexDisplayContent(
             if (phone) pressHome(svc, id)
             runPending(svc, id)
         } catch (e: Exception) {
-            statusText = "The DeX helper stopped (${e.message?.take(60)})"
+            statusText = "The phone-app helper stopped (${e.message?.take(60)})"
             Log.w(TAG, "attach failed: ${e.message}")
         }
     }
@@ -155,23 +159,19 @@ class DexDisplayContent(
         if (why.isNotEmpty()) onNotice("$label didn't open: $why")
     }
 
-    /** Opens a web address in the phone's browser on this display. */
-    fun openUrl(url: String, label: String) = call(queue = true) { svc, id ->
-        val why = svc.openUrl(id, url, desktop && DexBridge.freeformSupported(context))
-        if (why.isNotEmpty()) onNotice("$label didn't open: $why")
-    }
-
     override fun updateGl(nowMs: Long, inView: Boolean) {
         val st = surfaceTexture ?: return
-        if (!frameAvailable.getAndSet(false)) return
         try {
-            st.updateTexImage()
-            if (!inView && hasFrame) return
+            // The copy waits until the screen is looked at: an app that then stands still draws no newer picture.
+            if (frameAvailable.getAndSet(false)) { st.updateTexImage(); copyPending = true }
+            if (!copyPending || (!inView && hasFrame)) return
             st.getTransformMatrix(texMatrix)
             copier?.ensure(spec.width, spec.height)
             copier?.copy(oesTex, texMatrix)
             if (!hasFrame) rebuilds = 0 // the display works again
             hasFrame = true
+            copyPending = false
+            frameSerial++
             if (statusText?.startsWith("Opening") == true || statusText?.startsWith("Starting") == true) statusText = null
         } catch (e: Exception) {
             Log.w(TAG, "updateTexImage failed: ${e.message}")
@@ -277,7 +277,7 @@ class DexDisplayContent(
         surface?.release(); surface = null
         surfaceTexture?.release(); surfaceTexture = null
         GlUtil.deleteTexture(oesTex); oesTex = 0
-        hasFrame = false
+        hasFrame = false; copyPending = false
     }
 
     companion object {

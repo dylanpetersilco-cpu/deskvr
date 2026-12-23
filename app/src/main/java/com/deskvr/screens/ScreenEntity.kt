@@ -52,9 +52,17 @@ class ScreenEntity(var state: ScreenState, val content: ScreenContent, val creat
     var alpha = 1f
     /** This screen is the big cinema screen. */
     var inCinema = false
-    val rect: WorldRect get() = cinemaRect ?: state.rect.let { r -> if (liftM <= 0f) r else r.copy(center = r.center + r.normal * liftM) }
-    /** Distance the chrome is sized for. */
-    val chromeDistance: Float get() = cinemaChromeDistance ?: state.pose.distance
+    /** Step-through: where this screen is drawn while it grows into (or shrinks back from) a doorway. */
+    var stepRect: WorldRect? = null
+    /** Giant mode: the whole layout drawn bigger or smaller (a view, the saved state never changes). */
+    var giant: com.deskvr.core.screens.GiantMode? = null
+    /** Where the screen is drawn, before any doorway: cinema, else its own place (grown or shrunk by giant mode). */
+    val baseRect: WorldRect get() = cinemaRect ?: (giant?.scaled(state.rect) ?: state.rect).let { r -> if (liftM <= 0f) r else r.copy(center = r.center + r.normal * liftM) }
+    val rect: WorldRect get() = stepRect ?: baseRect
+    /** Distance the chrome is sized for (giant mode: as far as the screen is drawn, so buttons keep their look). */
+    val chromeDistance: Float get() = cinemaChromeDistance
+        ?: giant?.takeIf { it.scale != 1f }?.scaled(state.rect)?.center?.length()?.coerceAtLeast(0.2f)
+        ?: state.pose.distance
 
     /** Spawn animation 0..1 (eased by the renderer). */
     fun spawnProgress(nowMs: Long) = if (createdMs == 0L) 1f else ((nowMs - createdMs) / GlassTokens.Motion.slowMs).coerceIn(0f, 1f)
@@ -69,7 +77,9 @@ class ScreenEntity(var state: ScreenState, val content: ScreenContent, val creat
         listOf("title", "cinema", "size", "lock", "res", "pin", "min", "max")
     // The phone screen: the three buttons a phone has (Back, Home, apps), then the usual window controls.
     else if (state.kind == com.deskvr.core.screens.ScreenKind.PHONE) listOf("back", "home", "apps", "title", "size", "pin", "min", "max")
-    // Phone (DeX mode) screens: Android's Back first, like a phone's back button. The picture has a fixed shape.
+    // A photo or video: its name, and nothing it can't do.
+    else if (state.kind == com.deskvr.core.screens.ScreenKind.MEDIA) listOf("title", "cinema", "size", "pin", "min", "max")
+    // Phone app screens: Android's Back first, like a phone's back button. The picture has a fixed shape.
     else if (state.isDex) listOf("back", "title", "cinema", "size", "lock", "pin", "min", "max")
     else listOf("title", "cinema", "size", "lock", "pin", "min", "max")
 

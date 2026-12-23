@@ -49,8 +49,8 @@ class Dock(private val status: SystemStatus) : GlassPanel(800f, 76f) {
     var quickSettingsOpen = false
     /** A first-person recording is running: the Record button shows Stop, highlighted. */
     var recording = false
-    /** DeX mode (phone only): "Apps" (the phone's apps and desktop) instead of "PC Screen". */
-    var dexMode = false
+    /** Home, the wall of apps, is open. */
+    var homeOpen = false
     /** Cinema mode is on (one huge screen). */
     var cinemaOn = false
     /** The tabletop model of your setup is open. */
@@ -64,11 +64,11 @@ class Dock(private val status: SystemStatus) : GlassPanel(800f, 76f) {
     private fun slots(ctx: UiCtx): List<DockSlot> {
         val sw = statusWidth(ctx)
         return listOf(
-            DockSlot.Button("home", "Gather screens", "home"),
+            DockSlot.Button("home", if (homeOpen) "Close Home" else "Home", "home"),
             DockSlot.Button("app.BROWSER", "Browser", "browser"),
             DockSlot.Button("app.CLAUDE", "Claude", "assistant"),
             DockSlot.Button("app.YOUTUBE", "YouTube", "video"),
-            if (dexMode) DockSlot.Button("app.DEX_DESKTOP", "Apps", "grid2x2") else DockSlot.Button("app.PC_MONITOR", "PC Screen", "pc"),
+            DockSlot.Button("app.PC_MONITOR", "PC Screen", "pc"),
             DockSlot.Button("app.JARVIS", "Jarvis", "mic"),
             DockSlot.Divider("d1"),
             DockSlot.Button("layouts", "Layouts and scenes", "layouts", tool = true),
@@ -112,7 +112,7 @@ class Dock(private val status: SystemStatus) : GlassPanel(800f, 76f) {
                     val st = Controls.state(ctx, this, slot.id)
                     val selected = when (slot.id) {
                         "passthrough" -> passthroughOn; "keyboard" -> keyboardOpen; "layouts" -> layoutsOpen; "record" -> recording; "environment" -> environmentsOpen; "roompins" -> roomPinsOn
-                        "cinema" -> cinemaOn; "tabletop" -> tabletopOpen; "camera" -> cameraPlaced; "dictate" -> dictating; else -> false
+                        "home" -> homeOpen; "cinema" -> cinemaOn; "tabletop" -> tabletopOpen; "camera" -> cameraPlaced; "dictate" -> dictating; else -> false
                     }
                     Controls.button(ctx, f, r, st, if (selected) ControlStyle.SELECTED else ControlStyle.GHOST, icon = slot.icon, iconSize = GlassTokens.Size.dockGlyph)
                     if (slot.id.removePrefix("app.") in running) ctx.batch.circle(f, r.cx, r.bottom + 5f, GlassTokens.Size.dockDot / 2f, C.textPrimary)
@@ -308,6 +308,8 @@ class EnvironmentsPanel : GlassPanel(1000f, 230f) {
     /** A place is being prepared (about a second the first time). */
     var preparing: String? = null
     var doubleTapOn = true
+    /** "Your room, rebuilt": the glowing outline of your real room in the places. */
+    var roomOutlineOn = true
 
     private val pad = S.md
     private val hintH = 34f
@@ -344,9 +346,17 @@ class EnvironmentsPanel : GlassPanel(1000f, 230f) {
             ctx.batch.text(f, sub, r.cx, r.cy + 34f, TextStyle.CAPTION, if (selected) C.onSelected else ctx.textSecondary, Align.CENTER,
                 maxW = r.w - 12f, z = lift + 0.5f)
         }
-        val hint = if (doubleTapOn) "Double-tap the side of your goggles to see your real room, and again to go back"
+        val hint = if (doubleTapOn) "Double-tap your goggles to see your real room, and again to go back"
             else "Double-tap to see your room is off (Settings)"
-        ctx.batch.text(f, hint, widthDp / 2f, heightDp - pad - hintH / 2f + 4f, TextStyle.CAPTION, ctx.textSecondary, Align.CENTER, maxW = widthDp - 2 * pad)
+        // Room outline on/off, at the right of the hint row.
+        val tw = 250f
+        val tr = Rect2(widthDp - pad - tw, heightDp - pad - hintH, tw, hintH)
+        button("room_outline", tr, "Room outline")
+        val ts = Controls.state(ctx, this, "room_outline")
+        Controls.button(ctx, f, tr, ts, if (roomOutlineOn) ControlStyle.SELECTED else ControlStyle.GHOST, radius = GlassTokens.Radius.card)
+        ctx.batch.text(f, if (roomOutlineOn) "Room outline: on" else "Room outline: off", tr.cx, tr.cy + 4f, TextStyle.CAPTION,
+            if (roomOutlineOn) C.onSelected else C.textPrimary, Align.CENTER, maxW = tw - 12f, z = 0.5f)
+        ctx.batch.text(f, hint, (widthDp - tw - S.xs) / 2f, heightDp - pad - hintH / 2f + 4f, TextStyle.CAPTION, ctx.textSecondary, Align.CENTER, maxW = widthDp - 2 * pad - tw - S.xs)
     }
 }
 
@@ -436,6 +446,8 @@ class KeyboardPanel : GlassPanel(780f, 430f) {
     val state = KeyboardState()
     var suggestions: List<String> = emptyList()
     var listening = false
+    /** What is being typed into Home (search, a setting), shown in the bar; null = typing goes to a screen. */
+    var typingInto: String? = null
     private val pad = S.md
     private val barH = GlassTokens.Size.suggestionHeight
     private val keyGap = GlassTokens.Size.keyGap
@@ -462,7 +474,7 @@ class KeyboardPanel : GlassPanel(780f, 430f) {
         val b = ctx.batch
         // Suggestion bar
         var x = pad
-        suggestions.take(3).forEachIndexed { i, s ->
+        if (typingInto == null) suggestions.take(3).forEachIndexed { i, s ->
             val w = b.measure(s, TextStyle.BODY) + 36f
             val r = Rect2(x, pad, w.coerceAtLeast(GlassTokens.Size.targetMin), barH)
             button("sugg$i", r, s)
@@ -470,7 +482,8 @@ class KeyboardPanel : GlassPanel(780f, 430f) {
             Controls.button(ctx, f, r, st, if (i == 0) ControlStyle.DEFAULT else ControlStyle.GHOST, label = s, textStyle = TextStyle.BODY)
             x += r.w + S.xs
         }
-        if (suggestions.isEmpty()) b.text(f, if (listening) "Listening…" else "Pinch a key to type into the focused screen", pad + 8f, pad + barH / 2f,
+        if (typingInto != null) b.text(f, typingInto + "▏", pad + 8f, pad + barH / 2f, TextStyle.LABEL, C.textPrimary, maxW = widthDp - 2 * pad - barH - 16f)
+        else if (suggestions.isEmpty()) b.text(f, if (listening) "Listening…" else "Pinch a key to type into the focused screen", pad + 8f, pad + barH / 2f,
             TextStyle.CAPTION, if (listening) C.textAccent else ctx.textSecondary)
         val close = Rect2(widthDp - pad - barH, pad, barH, barH)
         button("kbclose", close, "Close keyboard")
@@ -686,15 +699,15 @@ class PcPickerPanel : GlassPanel(760f, 400f) {
 }
 
 // =====================================================================================================
-// DeX mode: the phone's apps
+// The phone screen's and phone desktop's app list
 // =====================================================================================================
 
 /** One app tile: [id] is "dexapp:N" (index into the scene's ordered list). */
 data class DexAppTile(val id: String, val label: String)
 
 /**
- * DeX mode's app library: the phone's apps (recent first, then A-Z) a page at a time. A pinch on a
- * tile opens the app on the DeX desktop, or in its own floating window when "Own window" is chosen.
+ * The phone's apps (recent first, then A-Z) a page at a time, for the phone screen and the phone desktop. A
+ * pinch on a tile opens the app on the desktop, or in its own floating window when "Own window" is chosen.
  * Generic icons only: no app logos are drawn (brand marks stay out of DeskVR's UI).
  */
 class DexAppsPanel : GlassPanel(760f, 400f) {

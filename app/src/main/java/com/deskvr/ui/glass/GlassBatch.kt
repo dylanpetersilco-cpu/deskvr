@@ -79,10 +79,12 @@ class GlassBatch(val atlas: GlassAtlas) {
     /**
      * Rounded rectangle at dp rect ([x],[y],[w],[h]) of [f]. [glass] draws frosted glass (tint = [fill]).
      * [scale] grows the shape about its centre; [z] lifts it toward the viewer (dp).
+     * [fillBottom] and [strokeBottom]: the colours at the lower edge, for a soft top-to-bottom shade.
      */
     fun roundRect(
         f: Frame, x: Float, y: Float, w: Float, h: Float, radius: Float, fill: Long,
         stroke: Long = 0L, strokeW: Float = 0f, glass: Boolean = false, z: Float = 0f, scale: Float = 1f, alpha: Float = 1f,
+        fillBottom: Long = fill, strokeBottom: Long = stroke,
     ) {
         val a = alpha * f.alpha
         if (a <= 0.003f || w <= 0f || h <= 0f) return
@@ -90,8 +92,9 @@ class GlassBatch(val atlas: GlassAtlas) {
         val hw = w / 2f * scale; val hh = h / 2f * scale
         val pad = 1.5f
         quad(f, cx, cy, hw + pad, hh + pad, z) { p, lx, ly ->
-            if (glass) vert(p, lx, ly, hw, hh, radius * scale, strokeW, a, GlassShaders.KIND_GLASS, fill, 1f, stroke, 1f)
-            else vert(p, lx, ly, hw, hh, radius * scale, strokeW, 0f, GlassShaders.KIND_SHAPE, fill, a, stroke, a)
+            val fc = if (ly > 0f) fillBottom else fill; val sc = if (ly > 0f) strokeBottom else stroke
+            if (glass) vert(p, lx, ly, hw, hh, radius * scale, strokeW, a, GlassShaders.KIND_GLASS, fc, 1f, sc, 1f)
+            else vert(p, lx, ly, hw, hh, radius * scale, strokeW, 0f, GlassShaders.KIND_SHAPE, fc, a, sc, a)
         }
     }
 
@@ -187,8 +190,17 @@ class GlassBatch(val atlas: GlassAtlas) {
         v(b - side, colorB, -1f); v(a + side, colorA, 1f); v(b + side, colorB, 1f)
     }
 
-    /** Uploads the collected vertices. Call once per frame after building, before drawing eyes. */
+    private val signer = com.deskvr.core.render.FrameSignature()
+    private var uploadedSignature = 0L
+    /** Fingerprint of the vertices uploaded last: unchanged means the glass UI looks the same. */
+    var signature = 0L
+        private set
+
+    /** Uploads the collected vertices (unless they are the same as last time). Once per frame, before drawing eyes. */
     fun upload() {
+        signature = signer.reset().add(count).add(data, count * GlassShaders.STRIDE_FLOATS).value
+        if (vbo != 0 && signature == uploadedSignature) return
+        uploadedSignature = signature
         if (vbo == 0) { val b = IntArray(1); GLES30.glGenBuffers(1, b, 0); vbo = b[0] }
         upload.clear(); upload.put(data, 0, count * GlassShaders.STRIDE_FLOATS); upload.position(0)
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vbo)

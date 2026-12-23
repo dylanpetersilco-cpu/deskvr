@@ -46,6 +46,8 @@ sealed interface JarvisTarget {
     data class App(val app: JarvisApp) : JarvisTarget
     data object Jarvis : JarvisTarget
     data object PcScreen : JarvisTarget
+    /** The phone-shaped screen of the phone's own apps (menu > Phone). */
+    data object Phone : JarvisTarget
 }
 
 /**
@@ -58,6 +60,10 @@ sealed interface JarvisCommand {
     data object OpenPcScreen : JarvisCommand
     data object OpenAllMonitors : JarvisCommand
     data object OpenJarvis : JarvisCommand
+    /** The phone's own screen in VR, as the hand menu's Phone button ("show my phone"). */
+    data object OpenPhoneScreen : JarvisCommand
+    /** Home, the wall of everything you can open: shown, or put away. */
+    data class Home(val open: Boolean) : JarvisCommand
     data class Search(val query: String, val onYouTube: Boolean = false) : JarvisCommand
     data class GoTo(val address: String) : JarvisCommand
     /**
@@ -106,6 +112,8 @@ sealed interface JarvisCommand {
     data class Layout(val layout: SnapLayout) : JarvisCommand
     data object Recenter : JarvisCommand
     data object Tidy : JarvisCommand
+    /** Pin every open screen to its spot in the room (true), or release every pinned one, as the dock's Pin button. */
+    data class PinAll(val on: Boolean) : JarvisCommand
 
     // Scenes
     data class SwitchScene(val name: String) : JarvisCommand

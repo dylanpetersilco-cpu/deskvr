@@ -264,10 +264,25 @@ def find_start_app(name: str, apps: list[dict]) -> dict | None:
 
 
 _start_apps: dict = {"at": 0.0, "apps": []}
+_start_apps_lock = threading.Lock()
+
+
+def start_app_by_id(app_id: str) -> dict | None:
+    """One Start-menu entry by its id. The list already in memory will do, however old: a wall of icons asking one
+    by one must not start PowerShell again."""
+    if not app_id:
+        return None
+    from deskvr_os import app_by_id
+    return app_by_id(app_id, _start_apps["apps"]) or app_by_id(app_id, start_apps())
 
 
 def start_apps(run=subprocess.run, now=time.monotonic) -> list[dict]:
     """This PC's Start-menu apps (PowerShell Get-StartApps: desktop programs and Store apps), cached for 5 minutes."""
+    with _start_apps_lock:  # several requests at once wait for one answer
+        return _read_start_apps(run, now)
+
+
+def _read_start_apps(run, now) -> list[dict]:
     if _start_apps["apps"] and now() - _start_apps["at"] < 300:
         return _start_apps["apps"]
     apps: list[dict] = []
@@ -276,7 +291,7 @@ def start_apps(run=subprocess.run, now=time.monotonic) -> list[dict]:
             import json
             out = run(["powershell", "-NoProfile", "-Command",
                        "Get-StartApps | Select-Object Name, AppID | ConvertTo-Json -Compress"],
-                      capture_output=True, text=True, timeout=15, creationflags=0x08000000).stdout.strip()
+                      capture_output=True, text=True, errors="replace", timeout=15, creationflags=0x08000000).stdout.strip()
             data = json.loads(out) if out else []
             apps = [data] if isinstance(data, dict) else [a for a in data if isinstance(a, dict)]
         except Exception:  # noqa: BLE001
@@ -291,29 +306,43 @@ def launch_on_display(name: str, mon: dict, windows_mod, apps: list[dict] | None
     app = find_start_app(name, start_apps() if apps is None else apps)
     if app is None:
         return {"launched": False, "message": f"No program called {name} on the PC"}
+    return launch_app(app, mon, windows_mod, wait_s, log)
+
+
+def launch_app(app: dict, mon: dict, windows_mod, wait_s: float = 8.0, log=print) -> dict:
+    """Starts one entry of start_apps() and moves its new window onto display `mon`."""
     app_id = str(app["AppID"])
     if any(c in app_id for c in "\r\n\"<>|&^%"):
         return {"launched": False, "message": "That program's id can't be started safely"}
-    label = str(app.get("Name") or name)
+    label = str(app.get("Name") or app_id)
     log(f"Launch from headset: {label} ({app_id}) -> display at x={mon.get('left')}, y={mon.get('top')}")
-    before = windows_mod.foreground_window() if hasattr(windows_mod, "foreground_window") else None
-    if sys.platform == "win32":
+
+    def start():
         # The shell's own way to start any Start-menu entry, desktop program or Store app alike. The id comes
         # from this PC's own Start menu, never from the headset.
         subprocess.Popen(["explorer.exe", "shell:AppsFolder\\" + app_id])  # noqa: S603,S607
+    if start_and_place(start, mon, windows_mod, wait_s):
+        return {"launched": True, "message": f"Opened {label} on the PC"}
+    return {"launched": True, "message": f"Started {label} on the PC (move its window onto this screen if it opened elsewhere)"}
+
+
+def start_and_place(start, mon: dict, windows_mod, wait_s: float = 8.0) -> bool:
+    """Runs `start`, waits for the window it opens to come to the front and moves that onto display `mon`."""
+    has_fg = hasattr(windows_mod, "foreground_window")
+    before = windows_mod.foreground_window() if has_fg else None
+    if sys.platform == "win32":
+        start()
     deadline = time.monotonic() + wait_s
     while time.monotonic() < deadline:
         time.sleep(0.3)
-        fg = windows_mod.foreground_window() if hasattr(windows_mod, "foreground_window") else None
+        fg = windows_mod.foreground_window() if has_fg else None
         if fg and fg != before:
             exe = windows_mod.window_exe(fg) if hasattr(windows_mod, "window_exe") else ""
             if exe in ("explorer.exe", "searchhost.exe", "shellexperiencehost.exe"):
                 continue
             time.sleep(0.6)  # let the program finish laying out its window
-            if windows_mod.move_to_display(fg, mon):
-                return {"launched": True, "message": f"Opened {label} on the PC"}
-            break
-    return {"launched": True, "message": f"Started {label} on the PC (move its window onto this screen if it opened elsewhere)"}
+            return bool(windows_mod.move_to_display(fg, mon))
+    return False
 
 
 def is_claude_url(url: str) -> bool:

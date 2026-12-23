@@ -2,8 +2,8 @@
 
 Jarvis is DeskVR's voice assistant. Its listening runs **entirely on the phone**: no internet, no account,
 nothing recorded. The one exception is its voice: with a Gemini API key saved (see "Jarvis's voice"), the
-text of each reply is sent to Google to be spoken in a Gemini voice. It has its own screen in VR (dock > **Jarvis**, or the hand menu),
-and it controls everything the hands, dock and menu can.
+text of each reply is sent to Google to be spoken in a Gemini voice. It has its own screen in VR (dock > **Jarvis**, or Home),
+and it controls everything the hands, dock and Home can.
 
 ## Talking to Jarvis
 
@@ -16,15 +16,16 @@ Commands that need words of your own (search, type, save a scene under a new nam
 *"Jarvis, search for"* ... *"What should I search for?"* ... *"spider man trailer"*.
 
 "It" means the screen you're looking at. You can also name a screen by its app: *"make YouTube bigger"*,
-*"close Netflix"*, *"bring my screen here"* (Jarvis's own).
+*"close Netflix"*, *"make my phone bigger"*, *"bring my screen here"* (Jarvis's own).
 
 | What | Say (examples) |
 |---|---|
-| Open | pull up / open / launch / show me + Instagram, YouTube, Claude, Netflix, Disney plus, Spotify, Twitch, Reddit, Gmail, Wikipedia, Amazon, Maps, the browser · show my PC · open all monitors · show yourself |
+| Open | pull up / open / launch / show me + Instagram, YouTube, Claude, Netflix, Disney plus, Spotify, Twitch, Reddit, Gmail, Wikipedia, Amazon, Maps, the browser · show my PC · open all monitors · show yourself · show my phone |
+| Home | go home · open home · close home |
 | Search | search for ... · search YouTube for ... · go to github dot com |
-| One screen | bigger · smaller · make it sixty inches · move it left / right / up / down · closer · further · bring it here · maximize · minimize · close · curve it · pin it to the wall · release it · cinema mode |
+| One screen | bigger · smaller · make it sixty inches · move it left / right / up / down · closer · further · bring it here · maximize · minimize · close · pin it to the wall · release it · cinema mode · (screens are always flat, so "curve it" just says so) |
 | Pages | run the scroll command · scroll down / up / left / right · scroll down a little · page down · scroll to the top / bottom · keep scrolling · stop · click · go back · go forward · reload · pause / play · full screen · type ... · press enter · delete word |
-| All screens | close everything · show all · gather · row of three · two by two · tidy up · recenter · next screen · where are my screens |
+| All screens | close everything · show all · gather · row of three · two by two · tidy up · recenter · next screen · where are my screens · pin everything · release everything |
 | Scenes | switch to Work / Film / Gaming (or any name you saved) · next scene · previous scene · save this scene · save this as Study · what scenes do I have |
 | World | take me to space / the mountaintop / the cinema / the volcano ... · take me to your place (Jarvis's own deck) · back to my room · show my room · hide my room · passthrough on / off · open the tabletop · show the keyboard · hide my hands · low power mode |
 | Dictation | dictate · start whisper flow · stop dictating (see "Dictation" below) |
@@ -35,12 +36,12 @@ Commands that need words of your own (search, type, save a scene under a new nam
 
 ## Opening anything
 
-"Jarvis, open up Google Slides", "Jarvis, launch Steam", "Jarvis, pull up Canva": any name works, not only the
-hand-menu apps.
-- PC mode: a program in the PC's Start menu with that name starts on the headset screen you're using (needs
+"Jarvis, open up Google Slides", "Jarvis, launch Steam", "Jarvis, pull up Canva": any name works, not only your
+favorites.
+- First, a program in the PC's Start menu with that name starts on the headset screen you're using (needs
   "Allow mouse and keyboard control" ticked on the PC). Otherwise the website opens in the PC's own browser,
   where you're signed in.
-- DeX mode: the phone's app with that name, otherwise the website on the phone desktop.
+- With no PC answering: the phone's app with that name (needs Shizuku), otherwise the website in the headset.
 - The website is one Jarvis knows (Google Slides, Docs, Sheets, Drive, Classroom, Canva, Discord, Notion...) or
   the web's top result for the name, opened straight away.
 - "Jarvis, open" on its own: Jarvis asks "Open what?" and listens for any name.
@@ -70,7 +71,7 @@ Dock > **Dictate (Wispr Flow)**, or *"Jarvis, dictate"*, types what you say into
   finish (that presses the shortcut again). Saying "Jarvis, stop dictating" also works, but Wispr Flow may
   type those words too, so the button is cleaner. Needs Wispr Flow running on the PC and "Allow mouse and
   keyboard control" ticked in the DeskVR PC app.
-- **Anywhere else** (web screens, phone apps, DeX mode, no PC, or the Wispr switch off): Jarvis types the
+- **Anywhere else** (web screens, phone apps, no PC, or the Wispr switch off): Jarvis types the
   next sentence you say, using its own offline speech.
 
 Wispr Flow has no add-on interface, so pressing its shortcut is the supported way to drive it. Nothing

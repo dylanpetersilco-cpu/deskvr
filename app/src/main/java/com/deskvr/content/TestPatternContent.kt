@@ -19,6 +19,8 @@ class TestPatternContent : ScreenContent {
     override val acceptsText = false
     override var texture = 0
         private set
+    override var frameSerial = 0L
+        private set
     private var res = ContentResolution(1920, 1080)
     private var dirty = true
 
@@ -36,6 +38,7 @@ class TestPatternContent : ScreenContent {
         GLUtils.texSubImage2D(GLES30.GL_TEXTURE_2D, 0, 0, 0, bmp)
         GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
         bmp.recycle()
+        frameSerial++
     }
 
     override fun setResolution(resolution: ContentResolution) { if (resolution != res) { res = resolution; dirty = true } }

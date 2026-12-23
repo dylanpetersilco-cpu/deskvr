@@ -5,9 +5,10 @@ package com.deskvr.core.screens
  * DEX_DESKTOP / DEX_APP: phone-only DeX mode, a phone virtual display with Android apps on it.
  * JARVIS = the voice assistant's own screen (18 Dec): what it heard, what it did, what you can say.
  * PHONE: "your phone" as a phone-shaped screen (portrait, the phone's own size and density) in either
- * mode: its home screen and apps, touched with a pinch. New kinds go at the end (saved layouts use the names).
+ * mode: its home screen and apps, touched with a pinch.
+ * MEDIA: a photo or video of the phone's, opened from Home > Files. New kinds go at the end (saved layouts use the names).
  */
-enum class ScreenKind { BROWSER, CLAUDE, YOUTUBE, PC_MONITOR, TEST_PATTERN, DEX_DESKTOP, DEX_APP, JARVIS, PHONE }
+enum class ScreenKind { BROWSER, CLAUDE, YOUTUBE, PC_MONITOR, TEST_PATTERN, DEX_DESKTOP, DEX_APP, JARVIS, PHONE, MEDIA }
 
 /** Pure state of one floating screen (no GL or Android objects). */
 data class ScreenState(
@@ -42,12 +43,15 @@ data class ScreenState(
 object ScreenLimits {
     const val MAX_WEB_SCREENS = 4
     const val MAX_PC_SCREENS = 10
+    /** Each one may hold a video decoder. */
+    const val MAX_MEDIA_SCREENS = 3
     const val CAP_MESSAGE = "You already have 4 web screens open. Close one to open another."
 
     fun canAdd(existing: List<ScreenState>, kind: ScreenKind): Boolean = when (kind) {
         ScreenKind.BROWSER, ScreenKind.CLAUDE, ScreenKind.YOUTUBE -> existing.count { it.isWeb } < MAX_WEB_SCREENS
         ScreenKind.PC_MONITOR -> existing.count { it.kind == ScreenKind.PC_MONITOR } < MAX_PC_SCREENS
         ScreenKind.TEST_PATTERN -> true
+        ScreenKind.MEDIA -> existing.count { it.kind == ScreenKind.MEDIA } < MAX_MEDIA_SCREENS
         // One Jarvis screen: asking for it again brings the open one forward.
         ScreenKind.JARVIS -> existing.none { it.kind == ScreenKind.JARVIS }
         // One DeX desktop; the rest of the phone's virtual displays are single-app windows.

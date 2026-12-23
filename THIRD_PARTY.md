@@ -16,7 +16,7 @@ virtual display and one video stream per headset screen; video over Wi-Fi or `ad
 
 ## Code adapted (permissive licences, credited)
 
-**scrcpy** (https://github.com/Genymobile/scrcpy, Apache-2.0, Copyright Genymobile). DeX mode's
+**scrcpy** (https://github.com/Genymobile/scrcpy, Apache-2.0, Copyright Genymobile). The phone-app
 helper (`app/.../dex/DexUserService.kt`) follows scrcpy's server for three already-solved problems,
 rewritten in Kotlin: the virtual-display flags per Android version (`NewDisplayCapture`), the
 "shell package" context the system needs before it makes a trusted display (`FakeContext`), and
@@ -41,7 +41,7 @@ encoder on its own thread into one MediaMuxer (`VideoEncoderCore`). Rewritten in
 | GeckoView | 161.0.20261130185826 | MPL-2.0 (used unmodified) |
 | OkHttp | 5.5.1 | Apache-2.0 |
 | ZXing core (QR scanning) | 3.5.4 | Apache-2.0 |
-| Shizuku API + provider (DeX mode helper) | 13.1.5 | MIT (RikkaApps/Shizuku-API) |
+| Shizuku API + provider (phone-app helper) | 13.1.5 | MIT (RikkaApps/Shizuku-API) |
 | Vosk Android (Jarvis speech recognition, offline) | 0.3.75 | Apache-2.0 (alphacep/vosk-api) |
 | Vosk English model (vosk-model-small-en-us-0.15, as com.alphacephei:vosk-model-en) | 0.3.32 | Apache-2.0 |
 | JNA (needed by Vosk) | 5.18.1 | Apache-2.0 OR LGPL-2.1 (used under Apache-2.0) |
@@ -54,6 +54,7 @@ The hand-landmark model file comes from Google's MediaPipe model card (Apache-2.
 
 | Component | Version | Licence | Notes |
 |---|---|---|---|
+| winrt-runtime, winrt-Windows.Media, winrt-Windows.Media.Control | 4.2.1 / 10.0.28000.3231 | MIT (pywinrt) | what is playing on the PC, and its media buttons |
 | mss | 10.2.0 | MIT | screen capture fallback |
 | dxcam | 0.3.0 | MIT | DXGI screen capture |
 | Pillow | 13.0.0 | MIT-CMU (HPND) | JPEG encoding |
@@ -127,6 +128,12 @@ audio). No Meta/Horizon, Chrome, YouTube or Claude branding is used.
 ## Apps the person installs themselves (not bundled)
 
 **Shizuku** (https://github.com/RikkaApps/Shizuku, Apache-2.0, free on Google Play and GitHub). Only
-for phone-only DeX mode: it starts DeskVR's helper with the phone's own "shell" rights through
-Wireless debugging, without a PC or root. DeskVR works without it (PC mode, and DeX mode with
+for the phone's apps in VR: it starts DeskVR's helper with the phone's own "shell" rights through
+Wireless debugging, without a PC or root. DeskVR works without it (the PC, websites, photos and videos, and
 DeskVR's web screens only).
+
+## Your room, rebuilt (21 Dec)
+
+The room outline reads ARCore's own surfaces and depth (Google Play Services for AR, already used for position
+tracking). The way plane outlines and depth pixels are turned into 3D points follows Google's ARCore SDK for
+Android samples (https://github.com/google-ar/arcore-android-sdk, Apache-2.0); no code or assets were copied.
