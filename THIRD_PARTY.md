@@ -130,3 +130,9 @@ audio). No Meta/Horizon, Chrome, YouTube or Claude branding is used.
 for phone-only DeX mode: it starts DeskVR's helper with the phone's own "shell" rights through
 Wireless debugging, without a PC or root. DeskVR works without it (PC mode, and DeX mode with
 DeskVR's web screens only).
+
+## Your room, rebuilt (21 Dec)
+
+The room outline reads ARCore's own surfaces and depth (Google Play Services for AR, already used for position
+tracking). The way plane outlines and depth pixels are turned into 3D points follows Google's ARCore SDK for
+Android samples (https://github.com/google-ar/arcore-android-sdk, Apache-2.0); no code or assets were copied.

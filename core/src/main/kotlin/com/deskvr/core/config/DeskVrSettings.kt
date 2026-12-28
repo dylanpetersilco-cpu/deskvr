@@ -69,6 +69,8 @@ data class DeskVrSettings(
     val environment: String = "ROOM",
     /** Double-tap the goggles to fade the real room in and out while an environment is chosen. */
     val doubleTapRoom: Boolean = true,
+    /** Your real floor, desk, walls and chair as a glowing outline inside the places (needs position tracking, RR1). */
+    val roomOutline: Boolean = true,
     /** Two-finger scroll: index and middle together, pointed at a screen, then moved (DECISIONS 129). */
     val twoFingerScroll: Boolean = true,
     /** Flip the two-finger scroll both ways (default: fingers up scrolls the page down, as Dylan asked). */

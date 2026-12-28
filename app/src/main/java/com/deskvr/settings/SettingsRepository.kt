@@ -92,6 +92,7 @@ class SettingsRepository(private val context: Context) {
         val handModelGpu = booleanPreferencesKey("hand_model_gpu")
         val environment = stringPreferencesKey("environment")
         val doubleTapRoom = booleanPreferencesKey("double_tap_room")
+        val roomOutline = booleanPreferencesKey("room_outline")
         val twoFingerScroll = booleanPreferencesKey("two_finger_scroll")
         val twoFingerReversed = booleanPreferencesKey("two_finger_scroll_reversed")
         val jarvisOn = booleanPreferencesKey("jarvis_enabled")
@@ -155,7 +156,7 @@ class SettingsRepository(private val context: Context) {
             p[K.uiScale] = c.uiScale; p[K.reduceMotion] = c.reduceMotion; p[K.highContrast] = c.highContrast
             p[K.uiVolume] = c.uiSoundVolume; p[K.haptics] = c.haptics; p[K.blur] = c.glassBlur
             p[K.handLook] = c.handLook.name; p[K.hoverGlow] = c.hoverGlow
-            p[K.handsOn] = c.handTrackingEnabled; p[K.positionTracking] = c.positionTracking; p[K.environment] = c.environment; p[K.doubleTapRoom] = c.doubleTapRoom; p[K.twoFingerScroll] = c.twoFingerScroll; p[K.twoFingerReversed] = c.twoFingerScrollReversed; p[K.jarvisOn] = c.jarvisEnabled; p[K.jarvisSpeaks] = c.jarvisSpeaks; p[K.jarvisGemini] = c.jarvisGeminiVoice; p[K.jarvisGeminiModel] = c.jarvisGeminiModel; p[K.jarvisVoiceName] = c.jarvisVoiceName; p[K.sceneSwipe] = c.sceneSwipe; p[K.wisprFlow] = c.wisprFlow; p[K.wisprHotkey] = c.wisprHotkey; p[K.handCompute] = c.handCompute.name; p[K.handModelGpu] = c.handModelGpu; p[K.ghostFill] = c.ghostHandOpacity
+            p[K.handsOn] = c.handTrackingEnabled; p[K.positionTracking] = c.positionTracking; p[K.environment] = c.environment; p[K.doubleTapRoom] = c.doubleTapRoom; p[K.roomOutline] = c.roomOutline; p[K.twoFingerScroll] = c.twoFingerScroll; p[K.twoFingerReversed] = c.twoFingerScrollReversed; p[K.jarvisOn] = c.jarvisEnabled; p[K.jarvisSpeaks] = c.jarvisSpeaks; p[K.jarvisGemini] = c.jarvisGeminiVoice; p[K.jarvisGeminiModel] = c.jarvisGeminiModel; p[K.jarvisVoiceName] = c.jarvisVoiceName; p[K.sceneSwipe] = c.sceneSwipe; p[K.wisprFlow] = c.wisprFlow; p[K.wisprHotkey] = c.wisprHotkey; p[K.handCompute] = c.handCompute.name; p[K.handModelGpu] = c.handModelGpu; p[K.ghostFill] = c.ghostHandOpacity
             p[K.appsOnPc] = c.appsOnPc; p[K.mouseGaze] = c.mouseFollowsGaze
             p[K.maskSize] = c.handMaskSize; p[K.maskSoft] = c.handMaskSoftness
             p[K.calX] = c.touchCalOffsetX; p[K.calY] = c.touchCalOffsetY; p[K.calScale] = c.touchCalScale
@@ -259,6 +260,7 @@ class SettingsRepository(private val context: Context) {
             positionTracking = this[K.positionTracking] ?: d.positionTracking,
             environment = this[K.environment] ?: d.environment,
             doubleTapRoom = this[K.doubleTapRoom] ?: d.doubleTapRoom,
+            roomOutline = this[K.roomOutline] ?: d.roomOutline,
             twoFingerScroll = this[K.twoFingerScroll] ?: d.twoFingerScroll,
             twoFingerScrollReversed = this[K.twoFingerReversed] ?: d.twoFingerScrollReversed,
             jarvisEnabled = this[K.jarvisOn] ?: d.jarvisEnabled,
