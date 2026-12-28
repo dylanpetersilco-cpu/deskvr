@@ -161,6 +161,9 @@ class QuickSettingsPanel(private val status: SystemStatus) : GlassPanel(760f, 40
         SliderDef("opacity", "Passthrough", "brightness", 0f, 1f) { "${(it * 100).toInt()}%" },
         SliderDef("ipd", "Eye distance", "ipd", 55f, 75f) { String.format(Locale.US, "%.1f mm", it) },
         // One control for the lens correction (DECISIONS 141): k2 follows k1 at the preset's ratio.
+        // View width = the field of view the eyes are drawn with; it must match the goggles' lenses or the world
+        // slides and stretches as the head turns (DECISIONS 142).
+        SliderDef("fov", "View width", "lens", 60f, 120f) { "${it.toInt()}°" },
         SliderDef("lens", "Lens shape", "lens", com.deskvr.core.render.LensCheck.MIN, com.deskvr.core.render.LensCheck.MAX) { String.format(Locale.US, "%.2f", it) },
         SliderDef("renderScale", "Sharpness", "renderScale", 0.6f, 2.0f) { "${(it * 100).toInt()}%" },
     )

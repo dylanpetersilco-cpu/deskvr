@@ -3329,23 +3329,34 @@ class VrScene(
     private fun setLensCheck(on: Boolean, nowMs: Long) {
         lensCheck = on
         quick.lensCheck = on
-        Log.i(TAG, "Lens check: ${if (on) "on" else "off"} (k1 %.2f, k2 %.2f)".format(settings.k1, settings.k2))
-        if (on) showMessage("Slide Lens shape until the lines look straight, right out to the edges.", nowMs, icon = "lens")
-        else showMessage("Lens shape saved: %.2f".format(settings.k1), nowMs, icon = "check")
+        if (on) { lensGridYaw = headYaw; lensGridOrigin = headPos }
+        Log.i(TAG, "Lens check: ${if (on) "on" else "off"} (k1 %.2f, k2 %.2f, view width %.0f)".format(settings.k1, settings.k2, settings.fovDeg))
+        if (on) showMessage("Turn your head: slide View width until the grid stays still, then Lens shape until its lines look straight.", nowMs, icon = "lens")
+        else showMessage("Saved: view width %.0f°, lens shape %.2f".format(settings.fovDeg, settings.k1), nowMs, icon = "check")
     }
 
-    /** Head-locked grid: dark backing, then the lines, brighter every few and brightest through the middle. */
+    /** Where the lens-check grid was put: straight ahead (level) when it was turned on. */
+    private var lensGridYaw = 0f
+    private var lensGridOrigin = Vec3.ZERO
+
+    /**
+     * Grid fixed in the room (DECISIONS 142): dark backing, then the lines, brighter every few and brightest through
+     * the middle. Fixed in the room, not to the head, so turning shows a View width mismatch (the grid slides or
+     * stretches against the head) as well as a Lens shape mismatch (lines bow toward the edges).
+     */
     private fun drawLensGrid() {
         val lc = com.deskvr.core.render.LensCheck
-        val z = -lc.DISTANCE_M
+        val q = com.deskvr.core.math.Quat.fromYaw(lensGridYaw)
+        val fwd = q.rotate(Vec3(0f, 0f, -1f)); val right = q.rotate(Vec3.RIGHT)
+        val c = lensGridOrigin + fwd * lc.DISTANCE_M
         GLES30.glDisable(GLES30.GL_DEPTH_TEST)
-        draw.solidRect(WorldRect(Vec3(0f, 0f, z - 0.01f), Vec3.RIGHT, Vec3.UP, lc.EXTENT_M * 2f, lc.EXTENT_M * 2f), LENS_BACK, headLockedVP)
+        draw.solidRect(WorldRect(c + fwd * 0.01f, right, Vec3.UP, lc.EXTENT_M * 2f, lc.EXTENT_M * 2f), LENS_BACK)
         for (l in lc.lines()) {
             val col = when (l.weight) { 2 -> LENS_CENTRE; 1 -> LENS_MAJOR; else -> LENS_MINOR }
             val half = lc.LINE_HALF_M * (if (l.weight == 2) 1.6f else 1f)
-            val rect = if (l.vertical) WorldRect(Vec3(l.offset, 0f, z), Vec3.RIGHT, Vec3.UP, half, lc.EXTENT_M)
-                else WorldRect(Vec3(0f, l.offset, z), Vec3.RIGHT, Vec3.UP, lc.EXTENT_M, half)
-            draw.solidRect(rect, col, headLockedVP)
+            val rect = if (l.vertical) WorldRect(c + right * l.offset, right, Vec3.UP, half, lc.EXTENT_M)
+                else WorldRect(c + Vec3.UP * l.offset, right, Vec3.UP, lc.EXTENT_M, half)
+            draw.solidRect(rect, col)
         }
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
     }
@@ -3354,6 +3365,7 @@ class VrScene(
         quick.set("volume", host.mediaVolume())
         quick.set("ipd", settings.ipdMm)
         quick.set("lens", com.deskvr.core.render.LensCheck.shapeOf(settings.k1))
+        quick.set("fov", settings.fovDeg)
         quick.set("opacity", settings.passthroughOpacity)
         quick.set("renderScale", settings.renderScale)
     }
@@ -3363,6 +3375,7 @@ class VrScene(
         val s = when (id) {
             "volume" -> { host.setMediaVolume(value); settings }
             "ipd" -> settings.copy(ipdMm = value)
+            "fov" -> settings.copy(fovDeg = value)
             "lens" -> com.deskvr.core.render.LensCheck.corrections(value).let { c -> settings.copy(k1 = c.k1, k2 = c.k2) }
             "opacity" -> settings.copy(passthroughOpacity = value)
             // Render scale re-creates the eye buffers, so it is only applied on release.

@@ -1209,3 +1209,12 @@ four shapes and four backgrounds, and picked "Circles" and "Soft glow".
 - OS13. Home covers your room with its own still background, painted once (env/HomeBackdrop), so the eyes are not redrawn
   for each camera picture while it shows. Your room is one step away: double-tap the goggles, pinch the dock's eye, or
   "Jarvis, show my room". Closing Home brings back your room or place. Over it, hands are the animated ones, as in any place.
+
+## 142. View width in Lens check; the grid stays fixed in the room (28 Dec)
+After the flat-screen build (test-676df6e, install confirmed 14:56 laptop time) Dylan still saw the place bend
+as he moved. With every screen flat, the bend has to come from how the view is shown in the goggles. The eyes
+were always drawn 90 degrees wide with no control anywhere; if the goggles' lenses are wider or narrower, the
+world slides and stretches against the head on every turn, which a recording cannot show. Quick settings now
+has a "View width" slider (60-120 degrees, settings fovDeg, saved like any slider), and the Lens check grid is
+fixed in the room where you were facing when it opened (was head-locked), so turning the head shows a width
+mismatch (the grid slides) as well as a lens-shape mismatch (lines bow). Log "Lens check: ... view width N".
