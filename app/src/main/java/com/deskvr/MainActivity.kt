@@ -63,7 +63,7 @@ class MainActivity : ComponentActivity() {
                     else -> SettingsScreen(
                     repo = repo,
                     deviceModel = "${Build.MANUFACTURER} ${Build.MODEL}",
-                    onStartVr = { mode -> launchWithPermissions(VrActivity::class.java) { putExtra(VrActivity.EXTRA_MODE, mode.name) } },
+                    onStartVr = { launchWithPermissions(VrActivity::class.java) },
                     onCalibrate = { launchWithPermissions(VrActivity::class.java) { putExtra(VrActivity.EXTRA_CALIBRATE, true) } },
                     onOpenDebug = { launchWithPermissions(DebugActivity::class.java) },
                     onOpenGallery = { startActivity(Intent(this, com.deskvr.gallery.GalleryActivity::class.java)) },
@@ -84,13 +84,21 @@ class MainActivity : ComponentActivity() {
     private fun launchWithPermissions(target: Class<*>, extras: Intent.() -> Unit = {}) {
         val intent = Intent(this, target).apply(extras)
         val needed = listOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO).filterNot { hasPermission(it) } +
-            com.deskvr.net.LocalNetwork.needed(this)
+            com.deskvr.net.LocalNetwork.needed(this) + mediaOnce()
         if (needed.isEmpty()) {
             startActivity(intent)
         } else {
             pendingLaunch = intent
             permissionLauncher.launch(needed.toTypedArray())
         }
+    }
+
+    /** Photos, videos and music for Home > Files: asked for once. Answering no only leaves the phone's half of Files empty. */
+    private fun mediaOnce(): List<String> {
+        val prefs = getSharedPreferences("asked", MODE_PRIVATE)
+        if (prefs.getBoolean("media", false)) return emptyList()
+        prefs.edit().putBoolean("media", true).apply()
+        return com.deskvr.os.HomeData.MEDIA_PERMISSIONS.filterNot { hasPermission(it) }
     }
 
     companion object {

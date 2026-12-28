@@ -1,10 +1,6 @@
 package com.deskvr.core
 
-import com.deskvr.core.hand.Hand
-import com.deskvr.core.math.Ray
-import com.deskvr.core.math.Vec3
 import com.deskvr.core.menu.MenuConfig
-import com.deskvr.core.menu.WebMenuController
 import com.deskvr.core.render.FramePacer
 import com.deskvr.core.render.RecordingSpec
 import com.deskvr.core.screens.ScreenKind
@@ -16,48 +12,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RecordingAndMenuTest {
-    // ---------------------------------------------------------------- Spider-Man menu: Disney+ and Instagram
+    // ---------------------------------------------------------------- first favourites: Disney+ and Instagram
 
-    @Test fun menuHasDisneyPlusAndInstagramInBothModes() {
-        for (items in listOf(MenuConfig.DEFAULT_ITEMS, MenuConfig.DEX_ITEMS)) {
-            val labels = items.map { it.label }
-            assertTrue(labels.toString(), "Disney+" in labels && "Instagram" in labels)
-            assertTrue(items.size <= MenuConfig.MAX_SLOTS)
-            // The original four are still there.
-            assertTrue(listOf("Browser", "Claude", "YouTube").all { it in labels })
-        }
+    @Test fun favouritesStartWithDisneyPlusAndInstagram() {
+        val labels = MenuConfig.DEFAULT_ITEMS.map { it.label }
+        assertTrue(labels.toString(), listOf("Browser", "Claude", "YouTube", "Disney+", "Instagram").all { it in labels })
         assertTrue(MenuConfig.DEFAULT_ITEMS.any { it.kind == ScreenKind.PC_MONITOR })
         assertEquals("https://www.disneyplus.com/", MenuConfig.DISNEY_PLUS.url)
         assertEquals("com.instagram.android", MenuConfig.INSTAGRAM.androidPackage)
-    }
-
-    @Test fun everyButtonOfTheTwoRowMenuCanBeHitAndNoneOverlap() {
-        val m = WebMenuController(MenuConfig.DEFAULT_ITEMS)
-        m.open(Hand.LEFT, Vec3(-0.2f, 0f, -0.45f), 0f, 0)
-        val n = m.items.size
-        assertTrue(n > MenuConfig.ROW_LIMIT)
-        val eye = Vec3(0f, 0.05f, 0f)
-        for (i in 0 until n) {
-            val c = m.buttonCenter(i)
-            assertEquals("button $i", i, m.hitTest(Ray(eye, (c - eye).normalized())))
-            for (j in i + 1 until n) {
-                // One button hovers (grows) at a time: it must still not touch its neighbour.
-                assertTrue("buttons $i and $j overlap",
-                    c.distanceTo(m.buttonCenter(j)) > WebMenuController.BUTTON_RADIUS * (1f + WebMenuController.HOVER_SCALE))
-            }
-        }
-        // Two rows: the first buttons sit above the last ones.
-        assertTrue(m.buttonCenter(0).y > m.buttonCenter(n - 1).y + 0.05f)
-        // Not wider than the old five-button arc.
-        val width = m.buttonCenter(0).distanceTo(m.buttonCenter((n + 1) / 2 - 1))
-        assertTrue("width $width", width <= WebMenuController.SPACING * 4 + 1e-4f)
-    }
-
-    @Test fun fiveButtonsStayOneArc() {
-        val m = WebMenuController(MenuConfig.DEFAULT_ITEMS.take(5))
-        m.open(Hand.LEFT, Vec3(-0.2f, 0f, -0.45f), 0f, 0)
-        val ys = (0 until 5).map { m.buttonCenter(it).y }
-        assertTrue(ys.max() - ys.min() < 0.03f)
     }
 
     // ---------------------------------------------------------------- first-person recording

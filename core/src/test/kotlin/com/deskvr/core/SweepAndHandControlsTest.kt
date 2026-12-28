@@ -1,19 +1,15 @@
 package com.deskvr.core
 
-import com.deskvr.core.hand.Hand
 import com.deskvr.core.hand.HoldTimer
 import com.deskvr.core.hand.TwoPalmRecenter
 import com.deskvr.core.interact.KineticScroll
-import com.deskvr.core.math.Ray
-import com.deskvr.core.math.Vec3
-import com.deskvr.core.menu.WebMenuController
 import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 16 Dec sweep: fling scrolling, two-palm recenter, and the menu with position tracking. */
+/** 16 Dec sweep: fling scrolling, two-palm recenter. */
 class SweepAndHandControlsTest {
 
     // ---------------------------------------------------------------- fling scrolling (KineticScroll)
@@ -119,34 +115,5 @@ class SweepAndHandControlsTest {
         val start = t
         while (t <= start + 2000) { t += 33; if (h.consumeFired(h.update(true, t))) again = true }
         assertTrue(again)
-    }
-
-    // ---------------------------------------------------------------- menu with the head away from the origin
-
-    @Test fun menuOpensBesideTheHandAndFacesTheHeadWhenTheHeadHasMoved() {
-        val m = WebMenuController()
-        // Walked 1 m to the right; right hand 20 cm right of the head, 40 cm ahead.
-        val head = Vec3(1f, 0f, 0f)
-        val hand = Vec3(1.2f, -0.1f, -0.4f)
-        m.open(Hand.RIGHT, hand, 0f, 0L, head)
-        // Moved toward the midline of the HEAD (left of the hand), not toward the world origin's midline.
-        assertTrue(m.center.x < hand.x)
-        assertEquals(1.08f, m.center.x, 1e-3f)
-        // Faces the head: a ray from the head through the menu centre hits a button-sized area there.
-        val dir = (m.center - head).normalized()
-        assertTrue(m.hitsPanel(Ray(head, dir)))
-        // Facing: yaw points from the menu back to the head.
-        val toHead = head - m.center
-        assertEquals(kotlin.math.atan2(-(m.center.x - head.x), -(m.center.z - head.z)), m.yaw, 1e-4f)
-        assertTrue(toHead.z > 0f)
-    }
-
-    @Test fun menuAtOriginBehavesAsBefore() {
-        val a = WebMenuController(); val b = WebMenuController()
-        val hand = Vec3(0.2f, -0.1f, -0.4f)
-        a.open(Hand.RIGHT, hand, 0f, 0L)
-        b.open(Hand.RIGHT, hand, 0f, 0L, Vec3.ZERO)
-        assertEquals(a.center.x, b.center.x, 1e-6f); assertEquals(a.yaw, b.yaw, 1e-6f)
-        assertEquals(0.08f, a.center.x, 1e-4f)
     }
 }

@@ -3,8 +3,6 @@ package com.deskvr.ui.glass
 import com.deskvr.core.hand.LM
 import com.deskvr.core.math.Quat
 import com.deskvr.core.math.Vec3
-import com.deskvr.core.menu.Glyph
-import com.deskvr.core.menu.WebMenuController
 import com.deskvr.core.ui.GlassTokens
 import com.deskvr.core.ui.Rect2
 import com.deskvr.core.ui.UiMetrics
@@ -116,50 +114,6 @@ object WindowChrome {
                 val style = if (selected) ControlStyle.SELECTED else ControlStyle.GHOST
                 Controls.button(ctx, pf, rr, st, style, icon = icon)
             }
-        }
-    }
-}
-
-/** The web-pose menu as glass discs on an arc, with a springy pop-in. */
-object MenuGlass {
-    private fun iconFor(g: Glyph) = when (g) { Glyph.GLOBE -> "browser"; Glyph.SPARK -> "assistant"; Glyph.PLAY -> "video"; Glyph.MONITOR -> "pc"; Glyph.RECENTER -> "recenter"; Glyph.APPS -> "grid2x2"; Glyph.TV -> "tv"; Glyph.CAMERA -> "camera"; Glyph.VOICE -> "mic"; Glyph.PHONE -> "phone" }
-
-    /** Ease-out with a little overshoot (a spring feel without per-button state). */
-    private fun pop(t: Float, reduce: Boolean): Float {
-        if (reduce) return 1f
-        val c1 = 1.70158f; val c3 = c1 + 1f; val x = t.coerceIn(0f, 1f) - 1f
-        return 1f + c3 * x * x * x + c1 * x * x
-    }
-
-    fun compose(ctx: UiCtx, menu: WebMenuController) {
-        if (!menu.isOpen) return
-        val q = Quat.fromYaw(menu.yaw)
-        val right = q.rotate(Vec3.RIGHT)
-        val open = menu.openAnim.coerceIn(0f, 1f)
-        val b = ctx.batch
-        for (i in menu.items.indices.take(com.deskvr.core.menu.MenuConfig.MAX_SLOTS)) {
-            val c = menu.buttonCenter(i)
-            val dist = c.length().coerceAtLeast(0.2f)
-            val m = UiMetrics.metersPerDp(dist, 1f)
-            // Staggered pop so the arc unfolds from the centre out.
-            val stagger = (open * 1.3f - kotlin.math.abs(i % 5 - 1.5f) * 0.1f).coerceIn(0f, 1f)
-            val grow = pop(stagger, ctx.reduceMotion)
-            val hovered = i == menu.hovered
-            val h = ctx.anim.hover("menu$i", hovered, ctx.nowMs)
-            val rDp = WebMenuController.BUTTON_RADIUS * menu.scales[i] / m
-            val size = rDp * 2f + 80f
-            val f = Frame(c, right, Vec3.UP, size, size, m, if (ctx.reduceMotion) 1f else grow, if (ctx.reduceMotion) open else stagger)
-            val cx = size / 2f; val cy = size / 2f
-            b.shadow(f, cx - rDp, cy - rDp, 2 * rDp, 2 * rDp, rDp, 14f, 6f, 0.45f)
-            if (h > 0.01f) b.circle(f, cx, cy, rDp + 8f, TC.hoverGlow, alpha = h, z = -0.1f)
-            b.circle(f, cx, cy, rDp, if (hovered) TC.selectedFill else ctx.panelTint, ctx.panelStroke, ctx.panelStrokeW, glass = !hovered)
-            val fg = if (hovered) TC.onSelected else TC.textPrimary
-            b.icon(f, iconFor(menu.items[i].glyph), cx, cy, rDp * 0.85f, fg, z = 0.4f)
-            val label = menu.items[i].label
-            val lw = b.measure(label, TextStyle.LABEL) + 28f
-            val ly = cy + rDp + 14f
-            b.roundRect(f, cx - lw / 2f, ly, lw, 36f, 18f, TC.toastBackdrop, z = 0.2f)
-            b.text(f, label, cx, ly + 18f, TextStyle.LABEL, TC.textPrimary, Align.CENTER, z = 0.4f)
         }
     }
 }

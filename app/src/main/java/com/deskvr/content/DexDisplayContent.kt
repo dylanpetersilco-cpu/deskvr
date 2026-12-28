@@ -20,7 +20,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * DeX mode: one of the phone's own virtual displays as a screen in the headset, either the desktop
+ * One of the phone's own virtual displays as a screen in the headset, either the desktop
  * (apps open on it in windows) or a single app in its own floating window.
  *
  * The display draws straight into this screen's SurfaceTexture (made by the DeX helper with the
@@ -148,7 +148,7 @@ class DexDisplayContent(
             if (phone) pressHome(svc, id)
             runPending(svc, id)
         } catch (e: Exception) {
-            statusText = "The DeX helper stopped (${e.message?.take(60)})"
+            statusText = "The phone-app helper stopped (${e.message?.take(60)})"
             Log.w(TAG, "attach failed: ${e.message}")
         }
     }
@@ -156,12 +156,6 @@ class DexDisplayContent(
     /** Opens another app on this display (desktop: in a new window). Waits for the display if it is still being made. */
     fun launch(component: String, label: String) = call(queue = true) { svc, id ->
         val why = svc.launchApp(id, component, desktop && DexBridge.freeformSupported(context))
-        if (why.isNotEmpty()) onNotice("$label didn't open: $why")
-    }
-
-    /** Opens a web address in the phone's browser on this display. */
-    fun openUrl(url: String, label: String) = call(queue = true) { svc, id ->
-        val why = svc.openUrl(id, url, desktop && DexBridge.freeformSupported(context))
         if (why.isNotEmpty()) onNotice("$label didn't open: $why")
     }
 

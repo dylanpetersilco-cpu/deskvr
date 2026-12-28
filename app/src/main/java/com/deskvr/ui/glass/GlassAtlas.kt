@@ -77,7 +77,7 @@ class GlassAtlas private constructor(
 
         private val CHARS: String = buildString {
             for (c in 32..126) append(c.toChar())
-            append("…°•–—’×▏")
+            append("…°•–—’×▏·›")
         }
 
         /** Builds the atlas (CPU work ~100 ms) and uploads it. GL thread only. */

@@ -308,6 +308,9 @@ class JarvisCatalog(sceneNames: List<String> = listOf("Work", "Film", "Gaming"))
             all(listOf("open all monitors", "open all my monitors", "show all my monitors", "all monitors", "open every monitor",
                 "show all monitors", "add all monitors"), JarvisCommand.OpenAllMonitors)
             all(listOf("open jarvis", "show jarvis", "show yourself", "open your screen", "show your screen", "where are you"), JarvisCommand.OpenJarvis)
+            all(listOf("home", "go home", "open home", "show home", "show me home", "open the home screen", "show the home screen", "home screen",
+                "open my home screen", "show my home screen", "go to home", "go to the home screen"), JarvisCommand.Home(true))
+            all(listOf("close home", "hide home", "close the home screen", "hide the home screen", "leave home"), JarvisCommand.Home(false))
             // The menu's Phone button by voice. Before "open <anything>", so "open my phone" isn't a search for "my phone".
             all(listOf("my phone", "my phone screen", "the phone screen", "phone screen").flatMap { n ->
                 listOf("open $n", "open up $n", "show $n", "show me $n", "pull up $n", "bring up $n", "mirror $n", "put $n up")
@@ -443,7 +446,7 @@ class JarvisCatalog(sceneNames: List<String> = listOf("Work", "Film", "Gaming"))
                 JarvisCommand.ListScenes)
 
             // ------------------------------------------------------------------ the world around you
-            all(listOf("take me back to my room", "back to my room", "back to reality", "go back to my room", "my room", "go home",
+            all(listOf("take me back to my room", "back to my room", "back to reality", "go back to my room", "my room",
                 "take me home", "switch to my room", "show my real room", "real world"), JarvisCommand.SetEnvironment(Environment.ROOM))
             val places = mapOf(
                 Environment.MOUNTAIN to listOf("the mountaintop", "mountaintop", "the mountain", "mountain top", "the mountains", "the mountain top"),

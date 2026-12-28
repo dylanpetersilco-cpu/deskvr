@@ -68,10 +68,6 @@ data class GestureConfig(
     val webPoseDropMs: Long = 150,
     val webPoseRearmMs: Long = 400,
 
-    // Web menu.
-    val menuIdleTimeoutMs: Long = 8000,
-    val menuMidlineOffsetMeters: Float = 0.12f,
-
     // Open-palm recenter.
     val recenterHoldMs: Long = 1500,
 

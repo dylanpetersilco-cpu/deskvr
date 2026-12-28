@@ -79,10 +79,12 @@ class GlassBatch(val atlas: GlassAtlas) {
     /**
      * Rounded rectangle at dp rect ([x],[y],[w],[h]) of [f]. [glass] draws frosted glass (tint = [fill]).
      * [scale] grows the shape about its centre; [z] lifts it toward the viewer (dp).
+     * [fillBottom] and [strokeBottom]: the colours at the lower edge, for a soft top-to-bottom shade.
      */
     fun roundRect(
         f: Frame, x: Float, y: Float, w: Float, h: Float, radius: Float, fill: Long,
         stroke: Long = 0L, strokeW: Float = 0f, glass: Boolean = false, z: Float = 0f, scale: Float = 1f, alpha: Float = 1f,
+        fillBottom: Long = fill, strokeBottom: Long = stroke,
     ) {
         val a = alpha * f.alpha
         if (a <= 0.003f || w <= 0f || h <= 0f) return
@@ -90,8 +92,9 @@ class GlassBatch(val atlas: GlassAtlas) {
         val hw = w / 2f * scale; val hh = h / 2f * scale
         val pad = 1.5f
         quad(f, cx, cy, hw + pad, hh + pad, z) { p, lx, ly ->
-            if (glass) vert(p, lx, ly, hw, hh, radius * scale, strokeW, a, GlassShaders.KIND_GLASS, fill, 1f, stroke, 1f)
-            else vert(p, lx, ly, hw, hh, radius * scale, strokeW, 0f, GlassShaders.KIND_SHAPE, fill, a, stroke, a)
+            val fc = if (ly > 0f) fillBottom else fill; val sc = if (ly > 0f) strokeBottom else stroke
+            if (glass) vert(p, lx, ly, hw, hh, radius * scale, strokeW, a, GlassShaders.KIND_GLASS, fc, 1f, sc, 1f)
+            else vert(p, lx, ly, hw, hh, radius * scale, strokeW, 0f, GlassShaders.KIND_SHAPE, fc, a, sc, a)
         }
     }
 

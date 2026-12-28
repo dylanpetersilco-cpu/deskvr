@@ -316,7 +316,7 @@ class EnvironmentRenderer(private val context: Context) {
         private const val PASS_LIVE = "vec3 live(vec3 col, vec3 d, vec3 eye, float t) { return col; }\n"
 
         /** Per face: major axis, direction of +s, direction of +t (OpenGL cube map convention). */
-        private val FACES = arrayOf(
+        internal val FACES = arrayOf(
             floatArrayOf(1f, 0f, 0f, 0f, 0f, -1f, 0f, -1f, 0f),
             floatArrayOf(-1f, 0f, 0f, 0f, 0f, 1f, 0f, -1f, 0f),
             floatArrayOf(0f, 1f, 0f, 1f, 0f, 0f, 0f, 0f, 1f),
@@ -325,7 +325,7 @@ class EnvironmentRenderer(private val context: Context) {
             floatArrayOf(0f, 0f, -1f, -1f, 0f, 0f, 0f, -1f, 0f),
         )
 
-        private const val BAKE_VS = """#version 300 es
+        internal const val BAKE_VS = """#version 300 es
 in vec2 aPos;
 uniform vec3 uM;
 uniform vec3 uS;
@@ -336,7 +336,7 @@ void main() {
     gl_Position = vec4(aPos, 0.0, 1.0);
 }"""
 
-        private const val DRAW_VS = """#version 300 es
+        internal const val DRAW_VS = """#version 300 es
 in vec2 aPos;
 uniform mat4 uInvViewProj;
 out vec3 vDir;

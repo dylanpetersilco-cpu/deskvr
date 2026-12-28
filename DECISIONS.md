@@ -1114,6 +1114,7 @@ everything"; pinning with some already pinned pins only the rest instead of togg
 fixed phrase, so it is no longer sent to "open anything" (which would have looked for a PC program called "phone").
 JarvisTest.everyMenuAndDockButtonHasAVoiceCommand keeps the list complete, every place included. JARVIS.md no longer
 lists "curve it" as an action (DECISIONS 140).
+
 ## ST1-ST5, GM1-GM3, RR1-RR4. Step-through screens, giant mode, your room rebuilt (21 Dec)
 Dylan picked three from the coordinator's pitch ("I want you to add a couple") and said nothing else about them,
 so unanswered details follow his standing rule: do it the way a Quest does. All three are views: no saved layout,
@@ -1158,3 +1159,53 @@ size or scene changes. Recenter is the way back from all of them. Untested on th
 - RR4. ARCore's world -> DeskVR's world with PositionFusion.arToWorld (as pinned screens), so recentering never
   moves the outline off the real furniture. Technique (plane polygons through centerPose, depth pixels through the
   texture intrinsics and camera pose) follows Google's ARCore SDK samples (Apache-2.0); no code copied.
+
+## OS1-OS8. Home, one operating system for the headset (22 Dec)
+Dylan asked for "a full OS for the actual VR" showing "all the apps and everything that I have access to", and to be
+asked first. His four card answers: apps floating around him in 3D; one OS with everything together; the Spider-Man
+pose opens Home; the full set in the first version. Unanswered details follow his rule: do it the way a Quest does.
+Not tried on the phone. It must not be installed until the warping fix is confirmed in the goggles (his order).
+
+- OS1. Home is a place you stand in (core os/HomeWall, app vr/HomeOs): a curved wall of icons fixed around where you
+  were and faced when it opened. Pinch-drag or flick slides it. Each tile is flat and faces you. A pinch opens a
+  tile on release, or after 350 ms held still, because his pinches last 1-8 s and drift. Hands stay in front.
+- OS2. One library, no start choice. This replaces the 10 Dec "My laptop / PC or Samsung DeX" question. Phone apps, PC
+  programs and websites share one list; PC programs grey out when the PC doesn't answer. If the PC is off at the
+  start, its screens are parked (still saved), Home opens, and they return when it answers.
+- OS3. The Spider-Man pose toggles Home instead of the nine-button menu; those nine are the first favorites. The
+  dock's Home button does the same and no longer gathers screens (Gather is under Layouts). "Jarvis, go home" opens
+  Home too. Open screens fade out behind Home and come back when it closes or something opens.
+- OS4. "Open now" shows each open screen as a live card, with an X to close it.
+- OS5. Files: phone photos, videos and music through Android's own media permissions; anything else through the
+  phone's Files app, so DeskVR never asks for access to all files. On the PC only six folders in the user's own
+  profile (Desktop, Documents, Downloads, Pictures, Videos, Music) can be seen, only with "Allow mouse and keyboard
+  control" ticked, and files open on the PC itself.
+- OS6. Now playing: the PC through Windows' own media controls, the phone through the Shizuku helper. No notification
+  access, because he rejected phone notifications in VR.
+- OS7. One list of settings (core os/SettingsCatalog) draws both the phone's settings screen and Home's, so they can't
+  drift apart. Turning hand tracking off inside VR asks first, since hands are how you would turn it back on.
+- OS8. Installed apps show their own launcher icon, as every launcher does. DeskVR draws only generic symbols; it
+  ships no brand logos.
+
+## OS9-OS11. Home polished (23 Dec)
+Dylan, before trying it: "polish it, make it look better, check for any problems in the code, and then redo it."
+
+- OS9. Every icon has one shape. Android's two-layer icons are cut to it; other icons sit on a light plate. DeskVR's own
+  tools have one steady colour each, lit from above. Names stand on a dark strip so they read over a bright room. A
+  clock, the date and the PC's state stand over the wall, and a marker shows how far along the wall you are.
+- OS10. A website shows its installed app's icon, else its own icon, fetched from that website the way a browser does
+  for a bookmark (no icon service in between, no cookies), kept on the phone. DeskVR still ships no logos (OS8). A site
+  is contacted only when its tile is in view. Without one, a letter.
+- OS11. Faults found by reading: a PC slow to list its programs counted as switched off; an icon file cut short stayed
+  missing for good; photos in wide colour looked washed out; fast scrolling loaded every picture passed; tiles
+  flickered at each letter typed; every icon could start PowerShell again after five minutes.
+
+## OS12-OS13. Circles and Home's own background (23 Dec)
+Dylan saw the pictures and disliked the icon shape and the background (the test phone's fake camera picture), was shown
+four shapes and four backgrounds, and picked "Circles" and "Soft glow".
+
+- OS12. App icons are circles, and so are folders and other tiles without a picture. A square icon isn't chopped: its
+  edge colour is carried out to the circle and the picture sits inside. Photos, videos and live screens keep corners.
+- OS13. Home covers your room with its own still background, painted once (env/HomeBackdrop), so the eyes are not redrawn
+  for each camera picture while it shows. Your room is one step away: double-tap the goggles, pinch the dock's eye, or
+  "Jarvis, show my room". Closing Home brings back your room or place. Over it, hands are the animated ones, as in any place.

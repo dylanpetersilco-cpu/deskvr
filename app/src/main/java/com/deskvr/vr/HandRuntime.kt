@@ -27,7 +27,10 @@ import com.deskvr.ui.glass.PanelSlider
 
 /** Something a fingertip can touch. */
 sealed class Target {
-    data class MenuButton(val index: Int) : Target()
+    /** A floating tile of Home's wall; [close] = the X on an open screen's card. */
+    data class HomeTile(val index: Int, val close: Boolean = false) : Target()
+    /** Home's wall between the tiles: a pinch there flicks it along. */
+    object HomeWall : Target()
     data class PanelButtonT(val panel: Panel, val id: String) : Target()
     data class PanelSliderT(val panel: Panel, val slider: PanelSlider) : Target()
     data class KeyT(val key: com.deskvr.core.input.Key) : Target()

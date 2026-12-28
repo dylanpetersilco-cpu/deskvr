@@ -32,9 +32,6 @@ enum class HandCompute { PC, PHONE }
 /** Video format for PC screens. AUTO = H.264 when the companion offers it, else MJPEG. */
 enum class PcVideoMode { AUTO, H264, MJPEG }
 
-/** What DeskVR runs on: the Windows PC/laptop (the brief's main mode) or the phone alone (DeX mode). */
-enum class StartMode { PC, DEX }
-
 /** All user settings. Pure data so it can be unit tested and shared by UI and renderer. */
 data class DeskVrSettings(
     // Optics
@@ -157,11 +154,11 @@ data class DeskVrSettings(
     val debugShowPointer: Boolean = false,
     // Setup
     val firstRunDone: Boolean = false,
-    /** The start-screen choice last used (remembered; the start screen always asks again). */
-    val startMode: StartMode = StartMode.PC,
-    /** DeX mode: desktop resolution and text size. */
+    /** Home's favourites, by library id, in order (core.os.AppLibrary). */
+    val favorites: List<String> = com.deskvr.core.os.AppLibrary.DEFAULT_FAVORITES,
+    /** Phone apps and the phone desktop: resolution and text size. */
     val dexDesktop: com.deskvr.core.dex.DexDesktopSize = com.deskvr.core.dex.DexDesktopSize.BIGGER_TEXT,
-    /** DeX mode: phone apps opened most recently, "package/activity", newest first. */
+    /** Phone apps opened most recently, "package/activity", newest first. */
     val dexRecents: List<String> = emptyList(),
     // Extra monitors / streaming
     /** Total decode budget across all PC streams, in megapixels per second. */

@@ -32,4 +32,7 @@ interface IDexService {
     String lastError() = 12;
     /** Version of this helper (DeskVR's versionCode when it was started). */
     int version() = 13;
+
+    /** What is playing on the phone, as Android's own "dumpsys media_session" text ("" if it can't be read). */
+    String mediaSessions() = 14;
 }

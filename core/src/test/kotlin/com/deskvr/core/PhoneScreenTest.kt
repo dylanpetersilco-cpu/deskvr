@@ -3,7 +3,6 @@ package com.deskvr.core
 import com.deskvr.core.dex.Dex
 import com.deskvr.core.dex.DexDisplaySpec
 import com.deskvr.core.menu.MenuConfig
-import com.deskvr.core.menu.WebMenuController
 import com.deskvr.core.screens.LayoutCodec
 import com.deskvr.core.screens.ScreenKind
 import com.deskvr.core.screens.ScreenLimits
@@ -11,9 +10,6 @@ import com.deskvr.core.screens.ScreenPose
 import com.deskvr.core.screens.ScreenSize
 import com.deskvr.core.screens.ScreenState
 import com.deskvr.core.ui.GlassIconData
-import com.deskvr.core.hand.Hand
-import com.deskvr.core.math.Ray
-import com.deskvr.core.math.Vec3
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -59,16 +55,9 @@ class PhoneScreenTest {
         assertEquals(Dex.PHONE_SOURCE, back.single().source)
     }
 
-    @Test fun phoneIsOnTheMenuInBothModesAndEveryButtonIsHittable() {
-        for (items in listOf(MenuConfig.DEFAULT_ITEMS, MenuConfig.DEX_ITEMS)) {
-            assertTrue(items.any { it.kind == ScreenKind.PHONE })
-            assertTrue(items.size <= MenuConfig.MAX_SLOTS)
-            assertEquals("Recenter", items.last().label)
-            val m = WebMenuController(items)
-            m.open(Hand.LEFT, Vec3(-0.2f, 0f, -0.45f), 0f, 0)
-            val eye = Vec3(0f, 0.05f, 0f)
-            for (i in items.indices) assertEquals(i, m.hitTest(Ray(eye, (m.buttonCenter(i) - eye).normalized())))
-        }
+    @Test fun phoneIsAFirstFavourite() {
+        assertTrue(MenuConfig.DEFAULT_ITEMS.any { it.kind == ScreenKind.PHONE })
+        assertEquals("Recenter", MenuConfig.DEFAULT_ITEMS.last().label)
         assertTrue("phone" in GlassIconData.names)
         assertTrue("home" in GlassIconData.names && "grid2x2" in GlassIconData.names)
     }

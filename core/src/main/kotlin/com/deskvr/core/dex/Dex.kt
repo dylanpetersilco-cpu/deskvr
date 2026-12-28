@@ -3,7 +3,7 @@ package com.deskvr.core.dex
 import kotlin.math.roundToInt
 
 /**
- * Phone-only "DeX mode": Android apps on the phone's own virtual displays, shown as screens in VR.
+ * The phone's apps in VR (once a separate "DeX mode"): Android apps on the phone's own virtual displays, shown as screens in VR.
  * Pure logic (no Android types) so it is unit-tested on the build machine.
  *
  * How it works on the phone (app module): a helper running with Android's "shell" rights (started
@@ -153,7 +153,7 @@ object DexLaunch {
             ?.removePrefix("Error:")?.trim()?.take(120) ?: "the phone refused to open it"
 }
 
-/** Where the phone is in the one-time setup DeX mode needs, and what to tell the person. */
+/** Where the phone is in the one-time setup phone apps need, and what to tell the person. */
 enum class DexSetupState { NOT_INSTALLED, NOT_RUNNING, TOO_OLD, NEEDS_PERMISSION, DENIED, READY }
 
 object DexSetup {
@@ -169,7 +169,7 @@ object DexSetup {
     /** Plain steps for a beginner, one per line. */
     fun steps(s: DexSetupState): List<String> = when (s) {
         DexSetupState.NOT_INSTALLED -> listOf(
-            "DeX mode needs one free, open-source helper app called Shizuku.",
+            "Phone apps in VR need one free, open-source helper app called Shizuku.",
             "1. Tap \"Get Shizuku\" and install it.",
             "2. Come back here; the next step appears.")
         DexSetupState.NOT_RUNNING -> listOf(
@@ -178,7 +178,7 @@ object DexSetup {
             "2. Tap \"Open Shizuku\", then \"Start via Wireless debugging\" and follow its steps (the first time it asks you to pair once from the notification).",
             "3. Come back here when Shizuku says it is running.")
         DexSetupState.TOO_OLD -> listOf(
-            "Your Shizuku is too old for DeX mode.",
+            "Your Shizuku is too old for DeskVR.",
             "Tap \"Get Shizuku\" and install the newest version, then start it again.")
         DexSetupState.NEEDS_PERMISSION -> listOf(
             "Shizuku is running. One last step:",
@@ -189,6 +189,6 @@ object DexSetup {
         DexSetupState.READY -> listOf("Ready: Android apps open on a desktop in the headset.")
     }
 
-    /** Without the helper DeX mode still starts, with DeskVR's own web screens instead of Android apps. */
-    const val WEB_ONLY_NOTE = "Without Shizuku, DeX mode starts with DeskVR's built-in web screens only (no Android apps)."
+    /** Without the helper everything else still works, with DeskVR's own web screens instead of Android apps. */
+    const val WEB_ONLY_NOTE = "Without Shizuku, everything else still works: the PC, websites, photos and videos. Only your phone's apps can't open in VR."
 }
