@@ -66,6 +66,9 @@ class PcScreenContent(
         else PcMirrorContent(api, source, fps, title)
 
     override val texture get() = active.texture
+    /** Raised when the H.264 content is swapped for MJPEG, whose own count starts again at 0. */
+    private var serialBase = 0L
+    override val frameSerial: Long get() = active.frameSerial.let { if (it < 0) it else serialBase + it }
     override val contentAspect: Float? get() = active.contentAspect
     @Volatile private var panelAspect = 0f
     override fun setPanelAspect(aspect: Float) { panelAspect = aspect }
@@ -93,6 +96,7 @@ class PcScreenContent(
     override fun updateGl(nowMs: Long, inView: Boolean) {
         if (fallbackRequested) {
             fallbackRequested = false
+            serialBase += active.frameSerial.coerceAtLeast(0) + 1
             active.releaseGl()
             useVideo = false
             active = makeActive()

@@ -26,7 +26,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import com.deskvr.core.config.CameraLens
 import com.deskvr.core.hand.Intrinsics
-import java.util.concurrent.Executor
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
 /** What we know about the chosen rear camera, for hand projection. */
@@ -57,7 +57,7 @@ class CameraController(
     /** Passthrough picture size: 1920 x 1440 (true) or 1280 x 960. */
     private val highRes: Boolean = true,
 ) {
-    private val analysisExecutor: Executor = Executors.newSingleThreadExecutor { Thread(it, "deskvr-analysis") }
+    private val analysisExecutor: ExecutorService = Executors.newSingleThreadExecutor { Thread(it, "deskvr-analysis") }
     private var provider: ProcessCameraProvider? = null
     var camera: Camera? = null
         private set
@@ -159,6 +159,8 @@ class CameraController(
     fun stop() {
         provider?.unbindAll()
         camera = null
+        // Only ever called when the activity closes: without this its thread stayed for the life of the app.
+        analysisExecutor.shutdown()
     }
 
     /** A fixed 30 fps range ([30, 30]) if the camera lists one, else the 30-capped range with the highest floor. */

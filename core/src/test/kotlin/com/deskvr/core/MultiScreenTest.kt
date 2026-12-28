@@ -26,6 +26,8 @@ class PairingCodeTest {
         assertNotNull(p)
         assertEquals(PairingCode("192.168.1.20", 8765, "042917", "My PC"), p)
         assertNull(PairingCode.parse("https://example.com"))
+        // Any QR code can end up in front of the camera: a broken escape is "not a pairing code", not a crash.
+        assertNull(PairingCode.parse("deskvr://pair?host=%zz&port=80&code=123456"))
         assertNull(PairingCode.parse("deskvr://pair?host=1.2.3.4&port=99999&code=123456"))
         assertNull(PairingCode.parse("deskvr://pair?host=1.2.3.4&port=80"))
         assertNull(PairingCode.parse("deskvr://pair?host=1.2.3.4&port=80&code=12"))

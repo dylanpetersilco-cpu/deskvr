@@ -77,13 +77,16 @@ class RemoteHands(private val api: PcApi, private val controlPort: () -> Int) {
         val ended = java.util.concurrent.atomic.AtomicBoolean(false)
         try {
             val ws = api.openHands(controlPort(), object : WebSocketListener() {
-                override fun onMessage(webSocket: WebSocket, text: String) = handle(text)
+                override fun onMessage(webSocket: WebSocket, text: String) { if (socket == null || webSocket === socket) handle(text) }
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                     Log.w(TAG, "PC hand tracking link failed: ${t.message}")
                     ended.set(true)
                     // A link already dropped (cancelled after a stall) must not end a newer one.
                     if (webSocket === socket) lost(t.message ?: "link failed")
                 }
+                // The PC app closing says goodbye first; without answering, OkHttp never reports the link as closed
+                // and the phone would never connect again.
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(1000, null) }
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                     ended.set(true)
                     if (webSocket === socket) lost(reason.ifBlank { "closed ($code)" })
@@ -110,6 +113,7 @@ class RemoteHands(private val api: PcApi, private val controlPort: () -> Int) {
 
     fun close() {
         socket?.close(1000, "bye"); socket = null; state = State.OFF
+        inFlight.set(0); sentAt.clear()
     }
 
     private fun handle(text: String) {

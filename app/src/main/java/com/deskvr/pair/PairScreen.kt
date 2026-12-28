@@ -35,6 +35,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -84,9 +85,13 @@ fun PairScreen(
     val found = remember { mutableStateListOf<FoundPc>() }
     var chosen by remember { mutableStateOf<FoundPc?>(null) }
     var code by remember { mutableStateOf("") }
+    /** A code is being tried: the camera keeps running, but the same code isn't sent again meanwhile. */
+    var busy by remember { mutableStateOf(false) }
 
     /** Trades the 6-digit [code] for the PC's token (GET /pair), saves the connection, then checks it. */
     fun pair(host: String, port: Int, code: String, name: String, fingerprint: String = "") {
+        if (busy || paired) return
+        busy = true
         scope.launch {
             val label = name.ifBlank { host }
             status = "Pairing with $label…"
@@ -129,6 +134,9 @@ fun PairScreen(
                 }
             }
             status = msg
+            // Long enough to read the message and move the phone away before the code in view is tried again.
+            if (!paired) delay(4000)
+            busy = false
         }
     }
 
@@ -157,9 +165,13 @@ fun PairScreen(
             Text(status, style = MaterialTheme.typography.bodyLarge)
             if (hasCam && !paired) {
                 QrPreview(lifecycleOwner, Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(24.dp))) { text ->
-                    val p = PairingCode.parse(text)
-                    if (p == null) { status = "That QR code isn't from DeskVR-PC."; false }
-                    else { pair(p.host, p.port, p.code, p.name, p.fingerprint); true }
+                    // The camera stays on until pairing worked (then this preview goes away), so after a failed try the
+                    // code can simply be scanned again.
+                    if (!busy && !paired) {
+                        val p = PairingCode.parse(text)
+                        if (p == null) status = "That QR code isn't from DeskVR-PC."
+                        else pair(p.host, p.port, p.code, p.name, p.fingerprint)
+                    }
                 }
             } else if (!hasCam) {
                 OutlinedButton(onClick = { askCam.launch(Manifest.permission.CAMERA) }, shape = CircleShape) { Text("Allow the camera to scan") }
@@ -176,7 +188,7 @@ fun PairScreen(
                     Text("Type the 6-digit code shown under the QR code on ${pc.name}:", style = MaterialTheme.typography.bodyMedium)
                     OutlinedTextField(value = code, onValueChange = { code = it.filter(Char::isDigit).take(6) }, singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
-                    Button(enabled = code.length == 6, onClick = { pair(pc.address, pc.port, code, pc.name) }, shape = CircleShape) { Text("Pair") }
+                    Button(enabled = code.length == 6 && !busy, onClick = { pair(pc.address, pc.port, code, pc.name) }, shape = CircleShape) { Text("Pair") }
                 }
             }
             Spacer(Modifier.height(4.dp))
@@ -185,21 +197,24 @@ fun PairScreen(
     }
 }
 
-/** Camera preview that reports QR text; [onText] returns true to stop scanning. */
+/** Camera preview that reports QR text (main thread, again and again while a code is in view). */
 @Composable
-private fun QrPreview(owner: LifecycleOwner, modifier: Modifier, onText: (String) -> Boolean) {
+private fun QrPreview(owner: LifecycleOwner, modifier: Modifier, onText: (String) -> Unit) {
     val ctx = LocalContext.current
     val executor = remember { Executors.newSingleThreadExecutor() }
     val view = remember { PreviewView(ctx) }
+    val latestOnText by rememberUpdatedState(onText)
     DisposableEffect(Unit) {
+        var disposed = false
         val providerFuture = ProcessCameraProvider.getInstance(ctx)
         var provider: ProcessCameraProvider? = null
         providerFuture.addListener({
+            if (disposed) return@addListener // the screen closed before the camera was ready: don't turn it on
             val p = providerFuture.get()
             provider = p
             val preview = Preview.Builder().build().also { it.setSurfaceProvider(view.surfaceProvider) }
             val analyzer = QrAnalyzer { text ->
-                ContextCompat.getMainExecutor(ctx).execute { if (onText(text)) p.unbindAll() }
+                ContextCompat.getMainExecutor(ctx).execute { if (!disposed) latestOnText(text) }
             }
             val analysis = ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
                 .also { it.setAnalyzer(executor, analyzer) }
@@ -208,7 +223,7 @@ private fun QrPreview(owner: LifecycleOwner, modifier: Modifier, onText: (String
                 p.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
             } catch (_: Exception) { }
         }, ContextCompat.getMainExecutor(ctx))
-        onDispose { provider?.unbindAll(); executor.shutdown() }
+        onDispose { disposed = true; provider?.unbindAll(); executor.shutdown() }
     }
     AndroidView(factory = { view }, modifier = modifier)
 }

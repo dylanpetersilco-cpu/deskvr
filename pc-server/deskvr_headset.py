@@ -276,7 +276,7 @@ def start_apps(run=subprocess.run, now=time.monotonic) -> list[dict]:
             import json
             out = run(["powershell", "-NoProfile", "-Command",
                        "Get-StartApps | Select-Object Name, AppID | ConvertTo-Json -Compress"],
-                      capture_output=True, text=True, timeout=15, creationflags=0x08000000).stdout.strip()
+                      capture_output=True, text=True, errors="replace", timeout=15, creationflags=0x08000000).stdout.strip()
             data = json.loads(out) if out else []
             apps = [data] if isinstance(data, dict) else [a for a in data if isinstance(a, dict)]
         except Exception:  # noqa: BLE001

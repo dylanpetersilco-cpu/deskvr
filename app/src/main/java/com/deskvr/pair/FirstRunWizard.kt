@@ -83,7 +83,7 @@ fun FirstRunWizard(
                 }
                 1 -> {
                     StepHeader(2, "Camera and microphone")
-                    Body("The camera shows your room and finds your hands. The microphone is only used when you tap the voice typing key. Nothing is uploaded.")
+                    Body("The camera shows your room and finds your hands. The microphone is for voice typing, Jarvis (it listens on the phone itself) and the sound of your recordings.")
                     Body("Android may also ask about nearby devices or your local network: that lets the phone find your PC on Wi-Fi. Allow it.")
                     Next("Allow") { perms.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO) + com.deskvr.net.LocalNetwork.needed(ctx)) }
                     Skip { step = 2 }

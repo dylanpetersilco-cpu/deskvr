@@ -37,6 +37,8 @@ class JarvisContent(private val jarvis: JarvisController) : ScreenContent {
     override val title = "Jarvis"
     override val topRowFirst = true
     override val acceptsText = false
+    override var frameSerial = 0L
+        private set
     override var texture = 0
         private set
     private var texW = 0
@@ -94,6 +96,7 @@ class JarvisContent(private val jarvis: JarvisController) : ScreenContent {
         GLUtils.texSubImage2D(GLES30.GL_TEXTURE_2D, 0, 0, 0, bmp)
         GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
         bmp.recycle()
+        frameSerial++
     }
 
     override fun setResolution(resolution: ContentResolution) { if (resolution != res) { res = resolution; lastView = null } }

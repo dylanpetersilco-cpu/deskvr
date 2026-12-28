@@ -14,7 +14,7 @@ Usage:
 
 To swap an icon: change the Lucide name in ICONS below (or edit the subset JSON by hand) and re-run.
 """
-import json, os, sys, math
+import json, os, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SUBSET = os.path.join(ROOT, "design", "icons", "lucide-subset.json")

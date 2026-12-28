@@ -261,7 +261,9 @@ class App:
 
     def save_sharing(self):
         cfg = self.srv.cfg
-        cfg.disabled_monitors = [i for i, v in self.mon_vars.items() if not v.get()]
+        # A display that is switched off right now keeps its tick, so it isn't shared by surprise when it returns.
+        cfg.disabled_monitors = sorted([i for i in cfg.disabled_monitors if i not in self.mon_vars]
+                                       + [i for i, v in self.mon_vars.items() if not v.get()])
         cfg.share_windows = bool(self.win_var.get())
         self.srv.save()
 

@@ -276,16 +276,12 @@ class Handler(BaseHTTPRequestHandler):
         token = (q.get("token") or [self.headers.get("X-DeskVR-Token")])[0]
         if not common.token_ok(self.cfg.token, token):
             return self._deny(401, "bad token")
-        if url.path in ("/video", "/stream") and (q.get("monitor") or [None])[0]:
-            try:
-                if int(q["monitor"][0]) in self.cfg.disabled_monitors:
-                    return self._deny(403, "this display is not shared (ticked off in the DeskVR window)")
-            except ValueError:
-                pass
+        if url.path in ("/video", "/stream") and self._unshared_display(q):
+            return self._deny(403, "this display is not shared (ticked off in the DeskVR window)")
         if url.path == "/monitors":
             mons = list_monitors()
             data = json.loads(common.monitors_json(mons, self.cfg))
-            for entry, m in zip(data["monitors"], mons):
+            for entry, m in zip(data["monitors"], mons, strict=True):
                 entry["name"] = m.get("name", "")
                 entry["virtual"] = bool(m.get("virtual", False))
             # Keep Windows numbering (the index), but leave out displays you chose not to share.
@@ -369,6 +365,18 @@ class Handler(BaseHTTPRequestHandler):
         return self._deny(404, "not found")
 
     # ------------------------------------------------------------ display management from the headset
+
+    def _unshared_display(self, q) -> bool:
+        """True when this stream request would show a display you unticked in the DeskVR window. A request
+        without a usable display number is answered with display 1, so that one is checked then."""
+        if not self.cfg.disabled_monitors or common.parse_window_source((q.get("source") or [None])[0]) is not None:
+            return False
+        try:
+            index = int((q.get("monitor") or ["1"])[0])
+        except ValueError:
+            index = 1
+        return index in self.cfg.disabled_monitors or (
+            1 in self.cfg.disabled_monitors and not 1 <= index <= len(list_monitors()))
 
     def _monitor(self, q) -> dict | None:
         try:
@@ -1041,13 +1049,20 @@ def run_discovery(cfg: common.Config, stop: threading.Event) -> None:
             data, addr = sock.recvfrom(256)
         except socket.timeout:
             continue
+        except ConnectionResetError:
+            # Windows reports "the last answer could not be delivered" (a headset that already closed its
+            # socket) here, on the next receive. That used to end Find my PC until DeskVR was restarted.
+            continue
         except OSError:
             break
         if not common.is_private_client(addr[0]):
             continue
         if data.strip() == common.DISCOVERY_QUERY:
             open_ = 1 if (Handler.pair is not None and Handler.pair.open) else 0
-            sock.sendto(common.discovery_answer(cfg.port, open_, name), addr)
+            try:
+                sock.sendto(common.discovery_answer(cfg.port, open_, name), addr)
+            except OSError as e:  # that network just went away: keep answering the others
+                print("Find my PC: could not answer:", e)
 
 
 class Services:
@@ -1128,13 +1143,15 @@ class Services:
         if not self.servers:
             self.error = f"Port {cfg.port} is busy. Is DeskVR already running?"
             return False
+        # Only the addresses that worked: one that failed would stop hand tracking and mouse control on all of them.
+        listening = [srv.server_address[0] for srv in self.servers]
         threading.Thread(target=run_discovery, args=(cfg, self.stop_event), daemon=True).start()
         self.usb = usb.UsbLink([cfg.port, cfg.control_port])
         self.usb.start()
         self.hand_service = hands.HandService(APP_DIR, enabled=cfg.hands_on_pc)
         # Check (and fetch the model) early, so the first headset doesn't wait for it.
         threading.Thread(target=self.hand_service.available, daemon=True).start()
-        threading.Thread(target=run_ws_server, args=(cfg, self.hosts, ctx, self.hand_service), daemon=True).start()
+        threading.Thread(target=run_ws_server, args=(cfg, listening, ctx, self.hand_service), daemon=True).start()
         if cfg.headset_shortcuts:
             headset.ShortcutListener(EVENTS).start()
         for srv in self.servers:

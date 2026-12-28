@@ -164,6 +164,52 @@ def test_unshared_display_is_hidden_and_refused(running):
         server.Handler.cfg.disabled_monitors = []
 
 
+def test_unshared_display_1_is_not_sent_for_a_missing_or_wrong_number(running):
+    """A stream request without a usable display number falls back to display 1: also when that one is unticked."""
+    base, _ = running
+    server.Handler.cfg.disabled_monitors = [1]
+    try:
+        for query in ("", "&monitor=99", "&monitor=0", "&monitor=x"):
+            for path in ("video", "stream"):
+                with pytest.raises(urllib.error.HTTPError) as e:
+                    urllib.request.urlopen(f"{base}/{path}?token=tok123{query}", timeout=5)
+                assert e.value.code == 403, (path, query)
+    finally:
+        server.Handler.cfg.disabled_monitors = []
+
+
+def test_find_my_pc_survives_a_headset_that_left(monkeypatch):
+    """Windows raises ConnectionResetError on the receive after an answer that could not be delivered."""
+    stop = threading.Event()
+    sent = []
+
+    class FakeSock:
+        def __init__(self, *_a):
+            self.steps = iter([ConnectionResetError(10054, "reset"), c.DISCOVERY_QUERY, c.DISCOVERY_QUERY])
+
+        def setsockopt(self, *_a): pass
+        def bind(self, _a): pass
+        def settimeout(self, _t): pass
+
+        def recvfrom(self, _n):
+            step = next(self.steps, None)
+            if step is None:
+                stop.set()
+                raise TimeoutError
+            if isinstance(step, Exception):
+                raise step
+            return step, ("192.168.1.20", 5000)
+
+        def sendto(self, data, _addr):
+            sent.append(data)
+            if len(sent) == 1:
+                raise OSError("network unreachable")
+
+    monkeypatch.setattr(server.socket, "socket", FakeSock)
+    server.run_discovery(c.Config(), stop)
+    assert len(sent) == 2
+
+
 def test_windowed_exe_without_console_still_answers(tmp_path, monkeypatch):
     """DeskVR-PC.exe has no console, so sys.stdout/sys.stderr start as None. Request logging used
     sys.stderr.write and dropped every connection; the exe answered nothing. Reproduce that start-up

@@ -59,6 +59,10 @@ class DexDisplayContent(
     private val texMatrix = FloatArray(16)
     private val frameAvailable = AtomicBoolean(false)
     @Volatile private var hasFrame = false
+    /** A picture was taken from the display but not copied yet (it arrived while the screen was out of view). */
+    private var copyPending = false
+    override var frameSerial = 0L
+        private set
     @Volatile private var statusText: String? = "Starting the phone display…"
     @Volatile private var panelAspect = 0f
     @Volatile private var downTime = 0L
@@ -163,15 +167,17 @@ class DexDisplayContent(
 
     override fun updateGl(nowMs: Long, inView: Boolean) {
         val st = surfaceTexture ?: return
-        if (!frameAvailable.getAndSet(false)) return
         try {
-            st.updateTexImage()
-            if (!inView && hasFrame) return
+            // The copy waits until the screen is looked at: an app that then stands still draws no newer picture.
+            if (frameAvailable.getAndSet(false)) { st.updateTexImage(); copyPending = true }
+            if (!copyPending || (!inView && hasFrame)) return
             st.getTransformMatrix(texMatrix)
             copier?.ensure(spec.width, spec.height)
             copier?.copy(oesTex, texMatrix)
             if (!hasFrame) rebuilds = 0 // the display works again
             hasFrame = true
+            copyPending = false
+            frameSerial++
             if (statusText?.startsWith("Opening") == true || statusText?.startsWith("Starting") == true) statusText = null
         } catch (e: Exception) {
             Log.w(TAG, "updateTexImage failed: ${e.message}")
@@ -277,7 +283,7 @@ class DexDisplayContent(
         surface?.release(); surface = null
         surfaceTexture?.release(); surfaceTexture = null
         GlUtil.deleteTexture(oesTex); oesTex = 0
-        hasFrame = false
+        hasFrame = false; copyPending = false
     }
 
     companion object {

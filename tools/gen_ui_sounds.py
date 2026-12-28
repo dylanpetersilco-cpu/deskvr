@@ -53,7 +53,7 @@ def whoosh(dur, peak_at, f_lo, f_hi, chord, gain, seed):
     rnd = random.Random(seed)
     n = int(RATE * dur); out = []; lp = 0.0; lp2 = 0.0; phases = [0.0] * len(chord)
     for i in range(n):
-        t = i / RATE; x = t / dur
+        t = i / RATE
         # swell: rises to the peak, then decays (the wave passing you)
         sw = (t / peak_at) ** 2 if t < peak_at else math.exp(-(t - peak_at) * 3.2)
         cutoff = f_lo + (f_hi - f_lo) * (sw ** 0.7)

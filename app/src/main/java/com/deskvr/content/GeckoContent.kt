@@ -46,7 +46,7 @@ class GeckoContent(
 
     private var oesTex = 0
     private var surfaceTexture: SurfaceTexture? = null
-    private var surface: Surface? = null
+    @Volatile private var surface: Surface? = null
     private var copier: TextureCopier? = null
     @Volatile private var frameAvailable = false
     private var res = ContentResolution(1920, 1080)
@@ -56,6 +56,8 @@ class GeckoContent(
     /** When pointer(DOWN) was called (GL thread), to time the matching UP. */
     private var downCallMs = 0L
     private var hasFrame = false
+    override var frameSerial = 0L
+        private set
 
     @Volatile override var currentUrl: String = startUrl
         private set
@@ -82,6 +84,7 @@ class GeckoContent(
     }
 
     private fun openSession(s: Surface, w: Int, h: Int) {
+        if (surface !== s) return // the screen was closed before the page could open
         val settings = GeckoSessionSettings.Builder()
             .usePrivateMode(false)
             .viewportMode(GeckoSessionSettings.VIEWPORT_MODE_MOBILE)
@@ -107,7 +110,7 @@ class GeckoContent(
         gs.setFocused(true)
         val d = gs.acquireDisplay()
         d.surfaceChanged(GeckoDisplay.SurfaceInfo.Builder(s).size(w, h).build())
-        gs.loadUri(startUrl)
+        gs.loadUri(currentUrl)
         session = gs
         display = d
     }
@@ -119,8 +122,11 @@ class GeckoContent(
         try {
             st.updateTexImage()
             st.getTransformMatrix(texMatrix)
+            // Resized here, not in setResolution: a resized copy is empty until the page draws again (a black blink).
+            copier?.ensure(res.width, res.height)
             copier?.copy(oesTex, texMatrix)
             hasFrame = true
+            frameSerial++
         } catch (e: Exception) {
             Log.w(TAG, "updateTexImage failed: ${e.message}")
         }
@@ -130,7 +136,6 @@ class GeckoContent(
         if (resolution == res) return
         res = resolution
         surfaceTexture?.setDefaultBufferSize(res.width, res.height)
-        copier?.ensure(res.width, res.height)
         val s = surface ?: return
         val w = res.width; val h = res.height
         main.post { display?.surfaceChanged(GeckoDisplay.SurfaceInfo.Builder(s).size(w, h).build()) }
@@ -195,9 +200,10 @@ class GeckoContent(
     }
 
     override fun releaseGl() {
-        val s = session; val d = display
-        session = null; display = null
         main.post {
+            // Read here, on the main thread: a page still waiting to open when the screen closes was leaked before.
+            val s = session; val d = display
+            session = null; display = null
             try {
                 d?.surfaceDestroyed()
                 if (s != null && d != null) s.releaseDisplay(d)
@@ -208,6 +214,7 @@ class GeckoContent(
         surfaceTexture?.release(); surfaceTexture = null
         surface?.release(); surface = null
         GlUtil.deleteTexture(oesTex); oesTex = 0
+        hasFrame = false; frameAvailable = false
     }
 
     companion object {

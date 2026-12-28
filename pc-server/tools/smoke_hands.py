@@ -17,7 +17,8 @@ from PIL import Image
 
 
 async def main(cfg_path: str, photo: str) -> int:
-    cfg = json.load(open(cfg_path, encoding="utf-8"))
+    with open(cfg_path, encoding="utf-8") as f:  # noqa: ASYNC230  (nothing else runs yet)
+        cfg = json.load(f)
     ctx = ssl.create_default_context()
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE  # CI only: the exe's own self-made certificate

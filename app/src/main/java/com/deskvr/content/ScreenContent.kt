@@ -18,6 +18,12 @@ interface ScreenContent {
     /** True if the texture's first row is the TOP of the image (bitmap uploads). */
     val topRowFirst: Boolean
     val title: String
+    /**
+     * Goes up each time the picture in [texture] changes (GL thread). The view is drawn again only when
+     * something changed (FrameGate), so a content must count every new picture. Negative: not counted,
+     * then a new picture is assumed on every frame.
+     */
+    val frameSerial: Long get() = -1L
     val currentUrl: String get() = ""
     val canGoBack: Boolean get() = false
     val acceptsText: Boolean get() = true

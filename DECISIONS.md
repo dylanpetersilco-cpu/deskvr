@@ -1073,6 +1073,15 @@ setting; DynamicResolution still steps in only when the phone is already slow or
   Needs a phone A/B: if CPU inference is slower than ~30 ms or the phone is hotter, flip the default back.
 - H4. ARCore path never sends the same camera picture to the hand model twice (the render loop runs up to 4
   times per camera frame).
+- H5 (22 Dec). The eyes are drawn again only when their picture would change (core FrameGate, unit-tested). With
+  position tracking the view turns with the ~30 Hz camera picture while the loop runs at up to 120 Hz, so most
+  frames redrew exactly the same picture at 1.5x per eye. Those frames now only repeat the lens pass on the kept
+  eye pictures. Drawn at once: head moved a quarter of a rendered pixel or 0.2 mm, new camera frame, any change in
+  the glass UI (fingerprint of its vertices), hands, screens or settings. New pictures inside screens alone redraw
+  at most ~60-70 times a second (videos are at most 60). Always drawn: virtual places, recording, the floating
+  camera, the tabletop. No resolution, refresh rate or feature changes. Anything new that VrScene.renderEye draws
+  must be added to eyesChanged(). Calculated, NOT measured on the phone; the perf report has the new line "eye
+  pictures drawn per second" next to "frame rate (fps)".
 - Measuring on the phone: the perf report already records battery temperature (C), thermal status, fps, GPU
   busy, render scale, hand inference ms; it now also records "hand model rate allowed now". Compare a 10-minute
   session against the 18 Dec numbers above.

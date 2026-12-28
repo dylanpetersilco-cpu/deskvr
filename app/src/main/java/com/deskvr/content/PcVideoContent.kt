@@ -55,6 +55,10 @@ class PcVideoContent(
     private val texMatrix = FloatArray(16)
     private val frameAvailable = AtomicBoolean(false)
     @Volatile private var hasFrame = false
+    /** A picture was taken from the decoder but not copied yet (it arrived while the screen was out of view). */
+    private var copyPending = false
+    override var frameSerial = 0L
+        private set
     @Volatile private var running = false
     @Volatile private var statusText: String? = "Connecting to PC…"
     @Volatile private var requested = ContentResolution(1920, 1080)
@@ -97,6 +101,7 @@ class PcVideoContent(
             if (!api.configured) { statusText = "Set the PC address in Settings"; sleep(2000); continue }
             if (paused) { synchronized(wake) { try { wake.wait(1000) } catch (_: InterruptedException) {} }; continue }
             var codec: MediaCodec? = null
+            lastPtsUs = Long.MIN_VALUE // the PC's clock may have been set back since the last stream
             try {
                 val res = requested
                 try { api.ensureClockSynced() } catch (_: Exception) {}
@@ -257,15 +262,18 @@ class PcVideoContent(
             // resizing it here showed an empty (black) texture until the new decoder's first frame.
         }
         // The decoder keeps running out of view (H.264 frames depend on each other); only the copy is skipped.
-        if (!frameAvailable.getAndSet(false)) return
+        // The copy waits until the screen is looked at: a display that then stands still sends no newer picture,
+        // so forgetting it would leave the old one up.
         try {
-            st.updateTexImage()
-            if (!inView && hasFrame) return
+            if (frameAvailable.getAndSet(false)) { st.updateTexImage(); copyPending = true }
+            if (!copyPending || (!inView && hasFrame)) return
             st.getTransformMatrix(texMatrix)
             if (streamSize.first > 0) {
                 copier?.ensure(streamSize.first, streamSize.second)
                 copier?.copy(oesTex, texMatrix)
                 hasFrame = true
+                copyPending = false
+                frameSerial++
             }
         } catch (e: Exception) {
             Log.w(TAG, "updateTexImage failed: ${e.message}")
@@ -353,7 +361,7 @@ class PcVideoContent(
         surface?.release(); surface = null
         surfaceTexture?.release(); surfaceTexture = null
         GlUtil.deleteTexture(oesTex); oesTex = 0
-        hasFrame = false
+        hasFrame = false; copyPending = false
     }
 
     private fun sleep(ms: Long) { try { Thread.sleep(ms) } catch (_: InterruptedException) {} }

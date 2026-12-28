@@ -225,7 +225,11 @@ class VrActivity : ComponentActivity(), SceneHost {
         hands.remote?.close()
         hands.close()
         dictation.release()
-        glView.queueEvent { scene.release() }
+        // The GL thread ends as soon as the view is taken off the window, right after this: wait for the
+        // scene to be closed (microphone, encoder, PC links), or it could end before it got there.
+        val released = java.util.concurrent.CountDownLatch(1)
+        glView.queueEvent { try { scene.release() } finally { released.countDown() } }
+        if (!released.await(600, java.util.concurrent.TimeUnit.MILLISECONDS)) Log.w(TAG, "scene not released in time")
         // Leaving VR (DeX mode, or PC mode with the phone screen open): the helper removes its phone
         // displays (and closes the apps on them), so nothing keeps drawing in the background.
         if (isFinishing) { com.deskvr.content.DexDisplayContent.forgetAll(); com.deskvr.dex.DexBridge.shutdown() }
