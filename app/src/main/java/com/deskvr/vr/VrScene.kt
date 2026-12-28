@@ -3794,6 +3794,8 @@ class VrScene(
         }
         home.sign(sig, pics)
         for ((point, _, progress) in pushRings.values) sig.add(point).add(progress)
+        // The room outline glows on a slow pulse and grows as new pieces are scanned (~30 updates a second).
+        if (roomOutlineAlpha() > 0.01f) sig.add(nowMs / 33)
         // Moving by themselves: a doorway you lean through, a virtual place, the recording light, the floating camera, the tabletop model.
         val always = uncounted || step.active || (envShown() && backdrop.value <= 0.999f) || recorder != null || tpCam.placed || tabletop.open
         val turn = com.deskvr.core.render.FrameGate.quarterPixelRad(s.fovDeg.toFloat(), eyeWidth)
