@@ -330,6 +330,17 @@ class VrScene(
 
     @Volatile private var pcInfo: PcInfo? = null
     private var headQ = Quat.IDENTITY
+    /**
+     * The head's rotation when the camera picture now on view (and the hand frames from it) was taken. The view
+     * itself turns with the motion sensor ([headQ], predicted to the moment the frame is shown); the camera
+     * picture and camera-space hands are placed with this, so they stay where they were seen (DECISIONS 143).
+     */
+    private var camQ = Quat.IDENTITY
+    private val camLockedVP = FloatArray(16)
+    private val camModel = FloatArray(16)
+    private val camTmp = FloatArray(16)
+    private var viewLagMaxDeg = 0f
+    private var viewLagLogMs = 0L
     /** The hand look to bring back when the PC's ghost-hands shortcut shows hands again. */
     private var lookBeforeHiding = HandLook.ANIMATED
 
@@ -563,16 +574,20 @@ class VrScene(
             // screen, not the rotation sensor's (which is ~50-100 ms ahead of the camera picture). Otherwise
             // the room in the passthrough lags behind while the screens don't, so on Dylan's S23 the screens
             // looked as if they moved with him. Rotated into DeskVR's world by the measured heading difference.
+            // The camera's own orientation is ~50-100 ms behind the motion sensor and updates ~30 times a
+            // second. It used to turn the whole VIEW, so every virtual thing (screens, places, the dock) was
+            // dragged along with each head turn and then caught up: the world "bent as he moved" (28 Dec,
+            // DECISIONS 143). Now the view turns with the sensor, and only the camera picture and the hands seen
+            // in it are placed with the camera's orientation, so they still line up with the room.
             val arRot = ar.lastRotation
             val off = positionFusion.headingOffset
-            if (pose != null && arRot != null && !off.isNaN()) {
-                headQ = (Quat.fromYaw(off) * arRot).normalized()
-                headYaw = headQ.yaw(); headPitch = headQ.pitch()
-            }
+            camQ = if (pose != null && arRot != null && !off.isNaN()) (Quat.fromYaw(off) * arRot).normalized() else headQ
         } else {
             headPos = Vec3.ZERO
+            camQ = headQ
             passthrough.update()
         }
+        noteViewLag(nowMs)
         // Pinned screens follow their room anchors (they hold still if tracking is lost).
         if (roomPins.update(arCamera, positionFusion, screens, { grabs.isHeld(it) }, dt, nowMs)) layoutDirty = true
         processHandFrame(nowMs)
@@ -876,14 +891,14 @@ class VrScene(
             val aim = h.predictedAt(shownMs + settings.gestures.predictionMs.toLong()) ?: shown
             val (tx, ty) = HandRuntime.pinchPoint(aim)
             h.rawPinch = tx to ty
-            h.touchRay = TouchRay.build(tx, ty, geom, cal, headQ, headPos)
+            h.touchRay = TouchRay.build(tx, ty, geom, cal, camQ, headPos)
             val (fx, fy) = HandRuntime.twoFingerPoint(aim)
-            h.scrollRay = TouchRay.build(fx, fy, geom, cal, headQ, headPos)
+            h.scrollRay = TouchRay.build(fx, fy, geom, cal, camQ, headPos)
             val (px, py) = HandRuntime.palmPoint(aim)
-            h.palmRay = TouchRay.build(px, py, geom, cal, headQ, headPos)
+            h.palmRay = TouchRay.build(px, py, geom, cal, camQ, headPos)
             val (sx, sy) = HandRuntime.palmPoint(shown)
-            h.steadyRay = TouchRay.build(sx, sy, geom, cal, headQ, headPos)
-            h.world = projector?.landmarksInWorld(shown, headQ, headPos)
+            h.steadyRay = TouchRay.build(sx, sy, geom, cal, camQ, headPos)
+            h.world = projector?.landmarksInWorld(shown, camQ, headPos)
             if (animated && !debugMask) {
                 h.mask = null; h.frontMask = null
                 if (buildHandMesh(h, shown, geom, cal)) { meshReady += h.hand; meshBuiltMs[h.hand] = SystemClock.uptimeMillis() }
@@ -958,7 +973,7 @@ class VrScene(
             val rel = (proj?.relativeDepth(lm, i, depth) ?: 0f).let { if (it.isFinite()) it.coerceIn(-0.08f, 0.08f) else 0f }
             val d = (depth + rel).coerceAtLeast(0.08f)
             val k = d / (-dir.z).coerceAtLeast(0.2f)
-            pts[i] = headPos + headQ.rotate(dir * k)
+            pts[i] = headPos + camQ.rotate(dir * k)
             if (!pts[i].x.isFinite() || !pts[i].y.isFinite() || !pts[i].z.isFinite()) return false
         }
         if (!handMeshes.getValue(h.hand).build(pts)) return false
@@ -3335,6 +3350,31 @@ class VrScene(
         else showMessage("Saved: view width %.0f°, lens shape %.2f".format(settings.fovDeg, settings.k1), nowMs, icon = "check")
     }
 
+    /**
+     * [camLockedVP] = projection x eye x view (sensor) x the camera's orientation: draws something given in the
+     * camera's own space (the camera picture, camera-space hand shapes) where the camera saw it (DECISIONS 143).
+     * Without position tracking camQ == headQ and this equals the plain head-locked matrix.
+     */
+    private fun setCamLocked(projection: FloatArray) {
+        Matrix.multiplyMM(camTmp, 0, eyeT, 0, rot, 0)
+        camQ.toMatrix(camModel)
+        Matrix.multiplyMM(view, 0, camTmp, 0, camModel, 0)
+        Matrix.multiplyMM(camLockedVP, 0, projection, 0, view, 0)
+        // Leave [view] as the world view for anything after this.
+        Matrix.multiplyMM(view, 0, eyeT, 0, rot, 0)
+        if (headPos != Vec3.ZERO) Matrix.translateM(view, 0, -headPos.x, -headPos.y, -headPos.z)
+    }
+
+    /** Evidence, every 5 s: how far the camera's orientation trails the motion sensor (the old view lag). */
+    private fun noteViewLag(nowMs: Long) {
+        val deg = Math.toDegrees(com.deskvr.core.render.FrameGate.angle(headQ, camQ).toDouble()).toFloat()
+        if (deg.isFinite() && deg > viewLagMaxDeg) viewLagMaxDeg = deg
+        if (nowMs - viewLagLogMs >= 5000L) {
+            if (viewLagLogMs > 0L && arCamera?.running == true) Log.i(TAG, "View lag: camera orientation up to %.1f deg behind the motion sensor (view follows the sensor)".format(viewLagMaxDeg))
+            viewLagLogMs = nowMs; viewLagMaxDeg = 0f
+        }
+    }
+
     /** Where the lens-check grid was put: straight ahead (level) when it was turned on. */
     private var lensGridYaw = 0f
     private var lensGridOrigin = Vec3.ZERO
@@ -3686,7 +3726,7 @@ class VrScene(
         }
         if (RenderLayer.TOUCH_RIPPLES in plan) HandsGlass.composeRipples(ctx, ripples)
         if (calib.active) {
-            val dot = calib.currentDot?.let { (x, y) -> headPos + headQ.rotate(passGeometry().directionFor(x, y)) * 0.6f }
+            val dot = calib.currentDot?.let { (x, y) -> headPos + camQ.rotate(passGeometry().directionFor(x, y)) * 0.6f }
             CalibrationGlass.compose(ctx, dot, calib.instruction, calib.progress(nowMs), headQ)
         }
         worldEnd = b.vertexCount
@@ -3740,6 +3780,7 @@ class VrScene(
             if (headPos != Vec3.ZERO) Matrix.translateM(view, 0, -headPos.x, -headPos.y, -headPos.z)
             Matrix.multiplyMM(draw.viewProj, 0, proj, 0, view, 0)
             Matrix.multiplyMM(headLockedVP, 0, proj, 0, eyeT, 0)
+            setCamLocked(proj)
             target.bind()
             renderEye(nowMs)
             if (recorder != null) drawRecordingDot(nowMs)
@@ -3782,6 +3823,7 @@ class VrScene(
         val pics = contentSig.reset()
         sig.add(settingsSerial).add(passthrough.hasFrame).add(if (backdrop.value > 0.999f) 0L else passthrough.frameSerial).add(passthrough.oesTexture)
         sig.add(g?.batch?.signature ?: 0L).add(worldEnd).add(homeEnd).add(g?.blurReady == true).add(g?.blurEnabled == true)
+        sig.add(camQ.w).add(camQ.x).add(camQ.y).add(camQ.z)
         sig.add(roomFade.roomVisibility).add(backdrop.value).add(home.yaw).add(veil()).add(lensCheck).add(debugMask).add(plan.hashCode())
         var uncounted = false
         for (e in screens) {
@@ -4299,7 +4341,7 @@ class VrScene(
         if (passthrough.hasFrame && !envShown()) {
             val pr = FloatArray(4).also { computePassRect(it) }
             roomPano.capture(draw, passthrough.oesTexture, passthrough.texMatrix,
-                WorldRect(Vec3(pr[0], pr[1], -20f), Vec3.RIGHT, Vec3.UP, pr[2] / 2f, pr[3] / 2f), headQ)
+                WorldRect(Vec3(pr[0], pr[1], -20f), Vec3.RIGHT, Vec3.UP, pr[2] / 2f, pr[3] / 2f), camQ)
         }
     }
 
@@ -4478,6 +4520,7 @@ class VrScene(
         if (headPos != Vec3.ZERO) Matrix.translateM(view, 0, -headPos.x, -headPos.y, -headPos.z)
         Matrix.multiplyMM(draw.viewProj, 0, recProj, 0, view, 0)
         Matrix.multiplyMM(headLockedVP, 0, recProj, 0, eyeT, 0)
+        setCamLocked(recProj)
     }
 
     /**
@@ -4550,7 +4593,7 @@ class VrScene(
         val pr = FloatArray(4).also { computePassRect(it) }
         val rect = WorldRect(Vec3(pr[0], pr[1], -20f), Vec3.RIGHT, Vec3.UP, pr[2] / 2f, pr[3] / 2f)
         draw.texturedRect(rect, passthrough.oesTexture, oes = true, alpha = alpha,
-            texMatrix = passthrough.texMatrix, vFlip = false, mvp = headLockedVP)
+            texMatrix = passthrough.texMatrix, vFlip = false, mvp = camLockedVP)
     }
 
     private val tint = FloatArray(4)
@@ -4589,14 +4632,14 @@ class VrScene(
                     // picture of the hand was behind the screen, so the hand looked behind the monitor.
                     // 85% solid: clearly in front, the screen still faintly shows through.
                     draw.handMask(h.frontMask ?: m, geom, passthrough.uprightAspect, passthrough.oesTexture, passthrough.texMatrix,
-                        REAL_HAND_IN_FRONT_ALPHA, headLockedVP)
+                        REAL_HAND_IN_FRONT_ALPHA, camLockedVP)
                     // A light outline on top so the hand's edge reads against any picture; brighter while holding.
                     draw.handMask(m, geom, passthrough.uprightAspect, passthrough.oesTexture, passthrough.texMatrix,
-                        1f, headLockedVP, ghostFill = if (holding) 0.15f else 0f)
+                        1f, camLockedVP, ghostFill = if (holding) 0.15f else 0f)
                 } else {
                     // No camera picture (passthrough off): the ghost shape only. A held window makes it more solid.
                     val fill = if (holding) (settings.ghostHandOpacity + 0.15f).coerceAtMost(1f) else settings.ghostHandOpacity
-                    draw.handMask(m, geom, passthrough.uprightAspect, passthrough.oesTexture, passthrough.texMatrix, 1f, headLockedVP,
+                    draw.handMask(m, geom, passthrough.uprightAspect, passthrough.oesTexture, passthrough.texMatrix, 1f, camLockedVP,
                         ghostFill = fill)
                 }
             }
@@ -4609,9 +4652,9 @@ class VrScene(
         for (h in hands.values) {
             val m = h.mask ?: continue
             val tintCol = if (debugMask) (if (grabs.held(h.hand) != null) DEBUG_GRAB_TINT else DEBUG_MASK_TINT) else null
-            draw.handMask(if (debugMask) m else (h.frontMask ?: m), geom, passthrough.uprightAspect, passthrough.oesTexture, passthrough.texMatrix, 1f, headLockedVP, tintCol)
+            draw.handMask(if (debugMask) m else (h.frontMask ?: m), geom, passthrough.uprightAspect, passthrough.oesTexture, passthrough.texMatrix, 1f, camLockedVP, tintCol)
             // The same light outline as ghost hands, so the hand reads as in front of a screen.
-            if (!debugMask) draw.handMask(m, geom, passthrough.uprightAspect, passthrough.oesTexture, passthrough.texMatrix, 1f, headLockedVP, ghostFill = 0f)
+            if (!debugMask) draw.handMask(m, geom, passthrough.uprightAspect, passthrough.oesTexture, passthrough.texMatrix, 1f, camLockedVP, ghostFill = 0f)
         }
     }
 

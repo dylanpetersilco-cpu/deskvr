@@ -1218,3 +1218,18 @@ world slides and stretches against the head on every turn, which a recording can
 has a "View width" slider (60-120 degrees, settings fovDeg, saved like any slider), and the Lens check grid is
 fixed in the room where you were facing when it opened (was head-locked), so turning the head shows a width
 mismatch (the grid slides) as well as a lens-shape mismatch (lines bow). Log "Lens check: ... view width N".
+
+## 143. The view turns with the motion sensor again; only the camera picture uses the camera's orientation (28 Dec)
+Cause of "the whole place bends as I move" (still there after flat screens, 28 Dec). Since 10 Dec, with position
+tracking on, the WHOLE VIEW turned with ARCore's camera orientation, which arrives ~30 times a second and
+50-100 ms behind the head (the motion sensor's is ~5 ms, ~200 a second, plus prediction). That was done so the
+camera picture and the screens agreed, but it meant every virtual thing (screens, places, dock, Home) was dragged
+along with each head turn and caught up afterwards in 30 Hz steps. Model (core ViewLagTest, the app's own
+HeadPosePredictor, natural 30-degree look-around): camera-driven view slips the world up to 14.9 degrees (mean 8.3);
+sensor-driven 0.23 (mean 0.13). It cannot show in a recording, which is drawn from the same lagging pose.
+Fix, the way Quest passthrough works: the view uses the sensor ([headQ], predicted to display time); the camera
+picture, the camera-space hand shapes, hand rays/landmarks, the calibration dot and the room capture are placed
+with the camera's own orientation for that picture ([camQ] = heading offset x ARCore rotation) through
+camLockedVP = proj x eye x view x R(camQ). So the room picture stays where it was seen and everything virtual
+stays fixed. Without tracking camQ == headQ (no change). Hardware check: log line every 5 s
+"View lag: camera orientation up to N deg behind the motion sensor" (N while turning = how far the world used to slip).
