@@ -212,6 +212,41 @@ class StepThroughGiantRoomTest {
         assertTrue(obj.size / 2 < room.solidVoxelCount * 12)
     }
 
+    /**
+     * DECISIONS 144, the 31 Dec recording: a mass of magenta boxes round the dock and screens. Replays a hand
+     * sweeping to and fro 0.4 m in front of the camera (as when pinching the dock) while the camera also sees a
+     * wall 2.5 m away, at the real rate of four depth reads a second for 20 s.
+     */
+    @Test fun yourOwnHandsLeaveNoCloudOfBoxes() {
+        val room = RoomOutline()
+        val wall = (0..20).flatMap { i -> (0..10).map { j -> Vec3(-1f + i * 0.1f, -0.5f + j * 0.1f, -2.5f) } }
+        var near = 0
+        for (read in 0 until 80) {
+            val hx = -0.3f + 0.6f * ((read % 10) / 9f)
+            val hand = (0..6).flatMap { i -> (0..4).map { j -> Vec3(hx + i * 0.02f, -0.2f + j * 0.02f, -0.4f) } }
+            room.addPoints(hand + wall, Vec3.ZERO, read * 250L)
+        }
+        val obj = room.lines()[RoomOutline.Kind.OBJECT].orEmpty()
+        near = obj.count { it.length() < 0.7f } / 2
+        println("Room outline, hand sweep 20 s: $near box edges at arm's length, ${room.solidVoxelCount} boxes in all")
+        assertTrue(near == 0, "no boxes at arm's length, found $near edges")
+        assertTrue(room.solidVoxelCount > 0, "the wall is still there")
+    }
+
+    @Test fun somethingThatMovedAwayIsClearedWhenSeenThrough() {
+        val room = RoomOutline()
+        val chair = (0..3).flatMap { i -> (0..3).map { j -> Vec3(-0.12f + i * 0.08f, -0.12f + j * 0.08f, -1.5f) } }
+        repeat(6) { room.addPoints(chair, Vec3.ZERO, 0L) }
+        val had = room.solidVoxelCount
+        assertTrue(had > 0)
+        // The chair is wheeled away: the camera now sees the wall behind where it stood.
+        val wallBehind = (0..12).flatMap { i -> (0..12).map { j -> Vec3(-0.3f + i * 0.05f, -0.3f + j * 0.05f, -3f) } }
+        repeat(6) { room.addPoints(wallBehind, Vec3.ZERO, 1000L) }
+        val left = room.lines()[RoomOutline.Kind.OBJECT].orEmpty().count { it.z > -2f } / 2
+        println("Room outline, chair moved away: $left of its box edges left")
+        assertTrue(left == 0, "no ghost of the chair, found $left edges")
+    }
+
     @Test fun pointsOnAWallDontDoubleTheWallOutline() {
         val room = RoomOutline()
         val wall = listOf(Vec3(-2f, -1.2f, -2f), Vec3(2f, -1.2f, -2f), Vec3(2f, 1.2f, -2f), Vec3(-2f, 1.2f, -2f))

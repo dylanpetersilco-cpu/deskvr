@@ -1233,3 +1233,14 @@ with the camera's own orientation for that picture ([camQ] = heading offset x AR
 camLockedVP = proj x eye x view x R(camQ). So the room picture stays where it was seen and everything virtual
 stays fixed. Without tracking camQ == headQ (no change). Hardware check: log line every 5 s
 "View lag: camera orientation up to N deg behind the motion sensor" (N while turning = how far the world used to slip).
+
+## 144. Room outline: your own hands and arms are not the room; seen-through boxes are cleared (1 Jan)
+Dylan's 31 Dec recording (test-0bb81ae, Jarvis place) shows the "warping": a mass of magenta wire boxes filling
+the space round the dock and the Jarvis screen, changing shape as he moves. That is the room outline (RR1-RR4):
+depth points were kept from 15 cm out, and a box counted after 3 sightings (under a second at four reads a second)
+and was only ever forgotten when 6000 had piled up. His hands and arms are in front of the camera all the time
+while he gestures at the dock, so every gesture left a trail of boxes right where he was looking. Replay (core
+StepThroughGiantRoomTest, a hand sweeping 0.4 m out for 20 s with a wall behind): 137 box edges at arm's length
+before, 0 after. Fix: depth points nearer than 0.8 m are ignored (MIN_RANGE_M), and every depth ray takes 2
+sightings off each box it passes through (carve), so a hand, a passer-by or a moved chair leaves no ghost (chair
+test: all its boxes gone once the wall behind is seen). Surfaces (desk top, floor, walls) are unchanged.

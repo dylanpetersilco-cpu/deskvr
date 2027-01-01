@@ -42,10 +42,19 @@ class RoomOutline {
         version++
     }
 
-    /** Depth points (ARCore world, metres) seen at [nowMs]. Points beyond [MAX_RANGE_M] of [eye] are ignored. */
+    /**
+     * Depth points (ARCore world, metres) seen at [nowMs] from [eye]. Points beyond [MAX_RANGE_M] are ignored, and so
+     * are points nearer than [MIN_RANGE_M]: that is your own hands, arms and lap, which are in front of the camera
+     * all the time while you gesture and used to pile up into a cloud of boxes right where the dock and screens are
+     * (31 Dec recording, DECISIONS 144). Every point also clears the boxes its ray passed through on the way
+     * ([carve]): if the camera sees the wall through a spot, nothing is standing there any more, so a hand, a person
+     * walking by or a chair that moved leaves no ghost behind.
+     */
     fun addPoints(points: List<Vec3>, eye: Vec3, nowMs: Long) {
         for (p in points) {
-            if (p.distanceTo(eye) > MAX_RANGE_M) continue
+            val dist = p.distanceTo(eye)
+            if (dist > MAX_RANGE_M || dist < MIN_RANGE_M || !dist.isFinite()) continue
+            carve(eye, p, dist)
             val k = key(p)
             val v = voxels.getOrPut(k) { Voxel(0, nowMs) }
             val was = v.hits
@@ -60,6 +69,28 @@ class RoomOutline {
             dirtyVoxels = true
         }
         if (dirtyVoxels) { dirtyVoxels = false; version++ }
+    }
+
+    /** Seen straight through: boxes on the ray from [eye] to just short of [p] lose [CARVE_HITS] sightings. */
+    private fun carve(eye: Vec3, p: Vec3, dist: Float) {
+        val dir = (p - eye) / dist
+        val end = dist - VOXEL_M * 1.5f
+        var t = MIN_RANGE_M * 0.5f
+        var last = Long.MIN_VALUE
+        while (t < end) {
+            val k = key(eye + dir * t)
+            if (k != last) {
+                last = k
+                val v = voxels[k]
+                if (v != null) {
+                    val was = v.hits
+                    v.hits -= CARVE_HITS
+                    if (v.hits <= 0) voxels.remove(k)
+                    if (was >= MIN_HITS && v.hits < MIN_HITS) dirtyVoxels = true
+                }
+            }
+            t += VOXEL_M * 0.5f
+        }
     }
 
     fun clear() { voxels.clear(); surfaces = emptyList(); version++ }
@@ -158,6 +189,10 @@ class RoomOutline {
         const val MAX_HITS = 50
         const val MAX_VOXELS = 6000
         const val MAX_RANGE_M = 4.0f
+        /** Nearer than this is you (hands, arms, lap), not the room. */
+        const val MIN_RANGE_M = 0.8f
+        /** Sightings a box loses each time the camera sees straight through it. */
+        const val CARVE_HITS = 2
         const val GRID_M = 0.30f
         const val MAX_GRID_POINTS = 20000
 
