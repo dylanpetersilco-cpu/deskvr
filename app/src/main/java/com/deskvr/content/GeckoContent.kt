@@ -46,14 +46,18 @@ class GeckoContent(
 
     private var oesTex = 0
     private var surfaceTexture: SurfaceTexture? = null
-    private var surface: Surface? = null
+    @Volatile private var surface: Surface? = null
     private var copier: TextureCopier? = null
     @Volatile private var frameAvailable = false
     private var res = ContentResolution(1920, 1080)
     private val throttle = UpdateThrottle(100)
     private val texMatrix = FloatArray(16)
     private var downTime = 0L
+    /** When pointer(DOWN) was called (GL thread), to time the matching UP. */
+    private var downCallMs = 0L
     private var hasFrame = false
+    override var frameSerial = 0L
+        private set
 
     @Volatile override var currentUrl: String = startUrl
         private set
@@ -80,6 +84,7 @@ class GeckoContent(
     }
 
     private fun openSession(s: Surface, w: Int, h: Int) {
+        if (surface !== s) return // the screen was closed before the page could open
         val settings = GeckoSessionSettings.Builder()
             .usePrivateMode(false)
             .viewportMode(GeckoSessionSettings.VIEWPORT_MODE_MOBILE)
@@ -105,7 +110,7 @@ class GeckoContent(
         gs.setFocused(true)
         val d = gs.acquireDisplay()
         d.surfaceChanged(GeckoDisplay.SurfaceInfo.Builder(s).size(w, h).build())
-        gs.loadUri(startUrl)
+        gs.loadUri(currentUrl)
         session = gs
         display = d
     }
@@ -117,8 +122,11 @@ class GeckoContent(
         try {
             st.updateTexImage()
             st.getTransformMatrix(texMatrix)
+            // Resized here, not in setResolution: a resized copy is empty until the page draws again (a black blink).
+            copier?.ensure(res.width, res.height)
             copier?.copy(oesTex, texMatrix)
             hasFrame = true
+            frameSerial++
         } catch (e: Exception) {
             Log.w(TAG, "updateTexImage failed: ${e.message}")
         }
@@ -128,17 +136,16 @@ class GeckoContent(
         if (resolution == res) return
         res = resolution
         surfaceTexture?.setDefaultBufferSize(res.width, res.height)
-        copier?.ensure(res.width, res.height)
         val s = surface ?: return
         val w = res.width; val h = res.height
         main.post { display?.surfaceChanged(GeckoDisplay.SurfaceInfo.Builder(s).size(w, h).build()) }
     }
 
     override fun pointer(action: PointerAction, u: Float, v: Float) {
-        val x = u.coerceIn(0f, 1f) * res.width
-        val y = v.coerceIn(0f, 1f) * res.height
-        main.post {
-            val pzc = session?.panZoomController ?: return@post
+        val px = u.coerceIn(0f, 1f) * res.width
+        val py = v.coerceIn(0f, 1f) * res.height
+        val send = Runnable {
+            val pzc = session?.panZoomController ?: return@Runnable
             val now = SystemClock.uptimeMillis()
             val a = when (action) {
                 PointerAction.DOWN -> { downTime = now; MotionEvent.ACTION_DOWN }
@@ -146,11 +153,22 @@ class GeckoContent(
                 PointerAction.UP -> MotionEvent.ACTION_UP
                 PointerAction.CANCEL -> MotionEvent.ACTION_CANCEL
             }
-            val ev = MotionEvent.obtain(downTime, now, a, x, y, 0)
-            ev.source = InputDevice.SOURCE_TOUCHSCREEN
+            // A finger, like a real touchscreen (the bare obtain() leaves the tool type unknown).
+            val props = arrayOf(MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_FINGER })
+            val coords = arrayOf(MotionEvent.PointerCoords().apply { x = px; y = py; pressure = 1f; size = 0.05f })
+            val ev = MotionEvent.obtain(downTime, now, a, 1, props, coords, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
             pzc.onTouchEvent(ev)
+            if (a != MotionEvent.ACTION_MOVE) android.util.Log.i("DeskVR-Web", "touch ${MotionEvent.actionToString(a)} at %.0f,%.0f of %dx%d".format(px, py, res.width, res.height))
             ev.recycle()
         }
+        // A pinch-click sends DOWN and UP back to back. A tap that lasts no time at all can be dropped by the
+        // page's own tap handling, so the finger stays down for a real tap's length (about 60 ms).
+        val callMs = SystemClock.uptimeMillis()
+        if (action == PointerAction.DOWN) downCallMs = callMs
+        if (action == PointerAction.UP && downCallMs > 0L) {
+            val held = callMs - downCallMs
+            main.postDelayed(send, (TAP_MIN_MS - held).coerceIn(0L, TAP_MIN_MS))
+        } else main.post(send)
     }
 
     override fun key(event: KeyEvent) {
@@ -182,9 +200,10 @@ class GeckoContent(
     }
 
     override fun releaseGl() {
-        val s = session; val d = display
-        session = null; display = null
         main.post {
+            // Read here, on the main thread: a page still waiting to open when the screen closes was leaked before.
+            val s = session; val d = display
+            session = null; display = null
             try {
                 d?.surfaceDestroyed()
                 if (s != null && d != null) s.releaseDisplay(d)
@@ -195,20 +214,22 @@ class GeckoContent(
         surfaceTexture?.release(); surfaceTexture = null
         surface?.release(); surface = null
         GlUtil.deleteTexture(oesTex); oesTex = 0
+        hasFrame = false; frameAvailable = false
     }
 
     companion object {
+        private const val TAP_MIN_MS = 60L
         private const val TAG = "DeskVR-Gecko"
 
     }
 }
 
-/** Address-bar input: a URL if it looks like one, otherwise a DuckDuckGo search. */
+/** Address-bar input: a URL if it looks like one, otherwise a Google search. */
 object UrlInput {
     fun toUrl(input: String): String {
         val t = input.trim()
         if (t.startsWith("http://") || t.startsWith("https://")) return t
         if (!t.contains(' ') && t.contains('.') && !t.endsWith('.')) return "https://$t"
-        return "https://duckduckgo.com/?q=" + java.net.URLEncoder.encode(t, "UTF-8")
+        return "https://www.google.com/search?q=" + java.net.URLEncoder.encode(t, "UTF-8")
     }
 }

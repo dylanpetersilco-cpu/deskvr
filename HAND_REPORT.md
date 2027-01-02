@@ -1,4 +1,10 @@
-# Hand interaction report (pass 2)
+# Hand interaction report (pass 2, updated in pass 4)
+
+**Pass 4:** hands are drawn as white, see-through ghost hands (DECISIONS 70) and the hand model runs on
+the PC, with the phone's own model as a fallback (DECISIONS 71). The camera is held at 30 fps and digital
+stabilisation is off (DECISIONS 77). Corner resizing no longer jumps (DECISIONS 76). Checked in CI only:
+the PC finds a hand in a real photo (Google's MediaPipe test picture) both from Python and inside the
+built DeskVR-PC.exe. Not yet tried with the S23's camera.
 
 **Status: built and unit-tested. Not tried on a phone or in a headset.** Every number below is a
 starting value to tune on the S23, not a measured result.

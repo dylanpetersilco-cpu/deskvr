@@ -43,8 +43,8 @@ def test_nal_types_finds_sps_pps_idr():
 
 def test_even_size_and_bitrate():
     assert v.even_size(1921, 1081) == (1920, 1080)
-    assert 5000 <= v.default_bitrate_kbps(1920, 1080, 30) <= 7000
-    assert v.default_bitrate_kbps(160, 90, 1) == 1500
+    assert 9000 <= v.default_bitrate_kbps(1920, 1080, 30) <= 11000
+    assert v.default_bitrate_kbps(160, 90, 1) == 2500
 
 
 # ------------------------------------------------------------ real encoder (needs PyAV)
@@ -187,6 +187,8 @@ def test_adb_output_parsing():
     assert u.parse_devices(out) == ["R5CW123ABC"]
     rev = "R5CW123ABC tcp:8765 tcp:8765\nR5CW123ABC tcp:8766 tcp:8766\n"
     assert u.parse_reverse_list(rev) == {("R5CW123ABC", 8765), ("R5CW123ABC", 8766)}
+    # A Galaxy S23 over USB names the link "UsbFfs", not its serial: the ports must still count.
+    assert u.reverse_ports("UsbFfs tcp:8765 tcp:8765\nUsbFfs tcp:8766 tcp:8766\n") == {8765, 8766}
 
 
 def test_key_names_cover_navigation_and_function_keys():

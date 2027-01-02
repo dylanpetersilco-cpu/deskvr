@@ -1,13 +1,9 @@
 package com.deskvr.core
 
-import com.deskvr.core.hand.Hand
 import com.deskvr.core.input.KeyOutput
 import com.deskvr.core.input.KeyType
 import com.deskvr.core.input.KeyboardLayout
 import com.deskvr.core.input.KeyboardState
-import com.deskvr.core.math.Ray
-import com.deskvr.core.math.Vec3
-import com.deskvr.core.menu.WebMenuController
 import com.deskvr.core.net.MjpegParser
 import com.deskvr.core.perf.ThermalAction
 import com.deskvr.core.perf.ThermalPolicy
@@ -70,30 +66,6 @@ class MiscTest {
             for (i in 1 until row.size) assertTrue(row[i].x >= row[i - 1].x + row[i - 1].width - 1e-4f)
             assertTrue(row.last().x + row.last().width <= KeyboardLayout.COLUMNS + 1e-4f)
         }
-    }
-
-    @Test fun webMenuOpensTowardMidlineAndTimesOut() {
-        val m = WebMenuController(idleTimeoutMs = 8000)
-        val rightHand = Vec3(0.25f, -0.1f, -0.45f)
-        m.open(Hand.RIGHT, rightHand, 0f, 0)
-        assertTrue(m.center.x < rightHand.x)
-        assertEquals(rightHand.x - 0.12f, m.center.x, 1e-4f)
-        m.lock(100)
-        m.tick(5000, 0.016f)
-        assertTrue(m.isOpen)
-        m.tick(8200, 0.016f)
-        assertFalse(m.isOpen)
-    }
-
-    @Test fun webMenuHoverByRay() {
-        val m = WebMenuController()
-        m.open(Hand.LEFT, Vec3(-0.2f, 0f, -0.5f), 0f, 0)
-        val target = m.buttonCenter(2)
-        val ray = Ray(Vec3(0f, -0.3f, 0f), (target - Vec3(0f, -0.3f, 0f)).normalized())
-        assertEquals(2, m.hitTest(ray))
-        m.updateHover(ray, 10)
-        assertEquals(2, m.hovered)
-        assertEquals(-1, m.hitTest(Ray(Vec3.ZERO, Vec3(0f, 1f, 0f))))
     }
 
     @Test fun thermalPolicyAndThrottle() {

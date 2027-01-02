@@ -37,6 +37,8 @@ class PcMirrorContent(
     override val acceptsText = false
 
     private var bitmapTex = 0
+    override var frameSerial = 0L
+        private set
     private var texW = 0; private var texH = 0
     override val contentAspect: Float? get() = if (texW > 0 && texH > 0) texW.toFloat() / texH else null
     private val latest = AtomicReference<Bitmap?>(null)
@@ -51,6 +53,7 @@ class PcMirrorContent(
     @Volatile private var currentResponse: Response? = null
     private var thread: Thread? = null
     private var lastDecodeMs = 0L
+    private var lastRestartMs = 0L
     private val wake = Object()
 
     override fun initGl(draw: Draw, resolution: ContentResolution) {
@@ -69,7 +72,13 @@ class PcMirrorContent(
         }
         val res = ContentResolution(plan.width, plan.height)
         // SLOW streams keep their connection; decodes are throttled locally (see decode).
-        if (res != requested) { requested = res; restartRequested = true; closeResponse() }
+        // Same rule as the H.264 path: reopening on every small size change made screens blink, so only
+        // a 1.5x change, at most every 30 s (the phone scales the picture in between).
+        val ratio = res.height.toFloat() / requested.height.coerceAtLeast(1)
+        val now = android.os.SystemClock.uptimeMillis()
+        if (res != requested && (ratio > 1.5f || ratio < 1f / 1.5f) && now - lastRestartMs > 30_000L) {
+            lastRestartMs = now; requested = res; restartRequested = true; closeResponse()
+        }
         if (wasPaused) { statusText = "Resuming…"; synchronized(wake) { wake.notifyAll() } }
     }
 
@@ -81,7 +90,7 @@ class PcMirrorContent(
             try {
                 val res = requested
                 val url = api.streamUrl(source, res.width, res.height, fps)
-                if (statusText == null || statusText!!.startsWith("Can't")) statusText = "Connecting to PC…"
+                if (statusText?.startsWith("Can't") != false) statusText = "Connecting to PC…"
                 val call = api.client.newBuilder().readTimeout(java.time.Duration.ofSeconds(8)).build()
                     .newCall(Request.Builder().url(url).build())
                 call.execute().use { r ->
@@ -152,6 +161,7 @@ class PcMirrorContent(
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, bitmapTex)
         GLUtils.texSubImage2D(GLES30.GL_TEXTURE_2D, 0, 0, 0, bmp)
         GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
+        frameSerial++
         if (!pool.offer(bmp)) bmp.recycle()
     }
 

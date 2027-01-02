@@ -51,6 +51,44 @@ object ScreenManipulator {
         return ScreenSize.clamp(size, lockAspect)
     }
 
+    /**
+     * Where the hand pointed on the screen's plane when a corner grab began, and the size then.
+     * Resizing is measured from here, so the screen never jumps at the start of a grab (the hand is
+     * rarely exactly on the corner: the hover target is forgiving by a few degrees).
+     */
+    data class ResizeAnchor(val size: ScreenSize, val halfX: Float, val halfY: Float)
+
+    /** Anchor for [resizeRelative], or null if the ray misses the screen's plane. */
+    fun resizeAnchor(screen: ScreenState, ray: Ray): ResizeAnchor? {
+        val r = screen.rect
+        val hit = WorldRect(r.center, r.right, r.up, 1e4f, 1e4f).intersect(ray) ?: return null
+        // Never anchor on (almost) the centre line: a tiny start would turn hand tremor into huge size changes.
+        val minHalfX = r.halfWidth * 0.25f; val minHalfY = r.halfHeight * 0.25f
+        return ResizeAnchor(screen.size, max(abs(hit.localX), minHalfX), max(abs(hit.localY), minHalfY))
+    }
+
+    /**
+     * Corner resize relative to [anchor]: the screen grows and shrinks (about its centre) in proportion
+     * to how far the hand moved out from or in toward the centre since the grab began.
+     * With [lockAspect] the change is measured along the corner's diagonal, so moving the hand only
+     * sideways (or only up/down) resizes too, both bigger and smaller. Without it, width and height
+     * follow the hand separately.
+     */
+    fun resizeRelative(screen: ScreenState, ray: Ray, lockAspect: Boolean, anchor: ResizeAnchor): ScreenSize? {
+        val r = screen.rect
+        val hit = WorldRect(r.center, r.right, r.up, 1e4f, 1e4f).intersect(ray) ?: return null
+        val x = abs(hit.localX); val y = abs(hit.localY)
+        val ax = anchor.halfX; val ay = anchor.halfY
+        val size = if (lockAspect) {
+            // Projection of the hand's offset onto the anchor diagonal, relative to that diagonal.
+            val k = ((x * ax + y * ay) / (ax * ax + ay * ay)).coerceIn(0.05f, 20f)
+            ScreenSize(anchor.size.widthIn * k, anchor.size.heightIn * k)
+        } else {
+            ScreenSize(anchor.size.widthIn * (x / ax).coerceIn(0.05f, 20f), anchor.size.heightIn * (y / ay).coerceIn(0.05f, 20f))
+        }
+        return ScreenSize.clamp(size, lockAspect)
+    }
+
     /** Two-handed scale: size multiplied by the change in distance between the hands. */
     fun twoHandScale(startSize: ScreenSize, startHandsDist: Float, handsDist: Float): ScreenSize {
         if (startHandsDist < 1e-3f) return startSize

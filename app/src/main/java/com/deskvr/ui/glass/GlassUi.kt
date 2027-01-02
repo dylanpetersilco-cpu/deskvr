@@ -79,10 +79,10 @@ data class PanelSlider(
     fun fraction(value: Float) = ((value - min) / (max - min)).coerceIn(0f, 1f)
 }
 
-/** Placement of a panel: yaw/pitch/distance from the head, tilted [tiltRad] toward the viewer. */
-data class PanelPlacement(val yaw: Float, val pitch: Float, val distance: Float, val tiltRad: Float = 0f) {
+/** Placement of a panel: yaw/pitch/distance from [origin] (where the head was, or the world's start), tilted [tiltRad] toward the viewer. */
+data class PanelPlacement(val yaw: Float, val pitch: Float, val distance: Float, val tiltRad: Float = 0f, val origin: Vec3 = Vec3.ZERO) {
     val pose get() = ScreenPose(yaw, pitch, distance)
-    val center: Vec3 get() = pose.center
+    val center: Vec3 get() = origin + pose.center
     val right: Vec3 get() = pose.right
     val normal: Vec3 get() { val n0 = pose.normal; return n0 * cos(tiltRad) + Vec3.UP * sin(tiltRad) }
     val up: Vec3 get() = normal.cross(right)
@@ -103,6 +103,8 @@ abstract class GlassPanel(var widthDp: Float, var heightDp: Float) {
     var buttons: List<PanelButton> = emptyList(); protected set
     var sliders: List<PanelSlider> = emptyList(); protected set
     var uiScale = 1f
+    /** Panels as wide as the view stop growing here, or their ends would leave it. */
+    protected open val maxUiScale = 10f
     val open = AnimValue(0f, GlassTokens.Motion.slowMs)
 
     private val pendingButtons = ArrayList<PanelButton>()
@@ -140,7 +142,7 @@ abstract class GlassPanel(var widthDp: Float, var heightDp: Float) {
 
     /** Builds this panel's geometry into the batch. */
     fun compose(ctx: UiCtx) {
-        uiScale = ctx.uiScale
+        uiScale = minOf(ctx.uiScale, maxUiScale)
         open.step(ctx.dtMs, ctx.reduceMotion)
         val o = open.value
         if (o <= 0.01f) { if (!visible) { buttons = emptyList(); sliders = emptyList() }; return }

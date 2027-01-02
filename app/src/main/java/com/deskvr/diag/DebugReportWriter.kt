@@ -20,6 +20,7 @@ object DebugReportWriter {
     fun build(ctx: Context, settings: DeskVrSettings, checks: List<CheckResult>): String {
         val sections = LinkedHashMap<String, String>()
         CrashHandler.pending(ctx)?.let { sections["Last crash"] = it }
+        PerfReportFile.load(ctx)?.let { sections["Last VR session performance (measured on this phone)"] = it }
         sections["Recent log"] = recentLog()
         return DebugReport.build(
             "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) ${BuildConfig.BUILD_TYPE}",

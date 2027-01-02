@@ -97,18 +97,21 @@ object WindowOps {
  * turned). Stored with [LayoutCodec], so a workspace is exactly what auto-save keeps for the last session.
  */
 object Workspaces {
-    const val SLOTS = 3
+    /** The save slots are the scene slots (see [Scenes]). */
+    const val SLOTS = Scenes.SLOTS
 
-    fun slotName(i: Int) = "Workspace ${i + 1}"
+    fun slotName(i: Int) = Scenes.defaultName(i)
 
-    /** Short summary for the slot button: "3 PC + 1 web", or "Empty". */
-    fun summary(encoded: String): String {
-        val list = LayoutCodec.decode(encoded)
+    /** Short summary for the slot button: "3 PC + 1 web", or "Empty". Reads scene text and older bare layouts. */
+    fun summary(encoded: String): String = summaryOf(SceneCodec.decode(encoded, 0).screens)
+
+    fun summaryOf(list: List<ScreenState>): String {
         if (list.isEmpty()) return "Empty"
         val pc = list.count { it.kind == ScreenKind.PC_MONITOR }
         val web = list.count { it.isWeb }
-        val other = list.size - pc - web
+        val jarvis = list.count { it.kind == ScreenKind.JARVIS }
+        val other = list.size - pc - web - jarvis
         return listOfNotNull(pc.takeIf { it > 0 }?.let { "$it PC" }, web.takeIf { it > 0 }?.let { "$it web" },
-            other.takeIf { it > 0 }?.let { "$it other" }).joinToString(" + ")
+            jarvis.takeIf { it > 0 }?.let { "Jarvis" }, other.takeIf { it > 0 }?.let { "$it other" }).joinToString(" + ")
     }
 }

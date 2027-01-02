@@ -19,3 +19,4 @@ keystore/
 pc-server/build/
 pc-server/.venv-build/
 pc-server/vdd/*.zip
+!app/debug-signing/deskvr-debug.jks

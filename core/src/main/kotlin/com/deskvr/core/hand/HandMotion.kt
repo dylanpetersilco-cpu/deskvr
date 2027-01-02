@@ -17,7 +17,10 @@ class HandGate(var steadyResults: Int = 2, var maxNewDistanceM: Float = 0.8f) {
     val accepted: Boolean get() = following && seen >= steadyResults
 
     /** A result for this hand arrived, at [distanceM] from the camera. Returns [accepted]. */
-    fun onResult(distanceM: Float): Boolean {
+    fun onResult(distanceM: Float, known: Boolean = false): Boolean {
+        // A hand seen moments ago (or holding something) is the same hand back after a missed result: no
+        // distance check and no waiting for a steady run.
+        if (known) { following = true; seen = maxOf(seen + 1, steadyResults); return true }
         if (!following) {
             if (distanceM > maxNewDistanceM) { seen = 0; return false }
             following = true

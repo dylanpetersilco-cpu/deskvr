@@ -30,9 +30,11 @@ class AnnexBTest {
 
     @Test
     fun usbUsesLoopback() {
+        // The USB-C cable is the default connection (school Wi-Fi blocks device-to-device traffic).
         val s = DeskVrSettings(pcHost = " 192.168.1.20 ")
-        assertEquals("192.168.1.20", s.pcEffectiveHost)
-        assertEquals("127.0.0.1", s.copy(pcConnection = PcConnection.USB).pcEffectiveHost)
+        assertEquals(PcConnection.USB, s.pcConnection)
+        assertEquals("127.0.0.1", s.pcEffectiveHost)
+        assertEquals("192.168.1.20", s.copy(pcConnection = PcConnection.WIFI).pcEffectiveHost)
     }
 
     @Test

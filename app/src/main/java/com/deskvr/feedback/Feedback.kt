@@ -37,6 +37,8 @@ class Feedback(context: Context) {
     private val grabId = pool.load(context, R.raw.ui_grab, 1)
     private val releaseId = pool.load(context, R.raw.ui_release, 1)
     private val touchId = pool.load(context, R.raw.ui_touch, 1)
+    private val envEnterId = pool.load(context, R.raw.env_enter, 1)
+    private val envLeaveId = pool.load(context, R.raw.env_leave, 1)
     private var lastHoverMs = 0L
 
     /** Hover tick, rate-limited so sweeping across the dock isn't noisy. */
@@ -58,6 +60,11 @@ class Feedback(context: Context) {
     fun release() { vibrate(15); play(releaseId) }
     /** Pinch landed on content (the click itself is [click]). */
     fun touch() { vibrate(8); play(touchId, 0.8f) }
+
+    /** The wave of light carrying you into a virtual place (about 2.4 s). */
+    fun placeEnter() = play(envEnterId, 0.9f)
+    /** The wave carrying you back to your real room (about 1.4 s). */
+    fun placeLeave() = play(envLeaveId, 0.8f)
 
     private fun play(id: Int, gain: Float = 1f) {
         val v = (volume * gain).coerceIn(0f, 1f)

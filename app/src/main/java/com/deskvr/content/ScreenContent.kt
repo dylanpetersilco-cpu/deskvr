@@ -18,6 +18,12 @@ interface ScreenContent {
     /** True if the texture's first row is the TOP of the image (bitmap uploads). */
     val topRowFirst: Boolean
     val title: String
+    /**
+     * Goes up each time the picture in [texture] changes (GL thread). The view is drawn again only when
+     * something changed (FrameGate), so a content must count every new picture. Negative: not counted,
+     * then a new picture is assumed on every frame.
+     */
+    val frameSerial: Long get() = -1L
     val currentUrl: String get() = ""
     val canGoBack: Boolean get() = false
     val acceptsText: Boolean get() = true
@@ -42,12 +48,15 @@ interface ScreenContent {
      * cancels so nothing is clicked by accident.
      */
     fun touch(ev: TouchEvent) {
+        // The finger goes down only when the pinch is released (a tap) or starts to drag. Pressing it on
+        // pinch-down made every held pinch an Android long press, and Dylan holds pinches for seconds, so
+        // nothing ever clicked on web or DeX screens (12 Dec goggles log).
         when (ev) {
-            is TouchEvent.Down -> pointer(PointerAction.DOWN, ev.at.u, ev.at.v)
-            is TouchEvent.DragStart -> pointer(PointerAction.MOVE, ev.from.u, ev.from.v)
+            is TouchEvent.Down -> Unit
+            is TouchEvent.DragStart -> { pointer(PointerAction.DOWN, ev.from.u, ev.from.v); pointer(PointerAction.MOVE, ev.from.u, ev.from.v) }
             is TouchEvent.DragMove -> pointer(PointerAction.MOVE, ev.at.u, ev.at.v)
             is TouchEvent.DragEnd -> pointer(PointerAction.UP, ev.at.u, ev.at.v)
-            is TouchEvent.Click -> pointer(PointerAction.UP, ev.at.u, ev.at.v)
+            is TouchEvent.Click -> { pointer(PointerAction.DOWN, ev.at.u, ev.at.v); pointer(PointerAction.UP, ev.at.u, ev.at.v) }
             is TouchEvent.LongPressEnd -> pointer(PointerAction.UP, ev.at.u, ev.at.v)
             is TouchEvent.LongPress -> Unit
             TouchEvent.Cancel -> pointer(PointerAction.CANCEL, 0.5f, 0.5f)

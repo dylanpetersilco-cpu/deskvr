@@ -9,6 +9,10 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import com.deskvr.core.net.CertPin
 import com.deskvr.core.net.ClockSync
+import com.deskvr.core.os.FileItem
+import com.deskvr.core.os.Files
+import com.deskvr.core.os.NowPlaying
+import com.deskvr.core.os.PcApp
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.SecureRandom
@@ -156,8 +160,8 @@ class PcApi(
         .build()
 
     /** H.264 stream of one Windows display (`/video`). Windows (app windows) have no H.264 path. */
-    fun videoUrl(monitor: Int, width: Int, height: Int, fps: Int, kbps: Int): HttpUrl = baseUrl("video").newBuilder()
-        .addQueryParameter("monitor", monitor.toString())
+    fun videoUrl(monitor: Int, width: Int, height: Int, fps: Int, kbps: Int, window: Long? = null): HttpUrl = baseUrl("video").newBuilder()
+        .apply { if (window != null) addQueryParameter("source", "window:$window") else addQueryParameter("monitor", monitor.toString()) }
         .addQueryParameter("w", width.toString())
         .addQueryParameter("h", height.toString())
         .addQueryParameter("fps", fps.toString())
@@ -246,6 +250,153 @@ class PcApi(
             return JSONObject(text).optString("message", "Confirm on your PC.")
         }
     }
+
+    /** Opens the hand-tracking WebSocket: camera pictures go to the PC, hand points come back. */
+    fun openHands(controlPort: Int, listener: WebSocketListener): WebSocket {
+        val url = HttpUrl.Builder().scheme("https").host(host().trim()).port(controlPort)
+            .addPathSegment("hands").addQueryParameter("token", token().trim()).build()
+        return client.newWebSocket(Request.Builder().url(url.toString().replaceFirst("https", "wss")).build(), listener)
+    }
+
+    /** Opens the "Show VR view" link: the PC says when to send, the headset's view goes to the PC as H.264. */
+    fun openMirror(controlPort: Int, listener: WebSocketListener): WebSocket {
+        val url = HttpUrl.Builder().scheme("https").host(host().trim()).port(controlPort)
+            .addPathSegment("mirror").addQueryParameter("token", token().trim()).build()
+        return client.newWebSocket(Request.Builder().url(url.toString().replaceFirst("https", "wss")).build(), listener)
+    }
+
+    /** Client for the long poll: waits up to 20 s on the PC, so it needs a longer read timeout. */
+    private val pollClient: OkHttpClient by lazy { client.newBuilder().readTimeout(30, TimeUnit.SECONDS).build() }
+
+    /**
+     * Blocking long poll for PC keyboard shortcuts (GET /events). Returns (latest seq, commands newer
+     * than [after]); [after] < 0 asks only for the current seq (old key presses are never replayed).
+     */
+    fun pollEvents(after: Long): Pair<Long, List<String>> {
+        val url = baseUrl("events").newBuilder().addQueryParameter("after", after.toString()).build()
+        pollClient.newCall(Request.Builder().url(url).build()).execute().use { r ->
+            if (!r.isSuccessful) throw IllegalStateException("PC answered ${r.code}")
+            val o = JSONObject(r.body.string())
+            val ev = o.optJSONArray("events")
+            val cmds = ArrayList<String>()
+            if (ev != null) for (i in 0 until ev.length()) ev.optJSONObject(i)?.optString("command")?.takeIf { it.isNotEmpty() }?.let { cmds += it }
+            return o.optLong("seq", after) to cmds
+        }
+    }
+
+    /**
+     * Blocking: the PC's own measured load and per-display encode timings from `/stats`, for the session
+     * performance report. Keys are metric names; only numbers the PC actually measured are present.
+     */
+    fun fetchLoad(): Map<String, Float> {
+        client.newCall(Request.Builder().url(baseUrl("stats")).build()).execute().use { r ->
+            if (!r.isSuccessful) throw IllegalStateException("PC answered ${r.code}")
+            val o = JSONObject(r.body.string())
+            val out = LinkedHashMap<String, Float>()
+            o.optJSONObject("pc")?.let { pc ->
+                fun put(key: String, name: String) { if (pc.has(key)) out[name] = pc.optDouble(key).toFloat() }
+                put("cpu_pct", "PC CPU use (%)")
+                put("gpu_3d_pct", "PC GPU 3D use (%)")
+                put("companion_cpu_pct", "PC companion CPU use (%)")
+                put("companion_mem_mb", "PC companion memory (MB)")
+                put("mem_used_pct", "PC memory in use (%)")
+            }
+            o.optJSONObject("streams")?.let { streams ->
+                for (k in streams.keys()) {
+                    val st = streams.optJSONObject(k) ?: continue
+                    if (!st.has("display")) continue
+                    val d = st.optInt("display")
+                    if (st.has("capture_ms")) out["display $d PC capture (ms)"] = st.optDouble("capture_ms").toFloat()
+                    if (st.has("encode_ms")) out["display $d PC encode (ms)"] = st.optDouble("encode_ms").toFloat()
+                }
+            }
+            return out
+        }
+    }
+
+    /** Blocking: the PC's mouse pointer onto [monitor] (keyboard-and-mouse mode, you looked at it). */
+    fun pointerTo(monitor: Int) {
+        val url = baseUrl("pointer/to").newBuilder().addQueryParameter("monitor", monitor.toString()).build()
+        client.newCall(Request.Builder().url(url).build()).execute().use { }
+    }
+
+    /** Blocking: opens [url] in the PC's browser on display [monitor]. Returns the PC's message. */
+    fun openOnPc(url: String, monitor: Int): String {
+        val u = baseUrl("open").newBuilder().addQueryParameter("url", url).addQueryParameter("monitor", monitor.toString()).build()
+        client.newCall(Request.Builder().url(u).build()).execute().use { r ->
+            val text = r.body.string()
+            if (!r.isSuccessful) throw IllegalStateException(text.ifBlank { "PC answered ${r.code}" })
+            return JSONObject(text).optString("message", "Opened on the PC")
+        }
+    }
+
+    /**
+     * Blocking: starts the PC program (Start menu app) called [name] on display [monitor]. Returns the
+     * PC's message, or null when the PC has no program by that name (or is too old to launch programs,
+     * or "Allow mouse and keyboard control" is off), so the caller opens the website instead.
+     */
+    fun launchOnPc(name: String, monitor: Int): String? {
+        val u = baseUrl("launch").newBuilder().addQueryParameter("name", name).addQueryParameter("monitor", monitor.toString()).build()
+        client.newCall(Request.Builder().url(u).build()).execute().use { r ->
+            val text = r.body.string()
+            if (r.code == 404 || r.code == 403) return null
+            if (!r.isSuccessful) throw IllegalStateException(text.ifBlank { "PC answered ${r.code}" })
+            val j = JSONObject(text)
+            return if (j.optBoolean("launched", false)) j.optString("message", "Opened on the PC") else null
+        }
+    }
+
+    // ------------------------------------------------------------------ Home: the PC's programs, files and media (OS2, OS5, OS6)
+
+    /** The PC answered, but "Allow mouse and keyboard control" is off there, so it opens and lists nothing. */
+    class ControlOff : IllegalStateException("On the PC, tick \"Allow mouse and keyboard control\" in the DeskVR window first.")
+
+    private fun <T> home(path: String, vararg args: Pair<String, String>, http: OkHttpClient = client, read: (Response) -> T): T {
+        val u = baseUrl(path).newBuilder().apply { for ((k, v) in args) addQueryParameter(k, v) }.build()
+        http.newCall(Request.Builder().url(u).build()).execute().use { r ->
+            if (r.code == 403) { val why = r.body.string(); if ("shared" in why) throw IllegalStateException(why) else throw ControlOff() }
+            if (!r.isSuccessful) throw IllegalStateException(if (r.code == 404) "The PC doesn't have that (or its DeskVR app needs updating)." else "PC answered ${r.code}")
+            return read(r)
+        }
+    }
+
+    /** Blocking: every program in the PC's Start menu. */
+    fun homeApps(): List<PcApp> = home("apps", http = pollClient) { r ->
+        val a = JSONObject(r.body.string()).getJSONArray("apps")
+        (0 until a.length()).map { i -> a.getJSONObject(i).let { PcApp(it.getString("id"), it.getString("name")) } }
+    }
+
+    fun homeAppIcon(id: String): ByteArray = home("apps/icon", "id" to id) { it.body.bytes() }
+
+    /** Starts the program with Start-menu id [id] on [monitor]; the PC's message, e.g. "Opened Steam on the PC". */
+    fun launchById(id: String, monitor: Int): String = home("launch", "id" to id, "monitor" to monitor.toString()) { r ->
+        JSONObject(r.body.string()).optString("message", "Opened on the PC")
+    }
+
+    /** What is in a PC folder ("" = the folders DeskVR shows: Desktop, Documents, Downloads...). */
+    fun homeFiles(path: String): List<FileItem> = home("files", "path" to path) { r ->
+        val a = JSONObject(r.body.string()).getJSONArray("files")
+        (0 until a.length()).map { i ->
+            val f = a.getJSONObject(i)
+            val name = f.getString("name")
+            FileItem(name, f.getString("path"), Files.kindOf(name, f.optBoolean("folder")), onPc = true, detail = if (path.isEmpty()) "PC" else "")
+        }
+    }
+
+    fun homeFileThumb(path: String): ByteArray = home("files/thumb", "path" to path) { it.body.bytes() }
+
+    fun homeOpenFile(path: String, monitor: Int): String = home("files/open", "path" to path, "monitor" to monitor.toString()) { r ->
+        JSONObject(r.body.string()).optString("message", "Opened on the PC")
+    }
+
+    fun homePlaying(): NowPlaying? = home("media") { r ->
+        JSONObject(r.body.string()).optJSONObject("playing")?.let {
+            NowPlaying(it.optString("title"), it.optString("artist"), it.optString("app"), it.optBoolean("playing"), onPc = true)
+        }
+    }
+
+    /** [action]: toggle, next or previous. */
+    fun homeMedia(action: String) = home("media/do", "action" to action) { }
 
     /** Opens the mouse/keyboard control WebSocket (only works if enabled in the PC's config). */
     fun openControl(controlPort: Int, listener: WebSocketListener): WebSocket {

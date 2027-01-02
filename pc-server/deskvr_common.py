@@ -24,8 +24,10 @@ class Config:
     default_fps: int = 30
     default_width: int = 1280
     default_height: int = 720
-    max_width: int = 2560
-    max_height: int = 1440
+    # Largest stream the headset may ask for: 4K. The PC never upscales, so a display only streams at 4K
+    # when Windows runs it at 4K, and the headset only asks when that screen fills most of the view.
+    max_width: int = 3840
+    max_height: int = 2160
     jpeg_quality: int = 75
     # "auto" uses DXGI Desktop Duplication when it works and GDI otherwise; "gdi" forces GDI.
     capture: str = "auto"
@@ -38,9 +40,25 @@ class Config:
     # Which displays the headset may change resolution/orientation of: "virtual" (default: only
     # Virtual Display Driver monitors, never your real screen), "all", or "off".
     display_changes: str = "virtual"
+    # Draw the Windows mouse pointer into the pictures sent to the headset (capture leaves it out).
+    draw_pointer: bool = True
+    # Find hands on this PC from the phone's small camera pictures (the phone falls back to its own
+    # model when this PC can't). Needs the mediapipe package and the hand model (bundled in the exe).
+    hands_on_pc: bool = True
+    # Ctrl+Alt+Shift shortcuts on this PC's keyboard that move/resize the screen you look at in the headset.
+    headset_shortcuts: bool = True
+    # Open the VR view window by itself each time a headset connects. Off by default: the "Show VR view"
+    # button opens it (Dylan left the details to us on 17 Dec); it works whenever the headset is connected.
+    mirror_auto_open: bool = False
     # Displays (1-based, Windows order) the PC window's "What the phone can show" has unticked.
     disabled_monitors: list[int] = field(default_factory=list)
     token: str = field(default_factory=lambda: secrets.token_urlsafe(9))
+
+
+# Default stream cap before 4K support (saved into every config.json of that time).
+LEGACY_MAX_SIZE = (2560, 1440)
+# Software H.264 (libx264) can't encode 4K at 30 fps on a laptop CPU: it is held to this size.
+SOFTWARE_MAX_SIZE = (2560, 1440)
 
 
 def load_config(path: str) -> Config:
@@ -49,10 +67,25 @@ def load_config(path: str) -> Config:
         cfg = Config()
         save_config(path, cfg)
         return cfg
-    with open(path, "r", encoding="utf-8") as f:
-        raw = json.load(f)
+    try:
+        with open(path, "r", encoding="utf-8-sig") as f:  # -sig: Notepad may add a byte order mark
+            raw = json.load(f)
+        if not isinstance(raw, dict):
+            raise ValueError("not a settings object")
+    except ValueError as e:
+        # Half-written (power cut) or mistyped by hand: start with fresh settings instead of not starting at
+        # all, and keep the old file to look at. The phone has to be paired again.
+        print(f"config.json could not be read ({e}); starting with fresh settings, old file kept as config.json.bad")
+        os.replace(path, path + ".bad")
+        cfg = Config()
+        save_config(path, cfg)
+        return cfg
     known = {k: v for k, v in raw.items() if k in Config.__dataclass_fields__}
     cfg = Config(**known)
+    if (cfg.max_width, cfg.max_height) == LEGACY_MAX_SIZE:
+        # Every config.json written before 4K support saved the old 2560x1440 cap; lift it once.
+        cfg.max_width, cfg.max_height = Config.max_width, Config.max_height
+        save_config(path, cfg)
     if not cfg.token:
         cfg.token = secrets.token_urlsafe(9)
         save_config(path, cfg)
@@ -60,8 +93,11 @@ def load_config(path: str) -> Config:
 
 
 def save_config(path: str, cfg: Config) -> None:
-    with open(path, "w", encoding="utf-8") as f:
+    # Written next to it and swapped in, so a crash or power cut mid-write can't leave half a file.
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
         json.dump(asdict(cfg), f, indent=2)
+    os.replace(tmp, path)
 
 
 def token_ok(expected: str, given: str | None) -> bool:
@@ -153,6 +189,9 @@ KEY_NAMES = {
     "left": "left", "right": "right", "up": "up", "down": "down", "delete": "delete",
     "home": "home", "end": "end", "pageup": "page_up", "pagedown": "page_down", "space": "space",
     "insert": "insert", "capslock": "caps_lock", "printscreen": "print_screen",
+    # Media keys (Jarvis: "pause the video", "louder"): Windows sends them to whatever is playing.
+    "playpause": "media_play_pause", "volumeup": "media_volume_up", "volumedown": "media_volume_down",
+    "volumemute": "media_volume_mute",
     **{f"f{i}": f"f{i}" for i in range(1, 13)},
 }
 

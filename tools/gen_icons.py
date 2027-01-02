@@ -14,7 +14,7 @@ Usage:
 
 To swap an icon: change the Lucide name in ICONS below (or edit the subset JSON by hand) and re-run.
 """
-import json, os, sys, math
+import json, os, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SUBSET = os.path.join(ROOT, "design", "icons", "lucide-subset.json")
@@ -38,6 +38,14 @@ ICONS = {
     "webPose": "hand-metal", "window": "app-window", "unplug": "unplug",
     "lock": "lock", "unlock": "lock-open", "orient": "rotate-3d", "minimize": "minimize-2", "maximize": "maximize",
     "save": "save", "open": "folder-open",
+    "tv": "tv-minimal-play", "camera": "camera", "record": "circle-dot", "stop": "square",
+    "environment": "mountain-snow", "mountain": "mountain-snow", "earth": "earth", "cinema": "clapperboard", "room": "sofa",
+    "pin": "pin", "pinOff": "pin-off", "phone": "smartphone",
+    "film": "film", "tabletop": "hand-platter", "camera3p": "video",
+    "aurora": "sparkles", "ocean": "fish", "neon": "sunset", "blackHole": "aperture", "alien": "orbit",
+    "volcano": "flame", "storm": "cloud-lightning", "warp": "rocket", "crystal": "gem", "blossom": "flower-2",
+    "favorite": "star", "folder": "folder", "photo": "image", "file": "file", "pdf": "file-text", "music": "eighth-notes",
+    "play": "play", "pause": "pause", "next": "skip-forward", "previous": "skip-back", "chevronLeft": "chevron-left",
 }
 
 def fmt(v):

@@ -14,7 +14,7 @@ data class PairingCode(val host: String, val port: Int, val code: String, val na
             if (!t.startsWith("deskvr://pair?")) return null
             val q = t.removePrefix("deskvr://pair?").split('&').mapNotNull {
                 val i = it.indexOf('=')
-                if (i <= 0) null else it.substring(0, i) to java.net.URLDecoder.decode(it.substring(i + 1), "UTF-8")
+                if (i <= 0) null else it.substring(0, i) to try { java.net.URLDecoder.decode(it.substring(i + 1), "UTF-8") } catch (_: IllegalArgumentException) { return null }
             }.toMap()
             val host = q["host"]?.takeIf { it.isNotBlank() } ?: return null
             val port = q["port"]?.toIntOrNull()?.takeIf { it in 1..65535 } ?: return null
