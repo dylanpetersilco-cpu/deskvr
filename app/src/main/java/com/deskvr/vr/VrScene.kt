@@ -336,6 +336,7 @@ class VrScene(
      * picture and camera-space hands are placed with this, so they stay where they were seen (DECISIONS 143).
      */
     private var camQ = Quat.IDENTITY
+    private val yawDrift = com.deskvr.core.head.YawDriftCorrector()
     private val camLockedVP = FloatArray(16)
     private val camModel = FloatArray(16)
     private val camTmp = FloatArray(16)
@@ -581,7 +582,16 @@ class VrScene(
             // in it are placed with the camera's orientation, so they still line up with the room.
             val arRot = ar.lastRotation
             val off = positionFusion.headingOffset
-            camQ = if (pose != null && arRot != null && !off.isNaN()) (Quat.fromYaw(off) * arRot).normalized() else headQ
+            val camValid = pose != null && arRot != null && !off.isNaN()
+            camQ = if (camValid && arRot != null) (Quat.fromYaw(off) * arRot).normalized() else headQ
+            if (camValid) {
+                // DECISIONS 145: the sensor's slow heading drift is taken out while the head is still, so the view
+                // stays on the real room; and the eye movement that TURNING causes is worked out from the fast
+                // sensor instead of waiting for ARCore's late position, so near things don't swim as you turn.
+                headQ = yawDrift.apply(headQ, camQ, dt)
+                headYaw = headQ.yaw(); headPitch = headQ.pitch()
+                headPos = com.deskvr.core.head.NeckModel.headPosition(headPos, camQ, headQ)
+            }
         } else {
             headPos = Vec3.ZERO
             camQ = headQ
@@ -1018,6 +1028,7 @@ class VrScene(
     private fun recenter(nowMs: Long) {
         head.requestRecenter()
         positionFusion.recenter()
+        yawDrift.reset()
         feedback.recentered()
         // Recenter is the way back from anywhere: normal-size screens, and out of any doorway (GM3, ST5).
         if (giant.active) giant.reset()

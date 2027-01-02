@@ -1244,3 +1244,18 @@ StepThroughGiantRoomTest, a hand sweeping 0.4 m out for 20 s with a wall behind)
 before, 0 after. Fix: depth points nearer than 0.8 m are ignored (MIN_RANGE_M), and every depth ray takes 2
 sightings off each box it passes through (carve), so a hand, a passer-by or a moved chair leaves no ghost (chair
 test: all its boxes gone once the wall behind is seen). Surfaces (desk top, floor, walls) are unchanged.
+
+## 145. Steady view: sensor drift taken out, no late eye movement when turning (2 Jan)
+Overnight sweep of every remaining warp source after 143/144 (Dylan: it must be 100% gone).
+- Sensor heading drift: since 143 the view follows the game rotation vector, which drifts a few degrees a
+  minute in heading while the camera-placed things (passthrough, hands, room outline, pins) follow ARCore, which
+  doesn't; over a session the virtual world would slowly slide against the real room. YawDriftCorrector (core)
+  nudges the sensor's heading toward the camera's only while the head is still (0.15 rad/s), half the gap a
+  second, never more than 20 degrees at once. Test: 15 degrees of drift over 5 minutes -> view off by 0.13 deg.
+- Late eye movement: turning the head moves the eyes (they sit ahead of and above the neck); ARCore reported that
+  ~70 ms late, so near things swam by up to 1.6 cm (1.5 deg at the dock's 0.6 m) on every turn. NeckModel (core):
+  only the slow body movement comes from ARCore, the turning part from the fast sensor at once. Test: 0.00 cm.
+- Checked and left: environment ground/sky (direction only, 138), screens (flat, 140), frame gate (redraws on any
+  quarter-pixel turn or 0.2 mm move), recording path (same view), lens pass (k1/k2 + View width, 141/142).
+- Settings-only way to rule out everything ARCore feeds (room outline, camera orientation, position): Settings >
+  "Position tracking" off (needs a restart of VR). What's left is sensor rotation only, drawn rigidly.
